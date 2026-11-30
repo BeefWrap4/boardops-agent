@@ -58,6 +58,21 @@ class Settings(BaseSettings):
     preset_images_dir: Path = Path("./data/preset_images")
     demo_rate_limit_per_hour: int = 40
 
+    # ==================== Phase 2.5 / Phase 3 分布式云原生配置（默认关闭，单机零破坏兼容） ====================
+    instance_id: str = "api-local"
+    pg_dsn: str = ""
+    redis_url: str = ""
+    redis_socket_timeout_sec: float = 0.15
+    qdrant_collection_v3: str = "hardware_datasheets_v3"
+    use_qdrant_native_hybrid: bool = False
+    mcp_tools_url: str = ""
+    mcp_approval_secret: str = "boardops-v3-dev-hmac-secret"
+    kafka_bootstrap_servers: str = ""
+    otel_exporter_otlp_endpoint: str = ""
+    otel_service_name: str = "boardops-api"
+    upload_staging_dir: Path = Path("./.local_data/uploads")
+    distributed_rate_limit_per_min: int = 120
+
 
 @lru_cache
 def get_settings() -> Settings:

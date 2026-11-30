@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Annotated, Any
@@ -18,6 +19,14 @@ from boardops.agent.state import DiagnosisReport
 from boardops.config import get_settings
 from boardops.llm.client import LLMGateway, LLMResponse, ProviderName
 from boardops.ops.guardrails import GuardrailCheckResult, run_input_guardrail
+from boardops.ops.pg_store import (
+    PostgresTraceStore,
+    create_langgraph_checkpointer,
+    create_trace_store,
+)
+from boardops.ops.redis_layer import RedisDistributedLayer
+from boardops.ops.security import ACLContext, infer_document_acl
+from boardops.ops.telemetry import init_telemetry
 from boardops.ops.trace_store import TraceAndMemoryStore, TraceRecord
 from boardops.rag.baseline import BaselineRAG, IngestReport, RagAnswer, create_qdrant_client
 from boardops.rag.hybrid_v2 import HybridRAGv2
@@ -32,6 +41,8 @@ from boardops.simulator.board_sim import (
     aggregate_alarm_storm,
     build_builtin_scenarios,
 )
+from boardops.tools.mcp_client import MCPHardwareToolClient
+from boardops.tools.mcp_server import set_audit_store
 from boardops.tools.register_tools import (
     RegisterParseResult,
     list_register_schemas,
@@ -41,46 +52,113 @@ from boardops.tools.register_tools import (
 # 初始化 FastAPI 应用实例，会自动生成 OpenAPI/Swagger 交互文档（/docs）
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="1.0.0",
-    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（V2 混合检索 + LangGraph SSE Agent + 安全护栏 + Trace 审计）",
+    version="3.0.0",
+    description="面向硬件单板的分布式云原生芯片手册 RAG 与告警根因诊断平台（Qdrant 原生混合检索+ACL + PG Checkpointer HITL + Redis Fail-Open + 独立 MCP + Redpanda + OTel）",
 )
+init_telemetry(app)
+
+
+@app.middleware("http")
+async def _attach_instance_header(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Upstream-Instance"] = get_settings().instance_id
+    return response
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 UI_INDEX_PATH = PROJECT_ROOT / "ui" / "index.html"
 REPORTS_DIR = PROJECT_ROOT / "eval" / "reports"
 
-# 启动时在内存中加载内置仿真场景；V1/V2 RAG 与诊断 Agent 共享 Qdrant 客户端与 SQLite Trace 存储
+# 启动时在内存中加载内置仿真场景；无状态 API 实例共享 PG/Redis/Qdrant/MCP
 SCENARIOS = build_builtin_scenarios()
 _QDRANT_SINGLETON: tuple[object, str] | None = None
 _RAG_V1_ENGINE: BaselineRAG | None = None
 _RAG_V2_ENGINE: HybridRAGv2 | None = None
 _DIAGNOSIS_AGENT: BoardDiagnosisAgent | None = None
-_TRACE_STORE: TraceAndMemoryStore | None = None
+_TRACE_STORE: TraceAndMemoryStore | PostgresTraceStore | None = None
+_REDIS_LAYER: RedisDistributedLayer | None = None
+_MCP_CLIENT: MCPHardwareToolClient | None = None
+_CHECKPOINTER_BUNDLE: tuple[Any | None, Any | None] | None = None
 # 并发背压信号量：防止突发大量推理请求直接打爆本地 GPU 显存队列
 _LLM_SEMAPHORE = threading.BoundedSemaphore(get_settings().max_concurrent_llm_requests)
 _DEMO_RATE_LOCK = threading.Lock()
 _DEMO_IP_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 
 
+def get_redis_layer() -> RedisDistributedLayer:
+    global _REDIS_LAYER
+    if _REDIS_LAYER is None:
+        settings = get_settings()
+        _REDIS_LAYER = RedisDistributedLayer(
+            settings.redis_url,
+            socket_timeout_sec=settings.redis_socket_timeout_sec,
+        )
+    return _REDIS_LAYER
+
+
+def get_mcp_client() -> MCPHardwareToolClient:
+    global _MCP_CLIENT
+    if _MCP_CLIENT is None:
+        _MCP_CLIENT = MCPHardwareToolClient(get_settings().mcp_tools_url)
+    return _MCP_CLIENT
+
+
+def _extract_acl_context(request: Request) -> ACLContext | None:
+    """解析请求头中的多租户与 Chunk 级 ACL 鉴权上下文；未携带时返回 None 保持 v1/v2 兼容。"""
+    tenant = request.headers.get("x-tenant-id")
+    dept = request.headers.get("x-user-dept")
+    clearance = request.headers.get("x-security-clearance")
+    role = request.headers.get("x-user-role")
+    if tenant is None and dept is None and clearance is None and role is None:
+        return None
+    try:
+        clr_int = int(clearance) if clearance is not None else 0
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail="Invalid X-Security-Clearance header; expected integer 0..2."
+        ) from exc
+    return ACLContext(
+        tenant_id=(tenant or "default").strip(),
+        user_dept=(dept or "guest").strip().lower(),
+        security_clearance=max(0, min(2, clr_int)),
+        role=(role or "viewer").strip().lower(),
+    )
+
+
 def _enforce_demo_rate_limit(request: Request) -> None:
-    """Cloud Run 公开演示模式按来源 IP 施加滑动窗口限流，防止公网刷爆云端 LLM 配额。"""
+    """统一限流入口：Demo 模式走进程内小时限流；分布式模式走 Redis 原子 Lua 滑动窗口（严格 Fail-Open）。"""
     settings = get_settings()
-    if not settings.demo_mode:
-        return
     xff = request.headers.get("x-forwarded-for", "")
-    client_ip = xff.split(",")[0].strip() if xff else (request.client.host if request.client else "unknown")
-    now = time.time()
-    cutoff = now - 3600.0
-    with _DEMO_RATE_LOCK:
-        bucket = _DEMO_IP_BUCKETS[client_ip]
-        while bucket and bucket[0] < cutoff:
-            bucket.popleft()
-        if len(bucket) >= settings.demo_rate_limit_per_hour:
+    client_ip = (
+        xff.split(",")[0].strip() if xff else (request.client.host if request.client else "unknown")
+    )
+    if settings.demo_mode:
+        now = time.time()
+        cutoff = now - 3600.0
+        with _DEMO_RATE_LOCK:
+            bucket = _DEMO_IP_BUCKETS[client_ip]
+            while bucket and bucket[0] < cutoff:
+                bucket.popleft()
+            if len(bucket) >= settings.demo_rate_limit_per_hour:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"公开演示环境限流：每小时最多 {settings.demo_rate_limit_per_hour} 次实时大模型推理（确定性解码器与评测看板不限次）。",
+                )
+            bucket.append(now)
+        return
+
+    redis_layer = get_redis_layer()
+    if redis_layer.enabled:
+        allowed, _, _ = redis_layer.check_rate_limit(
+            client_ip,
+            limit=settings.distributed_rate_limit_per_min,
+            window_sec=60,
+        )
+        if not allowed:
             raise HTTPException(
                 status_code=429,
-                detail=f"公开演示环境限流：每小时最多 {settings.demo_rate_limit_per_hour} 次实时大模型推理（确定性解码器与评测看板不限次）。",
+                detail=f"分布式滑动窗口限流触发：单 IP 每分钟上限 {settings.distributed_rate_limit_per_min} 次请求。",
             )
-        bucket.append(now)
 
 
 def _get_shared_qdrant():
@@ -100,36 +178,48 @@ def get_rag_engine() -> BaselineRAG:
 
 
 def get_rag_v2_engine() -> HybridRAGv2:
-    """获取进程内单例 V2 HybridRAGv2 引擎（结构化表格 + Dense/BM25 RRF + BGE Rerank）。"""
+    """获取进程内单例 V2/V3 HybridRAGv2 引擎（支持 Qdrant 原生 Dense+Sparse+ACL 与 Redis 5 维缓存）。"""
     global _RAG_V2_ENGINE
     if _RAG_V2_ENGINE is None:
         client, mode = _get_shared_qdrant()
-        _RAG_V2_ENGINE = HybridRAGv2(qdrant_client=client, qdrant_mode=mode)  # type: ignore[arg-type]
+        _RAG_V2_ENGINE = HybridRAGv2(
+            qdrant_client=client,
+            qdrant_mode=mode,  # type: ignore[arg-type]
+            redis_layer=get_redis_layer(),
+        )
     return _RAG_V2_ENGINE
 
 
+def get_trace_store() -> TraceAndMemoryStore | PostgresTraceStore:
+    """获取进程内单例持久化审计与状态存储（PG_DSN 配置时自动切 PostgreSQL 16，否则 SQLite）。"""
+    global _TRACE_STORE
+    if _TRACE_STORE is None:
+        _TRACE_STORE = create_trace_store(get_settings())
+        set_audit_store(_TRACE_STORE)
+    return _TRACE_STORE
+
+
 def get_diagnosis_agent() -> BoardDiagnosisAgent:
-    """获取进程内单例 LangGraph 单板告警诊断 Agent。"""
-    global _DIAGNOSIS_AGENT
+    """获取进程内单例 LangGraph 单板告警诊断 Agent（自动挂载 PostgresSaver 与独立 MCP 客户端）。"""
+    global _DIAGNOSIS_AGENT, _CHECKPOINTER_BUNDLE
     if _DIAGNOSIS_AGENT is None:
+        if _CHECKPOINTER_BUNDLE is None:
+            _CHECKPOINTER_BUNDLE = create_langgraph_checkpointer(get_settings())
+        checkpointer, _ = _CHECKPOINTER_BUNDLE
         _DIAGNOSIS_AGENT = BoardDiagnosisAgent(
             scenarios=SCENARIOS,
             rag_engine=get_rag_v2_engine(),
+            checkpointer=checkpointer,
+            trace_store=get_trace_store(),
+            mcp_client=get_mcp_client(),
         )
     return _DIAGNOSIS_AGENT
 
 
-def get_trace_store() -> TraceAndMemoryStore:
-    """获取进程内单例 SQLite Trace 审计与多轮会话记忆存储。"""
-    global _TRACE_STORE
-    if _TRACE_STORE is None:
-        _TRACE_STORE = TraceAndMemoryStore(get_settings().trace_db_path)
-    return _TRACE_STORE
-
-
-def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
-    """编码标准 Server-Sent Events (SSE) 帧。"""
-    return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+def _format_sse(event_name: str, payload: dict[str, Any], *, event_id: str | None = None) -> str:
+    """编码标准 Server-Sent Events (SSE) 帧（携带 id 字段支持 Last-Event-ID 断线重连）。"""
+    prefix = f"id: {event_id}\n" if event_id else ""
+    return f"{prefix}event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 class RegisterParseRequest(BaseModel):
@@ -157,15 +247,24 @@ class ScenarioPreprocessResponse(BaseModel):
 
 
 @app.get("/health")
-def health() -> dict[str, str | bool]:
-    """健康检查接口：查看当前默认模型后端及 Gemini Key 配置状态。"""
+def health() -> dict[str, Any]:
+    """健康检查接口：查看模型后端、无状态副本 ID 及 PG/Redis/Qdrant/MCP/Redpanda 分布式状态。"""
     settings = get_settings()
+    redis_layer = get_redis_layer()
     return {
         "status": "ok",
+        "instance_id": settings.instance_id,
         "default_provider": settings.default_llm_provider,
         "local_model": settings.local_llm_model,
         "gemini_configured": bool(settings.gemini_api_key),
         "demo_mode": settings.demo_mode,
+        "pg_enabled": bool(settings.pg_dsn.strip()),
+        "redis_enabled": redis_layer.enabled,
+        "redis_ok": redis_layer.ping() if redis_layer.enabled else False,
+        "native_hybrid": settings.use_qdrant_native_hybrid,
+        "mcp_remote": bool(settings.mcp_tools_url.strip()),
+        "kafka_enabled": bool(settings.kafka_bootstrap_servers.strip()),
+        "kb_version": redis_layer.get_kb_version() if redis_layer.enabled else 1,
     }
 
 
@@ -282,7 +381,7 @@ class RagV2IngestRequest(BaseModel):
 
 
 class RagV2QueryRequest(BaseModel):
-    """V2 混合检索 + 多源过滤 + 精排问答请求体。"""
+    """V2/V3 混合检索 + 多源过滤 + ACL 隔离 + 精排问答请求体。"""
 
     question: str
     top_k: int = 5
@@ -293,6 +392,7 @@ class RagV2QueryRequest(BaseModel):
     chip_models: list[str] | None = None
     provider: ProviderName | None = None
     model: str | None = None
+    run_id: str | None = None
 
 
 @app.post("/rag/v2/ingest", response_model=IngestReport)
@@ -310,20 +410,101 @@ def rag_v2_ingest(req: RagV2IngestRequest) -> IngestReport:
 
 @app.post("/rag/v2/sync")
 def rag_v2_sync(force_recreate: bool = False) -> dict[str, Any]:
-    """V2.1 多源异构知识库 SHA-256 增量同步（仅重建新增/修改/删除文件）。"""
+    """V2.1/V3 多源异构知识库 SHA-256 增量同步（仅重建新增/修改/删除文件，同步刷新 ACL 与 kb_version）。"""
     try:
-        return get_rag_v2_engine().sync_knowledge_directories(force_recreate=force_recreate)
+        return get_rag_v2_engine().sync_knowledge_directories(
+            force_rebuild=force_recreate
+        ).model_dump(mode="json")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"RAG V2 incremental sync failed: {exc}") from exc
 
 
+@app.post("/rag/v3/retrieve")
+def rag_v3_retrieve(req: RagV2QueryRequest, request: Request) -> dict[str, Any]:
+    """纯检索端点（用于验证 Qdrant Native Dense+Sparse RRF 与 Chunk 级 ACL 前置过滤及压测）。"""
+    _enforce_demo_rate_limit(request)
+    acl = _extract_acl_context(request)
+    t0 = time.perf_counter()
+    try:
+        engine = get_rag_v2_engine()
+        hits = engine.retrieve(
+            req.question,
+            top_k=req.top_k,
+            use_reranker=req.use_reranker,
+            doc_types=req.doc_types,
+            subsystems=req.subsystems,
+            chip_models=req.chip_models,
+            acl_context=acl,
+        )
+        return {
+            "question": req.question,
+            "instance_id": get_settings().instance_id,
+            "collection": engine.collection,
+            "native_hybrid": engine.use_native_hybrid,
+            "acl_context": acl.model_dump() if acl else None,
+            "retrieve_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "hits": [h.model_dump(mode="json") for h in hits],
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"RAG V3 retrieve failed: {exc}") from exc
+
+
+@app.post("/rag/v2/documents/upload", status_code=202)
+async def upload_rag_document_outbox(
+    file: Annotated[UploadFile, File()],
+    doc_type: Annotated[str, Form()] = "auto",
+    security_level: Annotated[int | None, Form()] = None,
+    allowed_depts: Annotated[str, Form()] = "",
+) -> dict[str, Any]:
+    """异步文档入库入口（Transactional Outbox 模式）：文件落盘 + 单事务原子写 ingest_jobs 与 outbox_events。"""
+    settings = get_settings()
+    raw = await file.read()
+    filename = Path(file.filename or f"doc_{uuid.uuid4().hex[:8]}.txt").name
+    staging_dir = settings.upload_staging_dir
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged_path = staging_dir / f"{uuid.uuid4().hex[:8]}_{filename}"
+    staged_path.write_bytes(raw)
+
+    inferred_depts, inferred_level = infer_document_acl(filename, doc_type)
+    final_depts = (
+        [d.strip().lower() for d in allowed_depts.split(",") if d.strip()]
+        if allowed_depts.strip()
+        else inferred_depts
+    )
+    final_level = security_level if security_level is not None else inferred_level
+    job_info = get_trace_store().create_ingest_job_with_outbox(
+        filename=filename,
+        file_path=str(staged_path),
+        doc_type=doc_type,
+        security_level=final_level,
+        allowed_depts=final_depts,
+    )
+    return {
+        **job_info,
+        "staged_path": str(staged_path),
+        "security_level": final_level,
+        "allowed_depts": final_depts,
+        "instance_id": settings.instance_id,
+    }
+
+
+@app.get("/rag/v2/ingest-jobs/{job_id}")
+def get_rag_ingest_job(job_id: str) -> dict[str, Any]:
+    """查询异步文档入库任务状态（QUEUED / PROCESSING / COMPLETED / DLQ_FAILED）。"""
+    job = get_trace_store().get_ingest_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Ingest job '{job_id}' not found.")
+    return job
+
+
 @app.post("/rag/v2/query", response_model=RagAnswer)
 def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
-    """基于 V2.1 多源混合 RAG（安全护栏 + 硬件防误命中语义缓存 + 元数据过滤 + RRF + 父上下文）生成带页码溯源的回答。"""
+    """基于 V2.1/V3 多源混合 RAG（安全护栏 + 5 维隔离缓存 + ACL 前置过滤 + RRF + 父上下文）生成带页码溯源的回答。"""
     _enforce_demo_rate_limit(request)
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
+    acl = _extract_acl_context(request)
 
     with _LLM_SEMAPHORE:
         try:
@@ -337,6 +518,7 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
                 chip_models=req.chip_models,
                 provider=req.provider,
                 model=req.model,
+                acl_context=acl,
             )
             ans.trace_id = get_trace_store().save_trace(
                 endpoint="/rag/v2/query",
@@ -356,13 +538,24 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
 
 @app.post("/rag/v2/query/stream")
 def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingResponse:
-    """SSE 真流式 V2.1 RAG 问答接口：逐 Token 推送显著降低首字延迟 (TTFT)，命中语义缓存可毫秒级返回。"""
+    """SSE 真流式 V2.1/V3 RAG 问答接口：支持 Redis Stream 帧缓冲与 Last-Event-ID 断线重连零丢帧。"""
     _enforce_demo_rate_limit(request)
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
+    acl = _extract_acl_context(request)
+    run_id = req.run_id or f"run_{uuid.uuid4().hex[:12]}"
+    last_event_id = request.headers.get("last-event-id", "").strip()
+    redis_layer = get_redis_layer()
 
     def _event_gen():
+        if last_event_id and req.run_id:
+            replayed = redis_layer.replay_sse_events(run_id, last_event_id=last_event_id)
+            if replayed:
+                for frame in replayed:
+                    yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
+                return
+
         with _LLM_SEMAPHORE:
             for item in get_rag_v2_engine().query_stream(
                 req.question,
@@ -374,8 +567,10 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                 chip_models=req.chip_models,
                 provider=req.provider,
                 model=req.model,
+                acl_context=acl,
             ):
                 ev = item["event"]
+                item["run_id"] = run_id
                 if ev == "done":
                     tid = get_trace_store().save_trace(
                         endpoint="/rag/v2/query/stream",
@@ -386,26 +581,69 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                         cache_hit=bool(item.get("cache_hit", False)),
                         input_summary=req.question,
                         output_summary=str(item.get("answer", "")),
-                        detail={"ttft_ms": item.get("ttft_ms", 0)},
+                        detail={"ttft_ms": item.get("ttft_ms", 0), "run_id": run_id},
                     )
                     item["trace_id"] = tid
-                yield _format_sse(ev, item)
+                ev_id = redis_layer.publish_sse_event(run_id, ev, item)
+                yield _format_sse(ev, item, event_id=ev_id)
 
     return StreamingResponse(
         _event_gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Run-Id": run_id,
+        },
+    )
+
+
+@app.get("/streams/{run_id}/replay")
+def replay_sse_stream(
+    run_id: str,
+    request: Request,
+    last_event_id: str = "",
+) -> StreamingResponse:
+    """SSE 断线重连补发端点：根据 Last-Event-ID 从 Redis Stream 精确续传遗漏事件帧。"""
+    cursor = request.headers.get("last-event-id", "").strip() or last_event_id.strip() or "0-0"
+    events = get_redis_layer().replay_sse_events(run_id, last_event_id=cursor)
+
+    def _replay_gen():
+        for frame in events:
+            yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
+
+    return StreamingResponse(
+        _replay_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Run-Id": run_id,
+            "X-Replayed-Count": str(len(events)),
+        },
     )
 
 
 class AgentDiagnoseRequest(BaseModel):
-    """LangGraph 单板告警诊断 Agent 请求体。"""
+    """LangGraph 单板告警诊断 Agent 请求体（支持 PG Checkpoint thread_id 与高危操作审批中断）。"""
 
     scenario_id: str
     session_id: str | None = None
+    thread_id: str | None = None
+    run_id: str | None = None
+    require_approval: bool = False
     provider: ProviderName | None = None
     model: str | None = None
     max_retries: int = 1
+
+
+class AgentApprovalResumeRequest(BaseModel):
+    """人工审批恢复请求体（通过 LangGraph Command(resume=...) 从 PG Checkpoint 精确续跑）。"""
+
+    approved: bool
+    approver: str = "oncall_lead"
+    idempotency_key: str | None = None
+    reason: str = ""
 
 
 class AgentFollowupRequest(BaseModel):
@@ -446,10 +684,11 @@ def _persist_diagnosis_trace_and_memory(
 
 @app.post("/agent/diagnose", response_model=DiagnosisReport)
 def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisReport:
-    """触发 LangGraph 状态机执行端到端告警诊断，自动写入 SQLite Trace 并初始化多轮会话记忆锚点。"""
+    """触发 LangGraph 状态机执行端到端告警诊断（支持 PG Checkpoint 挂起等待人工审批与多副本恢复）。"""
     _enforce_demo_rate_limit(request)
     if req.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
+    acl = _extract_acl_context(request)
     with _LLM_SEMAPHORE:
         try:
             report = get_diagnosis_agent().diagnose(
@@ -457,6 +696,9 @@ def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisRepo
                 provider=req.provider,
                 model=req.model,
                 max_retries=req.max_retries,
+                thread_id=req.thread_id,
+                require_approval=req.require_approval,
+                acl_context=acl,
             )
             _persist_diagnosis_trace_and_memory(report, req.session_id or req.scenario_id)
             return report
@@ -464,44 +706,97 @@ def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisRepo
             raise HTTPException(status_code=500, detail=f"Agent diagnosis failed: {exc}") from exc
 
 
+@app.post("/agent/diagnose/{thread_id}/resume", response_model=DiagnosisReport)
+def agent_diagnose_resume(
+    thread_id: str,
+    req: AgentApprovalResumeRequest,
+    request: Request,
+) -> DiagnosisReport:
+    """从 PostgreSQL Checkpoint 恢复被 interrupt() 挂起的高危写修复流程（支持 API 容器全量重启后跨实例恢复）。"""
+    _enforce_demo_rate_limit(request)
+    try:
+        report = get_diagnosis_agent().resume_approval(
+            thread_id,
+            approved=req.approved,
+            approver=req.approver,
+            idempotency_key=req.idempotency_key,
+            reason=req.reason,
+        )
+        _persist_diagnosis_trace_and_memory(report, thread_id)
+        return report
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Approval resume failed: {exc}") from exc
+
+
+@app.get("/agent/approvals")
+def list_agent_approvals(limit: int = 30) -> list[dict[str, Any]]:
+    """查询持久化的人工审批工单列表（PENDING / APPROVED_EXECUTED / REJECTED）。"""
+    return get_trace_store().list_approval_tickets(limit=min(max(1, limit), 100))
+
+
 @app.post("/agent/diagnose/stream")
 def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> StreamingResponse:
-    """SSE 实时推送 LangGraph 诊断状态机每个节点的完成进度与耗时，解决长耗时 Agent 干等体验问题。"""
+    """SSE 实时推送 LangGraph 诊断状态机每个节点的完成进度与耗时，支持 Redis Stream 断线续传。"""
     _enforce_demo_rate_limit(request)
     if req.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
+    acl = _extract_acl_context(request)
+    run_id = req.run_id or f"run_{uuid.uuid4().hex[:12]}"
+    last_event_id = request.headers.get("last-event-id", "").strip()
+    redis_layer = get_redis_layer()
 
     def _event_gen():
+        if last_event_id and req.run_id:
+            replayed = redis_layer.replay_sse_events(run_id, last_event_id=last_event_id)
+            if replayed:
+                for frame in replayed:
+                    yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
+                return
+
         with _LLM_SEMAPHORE:
             for item in get_diagnosis_agent().diagnose_stream(
                 req.scenario_id,
                 provider=req.provider,
                 model=req.model,
                 max_retries=req.max_retries,
+                thread_id=req.thread_id,
+                require_approval=req.require_approval,
+                acl_context=acl,
             ):
                 ev = item["event"]
+                item["run_id"] = run_id
                 if ev == "done":
                     report = DiagnosisReport.model_validate(item["report"])
                     tid = _persist_diagnosis_trace_and_memory(
                         report, req.session_id or req.scenario_id
                     )
                     item["trace_id"] = tid
-                yield _format_sse(ev, item)
+                ev_id = redis_layer.publish_sse_event(run_id, ev, item)
+                yield _format_sse(ev, item, event_id=ev_id)
 
     return StreamingResponse(
         _event_gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Run-Id": run_id,
+        },
     )
 
 
 @app.post("/agent/followup")
 def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any]:
-    """基于 SQLite 长短期记忆与滑动窗口裁剪的多轮故障排查追问接口。"""
+    """基于持久化长短期记忆与滑动窗口裁剪的多轮故障排查追问接口。"""
     _enforce_demo_rate_limit(request)
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
+    acl = _extract_acl_context(request)
     with _LLM_SEMAPHORE:
         try:
             res = get_diagnosis_agent().followup(
@@ -510,6 +805,7 @@ def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any
                 get_trace_store(),
                 provider=req.provider,
                 model=req.model,
+                acl_context=acl,
             )
             res["trace_id"] = get_trace_store().save_trace(
                 endpoint="/agent/followup",
@@ -525,12 +821,12 @@ def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any
             raise HTTPException(status_code=500, detail=f"Followup failed: {exc}") from exc
 
 
-# ==================== 生产可观测性（Trace 审计）与安全护栏调试接口 ====================
+# ==================== 生产可观测性（Trace 审计 / 事故列表）与安全护栏调试接口 ====================
 
 
 @app.get("/ops/traces", response_model=list[TraceRecord])
 def list_ops_traces(limit: int = 20) -> list[TraceRecord]:
-    """查询 SQLite 持久化的最近请求审计 Trace 列表。"""
+    """查询持久化的最近请求审计 Trace 列表。"""
     return get_trace_store().list_recent_traces(limit=min(max(1, limit), 100))
 
 
@@ -541,6 +837,12 @@ def get_ops_trace_detail(trace_id: str) -> TraceRecord:
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found.")
     return rec
+
+
+@app.get("/ops/incidents")
+def list_ops_incidents(limit: int = 50) -> list[dict[str, Any]]:
+    """查询 Redpanda alarm-worker 实时聚合去噪并落盘的单板告警事故单。"""
+    return get_trace_store().list_incidents(limit=min(max(1, limit), 200))
 
 
 class GuardrailTestRequest(BaseModel):

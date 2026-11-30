@@ -1,21 +1,41 @@
-"""BoardOps-Agent 标准 MCP 2.x 工具服务端（Model Context Protocol）。
+"""BoardOps-Agent 标准 MCP 2.x 工具服务端（支持 stdio + 独立容器 Streamable HTTP 双模式）。
 
-通过官方 mcp 2.x SDK (`MCPServer`) 将 4 个核心硬件诊断工具以标准协议暴露出去：
-1. query_board_alarms        : 获取单板仿真告警日志并执行确定性风暴去噪聚合
-2. parse_register_bits       : 十六进制寄存器位域精确解析（杜绝大模型算错位域）
-3. lookup_fault_tree         : 查询单板器件拓扑依赖与确定性故障树排查路径
-4. search_hardware_datasheet : 调用 V2a 混合 RAG（Recall@5=100%, P95=39ms）检索真实 TI 手册
+安全架构（读写隔离 + 审批令牌 + 写幂等）：
+- 只读工具（Read-Only，任何诊断节点可直接调用）：
+  1. query_board_alarms        : 获取单板仿真告警日志并执行确定性风暴去噪聚合
+  2. parse_register_bits       : 十六进制寄存器位域精确解析（杜绝大模型算错位域）
+  3. lookup_fault_tree         : 查询单板器件拓扑依赖与确定性故障树排查路径
+  4. search_hardware_datasheet : 调用 V2/V3 混合 RAG（含 Chunk 级 ACL 前置过滤）检索芯片手册
+- 高危写工具（Privileged Write，严格要求 oncall_admin 角色 + 有效 HMAC approval_token + idempotency_key）：
+  5. sim_unlock_spi_lock       : 解除时钟芯片 SPI 写保护锁并触发 PLL 重锁（仿真写操作）
+  6. sim_reset_power_rail      : 清除电源轨过流锁存 / I2C 死锁并执行软复位（仿真写操作）
+  7. sim_retimer_cdr_retrain   : 重载高速 Retimer CTLE/DFE 参数并重训练 CDR（仿真写操作）
 
-启动方式（供 Antigravity / Claude Desktop 等 MCP 客户端接入）：
+启动方式：
+- 本地 stdio（Antigravity / Claude Desktop）：
     uv run --extra agent python -m boardops.tools.mcp_server
+- 独立容器 Streamable HTTP（Phase 3 分布式部署）：
+    uv run --extra agent --extra distributed python -m boardops.tools.mcp_server --transport streamable-http --host 0.0.0.0 --port 8010
 """
 
 from __future__ import annotations
 
+import argparse
+import threading
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
+from boardops.config import get_settings
+from boardops.ops.pg_store import PostgresTraceStore, create_trace_store
+from boardops.ops.security import ACLContext, verify_approval_token
+from boardops.ops.telemetry import init_telemetry, trace_span
+from boardops.ops.trace_store import TraceAndMemoryStore
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.simulator.board_sim import aggregate_alarm_storm, build_builtin_scenarios
 from boardops.tools.fault_tree import query_fault_tree
@@ -23,8 +43,36 @@ from boardops.tools.register_tools import parse_register_hex
 
 mcp = MCPServer("boardops-hardware-tools")
 
+READ_ONLY_TOOLS = (
+    "query_board_alarms",
+    "parse_register_bits",
+    "lookup_fault_tree",
+    "search_hardware_datasheet",
+)
+PRIVILEGED_WRITE_TOOLS = (
+    "sim_unlock_spi_lock",
+    "sim_reset_power_rail",
+    "sim_retimer_cdr_retrain",
+)
+
 _SCENARIOS = build_builtin_scenarios()
 _RAG_V2: HybridRAGv2 | None = None
+_AUDIT_STORE: TraceAndMemoryStore | PostgresTraceStore | None = None
+_WRITE_EXEC_LOCK = threading.Lock()
+_WRITE_EXEC_COUNTS: dict[str, int] = {}
+
+
+def set_audit_store(store: TraceAndMemoryStore | PostgresTraceStore | None) -> None:
+    """允许测试或 API 进程注入共享审计/幂等存储实例。"""
+    global _AUDIT_STORE
+    _AUDIT_STORE = store
+
+
+def _get_audit_store() -> TraceAndMemoryStore | PostgresTraceStore:
+    global _AUDIT_STORE
+    if _AUDIT_STORE is None:
+        _AUDIT_STORE = create_trace_store(get_settings())
+    return _AUDIT_STORE
 
 
 def _get_rag_v2() -> HybridRAGv2:
@@ -34,25 +82,39 @@ def _get_rag_v2() -> HybridRAGv2:
     return _RAG_V2
 
 
+def get_write_execution_count(action_key: str) -> int:
+    """返回指定动作键在当前进程内的真实执行次数（用于单元测试与幂等核验）。"""
+    with _WRITE_EXEC_LOCK:
+        return _WRITE_EXEC_COUNTS.get(action_key, 0)
+
+
+# ==================== 只读工具（Read-Only） ====================
+
+
 @mcp.tool()
 def query_board_alarms(scenario_id: str) -> dict[str, Any]:
     """查询指定单板场景的原始告警日志，并返回确定性去噪、按首现时间排序的告警摘要。"""
-    scenario = _SCENARIOS.get(scenario_id)
-    if not scenario:
-        return {"error": f"未知场景 ID: {scenario_id}", "available": sorted(_SCENARIOS)}
-    summary = aggregate_alarm_storm(scenario.events)
-    return {
-        "scenario_id": scenario.scenario_id,
-        "title": scenario.title,
-        "summary": summary.model_dump(mode="json"),
-    }
+    with trace_span("mcp.tool.query_board_alarms", {"scenario_id": scenario_id}):
+        scenario = _SCENARIOS.get(scenario_id)
+        if not scenario:
+            return {"error": f"未知场景 ID: {scenario_id}", "available": sorted(_SCENARIOS)}
+        summary = aggregate_alarm_storm(scenario.events)
+        return {
+            "scenario_id": scenario.scenario_id,
+            "title": scenario.title,
+            "summary": summary.model_dump(mode="json"),
+        }
 
 
 @mcp.tool()
 def parse_register_bits(schema_id: str, hex_value: str) -> dict[str, Any]:
     """按芯片公开位域表精确解析十六进制寄存器值，输出每个 bit 的状态与异常清单。"""
-    result = parse_register_hex(schema_id, hex_value)
-    return result.model_dump(mode="json")
+    with trace_span(
+        "mcp.tool.parse_register_bits",
+        {"schema_id": schema_id, "hex_value": hex_value},
+    ):
+        result = parse_register_hex(schema_id, hex_value)
+        return result.model_dump(mode="json")
 
 
 @mcp.tool()
@@ -63,13 +125,17 @@ def lookup_fault_tree(
     mode_pin_meaning: str = "",
 ) -> dict[str, Any]:
     """根据首因器件、告警码和异常位域，查询单板拓扑影响范围与标准硬件排障路径。"""
-    hint = query_fault_tree(
-        primary_device,
-        primary_alarm_code,
-        decoded_anomalies,
-        mode_pin_meaning=mode_pin_meaning,
-    )
-    return hint.model_dump(mode="json")
+    with trace_span(
+        "mcp.tool.lookup_fault_tree",
+        {"primary_device": primary_device, "primary_alarm_code": primary_alarm_code},
+    ):
+        hint = query_fault_tree(
+            primary_device,
+            primary_alarm_code,
+            decoded_anomalies,
+            mode_pin_meaning=mode_pin_meaning,
+        )
+        return hint.model_dump(mode="json")
 
 
 @mcp.tool()
@@ -78,29 +144,271 @@ def search_hardware_datasheet(
     top_k: int = 3,
     doc_types: list[str] | None = None,
     subsystems: list[str] | None = None,
+    tenant_id: str = "default",
+    user_dept: str = "admin",
+    security_clearance: int = 2,
 ) -> list[dict[str, Any]]:
-    """调用 V2a 多源混合 RAG（支持 7 种文档格式与子系统元数据过滤）检索芯片手册与工程文档。"""
-    hits = _get_rag_v2().retrieve(
-        query,
-        top_k=top_k,
-        use_reranker=False,
-        doc_types=doc_types,
-        subsystems=subsystems,
-    )
-    return [
+    """调用 V2/V3 混合 RAG（含 Chunk 级 ACL 前置过滤与元数据过滤）检索芯片手册与工程文档。"""
+    with trace_span(
+        "mcp.tool.search_hardware_datasheet",
+        {"user_dept": user_dept, "security_clearance": security_clearance},
+    ):
+        acl = ACLContext(
+            tenant_id=tenant_id,
+            user_dept=user_dept,
+            security_clearance=security_clearance,
+        )
+        hits = _get_rag_v2().retrieve(
+            query,
+            top_k=top_k,
+            use_reranker=False,
+            doc_types=doc_types,
+            subsystems=subsystems,
+            acl_context=acl,
+        )
+        return [
+            {
+                "source_file": h.source_file,
+                "doc_type": h.doc_type,
+                "subsystem": h.subsystem,
+                "source_locator": h.source_locator,
+                "page": h.page,
+                "section_title": h.section_title,
+                "score": h.score,
+                "excerpt": h.child_text[:800],
+            }
+            for h in hits
+        ]
+
+
+# ==================== 高危写工具（Privileged Write + 审批令牌 + 幂等） ====================
+
+
+def _execute_privileged_write(
+    *,
+    action_name: str,
+    target_device: str,
+    thread_id: str,
+    approval_token: str,
+    idempotency_key: str,
+    role: str,
+    audit_detail: dict[str, Any],
+) -> dict[str, Any]:
+    """统一的高危硬件写工具鉴权、HMAC 审批核验与 PostgreSQL 强幂等执行入口。"""
+    with trace_span(
+        f"mcp.write.{action_name}",
         {
-            "source_file": h.source_file,
-            "doc_type": h.doc_type,
-            "subsystem": h.subsystem,
-            "source_locator": h.source_locator,
-            "page": h.page,
-            "section_title": h.section_title,
-            "score": h.score,
-            "excerpt": h.child_text[:800],
+            "target_device": target_device,
+            "thread_id": thread_id,
+            "role": role,
+            "idempotency_key": idempotency_key,
+        },
+    ):
+        if role != "oncall_admin":
+            return {
+                "authorized": False,
+                "http_status": 403,
+                "executed": False,
+                "error": f"RBAC 拒绝：写操作 '{action_name}' 需要 oncall_admin 角色，当前为 '{role}'",
+            }
+        if not idempotency_key.strip():
+            return {
+                "authorized": False,
+                "http_status": 400,
+                "executed": False,
+                "error": "高危写操作必须提供非空 idempotency_key 以防止重试导致重复硬件复位",
+            }
+
+        settings = get_settings()
+        valid, approver_or_err = verify_approval_token(
+            settings.mcp_approval_secret,
+            approval_token,
+            thread_id=thread_id,
+            action_name=action_name,
+            target_device=target_device,
+        )
+        if not valid:
+            return {
+                "authorized": False,
+                "http_status": 403,
+                "executed": False,
+                "error": f"审批令牌核验失败：{approver_or_err}",
+            }
+
+        store = _get_audit_store()
+        with _WRITE_EXEC_LOCK:
+            cached = store.get_idempotency_result(idempotency_key)
+            if cached is not None:
+                return {
+                    **cached,
+                    "idempotent_replay": True,
+                }
+
+            counter_key = f"{action_name}:{idempotency_key}"
+            _WRITE_EXEC_COUNTS[counter_key] = _WRITE_EXEC_COUNTS.get(counter_key, 0) + 1
+            exec_seq = _WRITE_EXEC_COUNTS[counter_key]
+
+            result = {
+                "authorized": True,
+                "http_status": 200,
+                "executed": True,
+                "idempotent_replay": False,
+                "execution_id": f"exec_{uuid.uuid4().hex[:10]}",
+                "execution_count": exec_seq,
+                "action_name": action_name,
+                "target_device": target_device,
+                "thread_id": thread_id,
+                "approver": approver_or_err,
+                "idempotency_key": idempotency_key,
+                "executed_at": datetime.now(UTC).isoformat(),
+                "hardware_audit": audit_detail,
+            }
+            store.save_idempotency_result(
+                idempotency_key=idempotency_key,
+                action_name=action_name,
+                thread_id=thread_id,
+                target_device=target_device,
+                result=result,
+            )
+            return result
+
+
+@mcp.tool()
+def sim_unlock_spi_lock(
+    target_device: str,
+    thread_id: str,
+    approval_token: str,
+    idempotency_key: str,
+    role: str = "viewer",
+    register_addr: str = "0x143",
+) -> dict[str, Any]:
+    """[高危写操作] 解除时钟芯片 SPI 写保护锁寄存器并触发 PLL 重锁（强制要求审批令牌与幂等键）。"""
+    return _execute_privileged_write(
+        action_name="sim_unlock_spi_lock",
+        target_device=target_device,
+        thread_id=thread_id,
+        approval_token=approval_token,
+        idempotency_key=idempotency_key,
+        role=role,
+        audit_detail={
+            "operation": "SPI_WRITE_UNLOCK_AND_PLL_RELOCK",
+            "register_addr": register_addr,
+            "write_sequence": [
+                f"{register_addr} <- 0x00 (clear SPI_LOCK)",
+                "0x139 <- 0x03 (SYNC_MODE_SYSREF_ENABLE)",
+                "readback 0x182 == 0x02 (PLL1_LD=1, PLL2_LD=1)",
+            ],
+            "post_check": "PLL_LOCKED",
+        },
+    )
+
+
+@mcp.tool()
+def sim_reset_power_rail(
+    target_device: str,
+    thread_id: str,
+    approval_token: str,
+    idempotency_key: str,
+    role: str = "viewer",
+    rail_name: str = "VCC_CORE_0V85",
+) -> dict[str, Any]:
+    """[高危写操作] 清除 PMBus 过流锁存 / 解除 I2C 死锁并对指定电源轨执行受控软复位。"""
+    return _execute_privileged_write(
+        action_name="sim_reset_power_rail",
+        target_device=target_device,
+        thread_id=thread_id,
+        approval_token=approval_token,
+        idempotency_key=idempotency_key,
+        role=role,
+        audit_detail={
+            "operation": "PMBUS_CLEAR_FAULTS_AND_RAIL_SOFT_RESET",
+            "rail_name": rail_name,
+            "write_sequence": [
+                "PMBus CLEAR_FAULTS (0x03)",
+                f"OPERATION <- 0x80 (re-enable {rail_name})",
+                "readback STATUS_WORD == 0x0000 (PG_ALL=1)",
+            ],
+            "post_check": "POWER_GOOD_RESTORED",
+        },
+    )
+
+
+@mcp.tool()
+def sim_retimer_cdr_retrain(
+    target_device: str,
+    thread_id: str,
+    approval_token: str,
+    idempotency_key: str,
+    role: str = "viewer",
+    channel_id: int = 0,
+) -> dict[str, Any]:
+    """[高危写操作] 重载 DS125DF1610 高速 Retimer CTLE/DFE 均衡参数并触发 CDR 重训练。"""
+    return _execute_privileged_write(
+        action_name="sim_retimer_cdr_retrain",
+        target_device=target_device,
+        thread_id=thread_id,
+        approval_token=approval_token,
+        idempotency_key=idempotency_key,
+        role=role,
+        audit_detail={
+            "operation": "RETIMER_CTLE_DFE_RETRAIN",
+            "channel_id": channel_id,
+            "write_sequence": [
+                f"CH{channel_id} 0x2F <- 0x56 (adapt mode 3)",
+                f"CH{channel_id} 0x0A <- 0x1C -> 0x10 (CDR reset pulse)",
+                "readback 0x02 == 0x18 (SIG_DET=1, CDR_LOCK=1)",
+            ],
+            "post_check": "CDR_LOCKED",
+        },
+    )
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def _mcp_health(request: Request) -> JSONResponse:
+    del request
+    return JSONResponse(
+        {
+            "status": "ok",
+            "service": "mcp-hw-tools",
+            "transport": "streamable-http",
+            "read_tools": list(READ_ONLY_TOOLS),
+            "write_tools": list(PRIVILEGED_WRITE_TOOLS),
         }
-        for h in hits
-    ]
+    )
+
+
+def build_mcp_http_app():
+    """构建无状态 JSON Streamable HTTP ASGI 应用（供独立容器 uvicorn 托管或单测接入）。"""
+    app = mcp.streamable_http_app(
+        streamable_http_path="/mcp",
+        json_response=True,
+        stateless_http=True,
+        host="0.0.0.0",
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    init_telemetry(app, service_name="boardops-mcp-hw-tools")
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="BoardOps-Agent MCP 2.x Hardware Tools Server")
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http"),
+        default="stdio",
+        help="传输模式：stdio（桌面客户端）或 streamable-http（独立微服务容器）",
+    )
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8010)
+    args = parser.parse_args()
+
+    if args.transport == "streamable-http":
+        import uvicorn
+
+        uvicorn.run(build_mcp_http_app(), host=args.host, port=args.port)
+    else:
+        mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":
-    mcp.run()
+    main()

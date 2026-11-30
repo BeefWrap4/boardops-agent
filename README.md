@@ -1,19 +1,23 @@
-# BoardOps-Agent v2.1
+# BoardOps-Agent v3.0 (Distributed Cloud-Native)
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Google%20Cloud%20Run-4285F4?logo=googlecloud&logoColor=white)](https://boardops-agent-996595544232.us-central1.run.app)
-[![GitHub Release](https://img.shields.io/badge/Release-v2.1.0-0f766e)](https://github.com/BeefWrap4/boardops-agent)
+[![Branch](https://img.shields.io/badge/Version-v3.0--distributed-0f766e)](https://github.com/BeefWrap4/boardops-agent)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-面向企业级硬件单板与嵌入式系统（**7 大子系统**：电源时序/PMBus、双环路时钟 PLL & RF、FPGA、千兆以太网 PHY、12.5G SerDes Retimer、I2C 多路复用、电流/温度传感）的**多源私有化知识库 RAG + `SFT → DPO` 两阶段微调小模型 + LangGraph 告警根因诊断平台**。
+面向企业级硬件单板与嵌入式系统（**7 大子系统**：电源时序/PMBus、双环路时钟 PLL & RF、FPGA、千兆以太网 PHY、12.5G SerDes Retimer、I2C 多路复用、电流/温度传感）的**分布式云原生多源私有化知识库 RAG + `SFT → DPO` 两阶段微调小模型 + LangGraph 持久化状态机告警根因诊断平台**。
 
-- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero）**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（实时体验 SSE 状态机诊断、2,680 切片 V2.1 检索、多模态时序图分析与全量评测看板）
-- **架构定位**：主干 100% 支持本地 RTX 5090 D + Docker Qdrant 私有化部署（满足工业/通信/政企数据不出域要求），提供两阶段后训练落地的 8B 专有模型 **`boardops-qwen3-8b:v2-dpo`**（5 GB 显存越级反超 30B MoE：`ZeroRetry 93.33%` vs `53.33%`、`P95 提速 3.84x`、无脚手架纯模型 `100%/100%`）；同时集成云端 Gemini 4 多模态读图、`gemini-decision-1` 无偏校准裁判与真实 Linux `vLLM` 高并发压测。
+- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero · `v2.1.1`）**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（实时体验 SSE 状态机诊断、2,680 切片 V2.1 检索、多模态时序图分析与全量评测看板）
+- **v3.0 分布式云原生架构定位（13 容器总常驻内存仅 `1.54 GiB`）**：在保留 `v2.1` 单机轻量编排与本地 RTX 5090 D 私有化推理（`boardops-qwen3-8b:v2-dpo` 5 GB 显存越级反超 30B MoE）的基础上，通过 `docker-compose.distributed.yml` 演进为无状态水平扩展架构：**Nginx (:8008) → 2× 无状态 API 副本 + PostgreSQL 16 (`PostgresSaver` 断点续传与高危写操作 `interrupt()` 审批) + Redis 8 (Fail-Open / 5 维缓存隔离 / SSE `Last-Event-ID` 零丢帧重连) + Qdrant 原生 Dense+Sparse(IDF)+Chunk 级 ACL 前置过滤 + 独立 MCP 2.x Streamable HTTP 工具容器 + Apache Kafka 3.9 KRaft 告警风暴流式聚合与 Outbox/DLQ 异步入库 + OpenTelemetry/Jaeger/Prometheus/Grafana 全链路观测**。
 
-### 实机控制台预览（Stitch 工业诊断台 · `boardops-qwen3-8b:v2-dpo`）
+### 实机控制台与分布式观测预览
 
 | 实时 SSE 告警根因诊断与 Verifier 闭环 | v2.1 全栈消融看板（120Q RAG + SFT/DPO 曲线 + vLLM） |
 | :---: | :---: |
 | ![BoardOps Agent Console](docs/screenshots/01_agent_diagnose_console.png) | ![BoardOps v2.1 Ablation Dashboard](docs/screenshots/02_v21_ablation_dashboard.png) |
+
+| Grafana v3.0 分布式 SRE & LLM 监控大盘 | Jaeger v2 OpenTelemetry 跨微服务分布式链路追踪 |
+| :---: | :---: |
+| ![BoardOps v3 Grafana Dashboard](docs/screenshots/03_grafana_v3_sre_dashboard.png) | ![BoardOps v3 Jaeger Trace](docs/screenshots/04_jaeger_v3_distributed_trace.png) |
 
 ---
 
@@ -46,30 +50,33 @@ boardops-agent/
 
 ## 快速启动
 
-### 方式一：Docker 全栈一键部署（推荐 · 向量库 + API + Stitch 控制台）
+### 方式一：Phase 3 分布式云原生 13 容器全栈部署（推荐 · 无状态 2 副本 + PG/Redis/Kafka/MCP/OTel）
 
 ```powershell
-# 1. 复制环境变量模板（可选填入 GEMINI_API_KEY 启用云端 Gemini 4 多模态与校准裁判）
-Copy-Item .env.example .env
+# 1. 一键拉起 13 容器分布式集群（独立子网 10.220.0.0/24，实测总常驻内存 1.54 GiB）
+docker compose -f docker-compose.distributed.yml up -d --build
 
-# 2. 一键构建并启动 Docker Qdrant (6333) + BoardOps API (8008，自动连宿主机 Ollama GPU)
-docker compose up -d --build
+# 2. 执行全量 8 项分布式性能与混沌演练验证（Qdrant V3 原生混合检索 120Q、ACL、重启恢复、Redis Fail-Open、Kafka 4000 告警压测）
+uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 
-# 3. 执行 SHA-256 多源知识库增量同步（16 份异构文档 -> 2,680 切片；二次无变更同步仅 0.31s）
-Invoke-RestMethod -Method Post http://127.0.0.1:8008/rag/v2/sync
-
-# 4. 访问 Stitch 工业控制台与 Swagger 文档
-#    - Stitch 控制台 : http://127.0.0.1:8008/
-#    - Swagger 文档  : http://127.0.0.1:8008/docs
+# 3. 观测与调试入口
+#    - Nginx 2x API & Stitch 控制台 : http://127.0.0.1:8008/
+#    - 独立 MCP Streamable HTTP     : http://127.0.0.1:8010/health
+#    - Grafana SRE 大盘             : http://127.0.0.1:3000/d/boardops-v3-sre
+#    - Jaeger v2 分布式链路追踪      : http://127.0.0.1:16686/
+#    - Prometheus 指标              : http://127.0.0.1:9090/targets
 ```
 
-### 方式二：本地开发与全量测试（`uv`）
+### 方式二：单机轻量 2 容器部署（v2.1 兼容模式）与本地开发
 
 ```powershell
-uv sync --extra dev --extra rerank --extra agent
-uv run --extra dev --extra rerank --extra agent ruff check src tests eval scripts
-uv run --extra dev --extra rerank --extra agent pytest -v
-uv run --extra agent uvicorn boardops.api.main:app --reload --port 8008
+Copy-Item .env.example .env
+docker compose up -d --build
+
+# 本地全量离线回归测试（33 项单测 + ruff 零告警，无需启动外部 Docker）
+uv sync --extra dev --extra rerank --extra agent --extra distributed
+uv run --extra dev ruff check src tests eval scripts
+uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 ```
 
 ---
@@ -114,13 +121,27 @@ uv run --extra agent uvicorn boardops.api.main:app --reload --port 8008
 - **硬件实体双重门控语义缓存**：同寄存器改写命中 **`44.9 ms` (`125.1x`)**，异寄存器同句式（`0x182` vs `0x184`, `sim=0.9762`）**`100%` 拦截零误命中**；
 - **RAG vs Long-Context & 多模态读图**：同一 `gemini-4-hydrogen` 下 RAG 比整本 PDF 直出省 Token **`44.7x`**、平均快 **`3.76x`**、精度高 **`+5.0pp`**；TI LMK04828 P.25 SPI 时序图读图 `gemini-4-hydrogen`（`15.1s`）精准提取全部 `ns` 级参数，全面碾压本地 7B `llava`（`27.5s` 复读退化）。
 
-完整 10 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)。
+### 4. Phase 3 分布式云原生全栈压测与混沌演练实测（`eval/reports/distributed_v3_report.json` · 13 容器 / `1.54 GiB` RAM）
+
+| 验证维度 | 真实演练方法与压测条件 | 核心量化结果 |
+| :--- | :--- | :--- |
+| **Qdrant V3 原生混合检索** | 去除本地 `bm25_v2.json`，2,680 切片全量写入 Qdrant Named Dense (`bge-m3`) + Sparse (`Modifier.IDF`) + Server-side RRF | **120Q Recall@5 `99.0%`** (+1.0pp vs V2.1)、跨格式多跳 `92.3%` (+7.7pp)、**Retrieve P95 `28.34 ms`** (**`2.77x`** 提速) |
+| **Nginx 2× 无状态负载均衡** | 40 并发检索请求（`C=8`）经 Nginx `:8008` 转发至 `boardops-api-1/2` | **`40/40` HTTP 200 (0 错误)**、`79.42 QPS`、`P95 175.56 ms`、均衡分发 (`api-1: 22` / `api-2: 18`) |
+| **Chunk 级 ACL 零越权** | 10 条机密文档（`ECN_2026_Hardware_Errata.docx` / `historical_postmortem_cases.txt`）查询对比 `guest(L0)` vs `rf_hw(L2)` | **`guest` 机密泄漏 `0/10 (0.0%)`**、`rf_hw` 正常召回 **`10/10 (100.0%)`** |
+| **PG Checkpoint 断电恢复** | `interrupt()` 挂起高危写审批（`api-1`）→ 真实执行 `docker restart boardops-api-1 boardops-api-2` → `/resume` | **`7.64s` 全量重启后由 `api-2` 跨实例续跑完成**，写工具回读 `PLL_LOCKED`，**`0` 状态丢失** |
+| **Redis Fail-Open + SSE 续传** | ① `Last-Event-ID` 模拟断线续传；② 真实 `docker pause boardops-v3-redis` 期间发 20 次请求 | **SSE 补发 `232/232` 帧零丢失**、5D Exact Cache **`8.64 ms`**、Redis 冻结期间 **`20/20` HTTP 200** |
+| **独立 MCP 容器安全与幂等** | 直连 `:8010/mcp` Streamable HTTP：未授权角色、伪造 HMAC、同 `idempotency_key` 连续重放 3 次 | 未授权 **`403`**、伪造 HMAC **`403`**、3 次重放 **`unique_execution_ids=1`**（仅执行 1 次） |
+| **Kafka 告警风暴 + Outbox/DLQ** | 4,000 条 8 单板并发告警注入 `board.alarms.raw` + 正常/损坏 PDF 经 PG Outbox 异步入库 | 写入 **`25,552 ev/s`**、端到端 **`5,714 ev/s`**、**降噪 `97.82%`**、有效文档 `kb_v: 1→2`、毒丸 PDF 3 次重试进 **`rag.ingest.dlq`** |
+| **OTel + Prometheus + 内存** | Jaeger v2 OTLP 链路 + Prometheus 指标采集 + `docker stats --no-stream` | **4 微服务全链路 Trace 入库**、5 采集目标全 UP、**13 容器常驻总内存仅 `1.54 GiB`** |
+
+完整 12 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)。
 
 ---
 
-## 演进路线（`v2.1.0` 企业级全栈 + `SFT → DPO` + 公网 Demo 闭环）
+## 演进路线（`v3.0` 分布式云原生闭环）
 
 - [x] **v1.0**：204 页 TI 手册 V1→V2a/V2b 混合检索消融 + 10 场景 LangGraph Agent & MCP 2.x & Verifier + Stitch 4 视图工业控制台 + SSE 流式 + 硬件实体门控缓存 + SQLite Trace/多轮记忆 + 安全护栏
 - [x] **v1.1**：Docker 双容器全栈编排 + Gemini 4 Tier 1 三路架构对照（Token 省 `44.7x`）+ `gemini-decision-1` 无偏校准裁判 + 多模态时序图 PK
 - [x] **v2.0.0**：7 大硬件子系统 × 9 颗 TI 器件 (798p PDF) + 7 类企业文档 + SHA-256 增量索引（`0.31s`）+ 120 题多源消融（V2.1 Recall@5 **`98.0%`**, MRR **`0.9183`**）+ 30 组 Hold-out 故障场景 + 4 重清洗 848 条零泄露 QLoRA 蒸馏微调 + 真实 Linux `vLLM` 压测（Prefix Cache `29.7x` TTFT / `1,619 tok/s` / Guided JSON `100%`）+ GPU Reranker (`5.69 ms`, `905.6x`)
 - [x] **v2.1.0**：344 对零泄露 Verifier 偏好对 + True $\pi_{\text{ref}}$ DPO 两阶段后训练（`ZeroRetry 83.33% → 93.33%`、无脚手架纯模型 `100% / 100%`、防遗忘反升至 `97.7%`、P95 提速 `3.84x` vs 30B）+ Google Cloud Run Serverless 公网在线 Demo 上线 + GitHub 全量开源与实机截图交付
+- [x] **v3.0.0（`feat/v3.0-distributed`）**：Phase 2.5 + Phase 3 分布式云原生 13 容器全栈落地（PG 16 `PostgresSaver` 断电恢复 + 高危写操作 `interrupt()` 审批、Redis 8 Fail-Open / 5 维缓存 / SSE `Last-Event-ID` 续传、Qdrant 原生 Dense+Sparse+ACL Recall@5 `99.0%` / `28.34 ms`、独立 MCP Streamable HTTP 强幂等容器、Apache Kafka 3.9 KRaft 告警风暴聚合与 Outbox/DLQ、OpenTelemetry/Jaeger/Prometheus/Grafana 观测闭环）

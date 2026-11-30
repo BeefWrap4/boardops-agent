@@ -1,0 +1,224 @@
+"""OpenTelemetry 全链路分布式追踪 + Prometheus 核心业务与稳定性指标模块。
+
+设计原则：
+1. 优雅降级：未安装分布式依赖或未配置 OTLP Endpoint 时自动成为零开销空操作，不影响 Cloud Run 与离线单测；
+2. 全链路观测：自动插桩 FastAPI / HTTPX / Redis，并提供上下文管理器 trace_span() 覆盖 LangGraph 节点、
+   Qdrant 混合检索、MCP 远程工具调用与 LLM 推理；
+3. 核心 SRE 指标：缓存命中率、Redis Fail-Open 降级计数、Verifier 重试次数、人工审批中断计数、
+   告警吞吐量、DLQ 死信计数、LLM TTFT 直方图。
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+from boardops.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+
+try:
+    from prometheus_client import Counter, Histogram
+
+    _PROM_AVAILABLE = True
+except ImportError:
+    _PROM_AVAILABLE = False
+
+try:
+    from opentelemetry import trace as otel_trace
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    _OTEL_AVAILABLE = True
+except ImportError:
+    _OTEL_AVAILABLE = False
+
+_TRACER_INITIALIZED = False
+
+if _PROM_AVAILABLE:
+    CACHE_HITS_TOTAL = Counter(
+        "boardops_cache_hits_total",
+        "Total cache lookups by layer (exact/semantic) and result (hit/miss)",
+        ["layer", "result"],
+    )
+    REDIS_FAIL_OPEN_TOTAL = Counter(
+        "boardops_redis_fail_open_total",
+        "Total Redis Fail-Open degradations when Redis is unavailable or timed out",
+        ["operation"],
+    )
+    VERIFIER_RETRIES_TOTAL = Counter(
+        "boardops_verifier_retries_total",
+        "Total LangGraph Verifier check outcomes",
+        ["outcome"],
+    )
+    APPROVAL_INTERRUPTS_TOTAL = Counter(
+        "boardops_approval_interrupts_total",
+        "Total high-risk remediation HITL approval interrupts and decisions",
+        ["action_name", "decision"],
+    )
+    ACL_FILTERED_REQUESTS_TOTAL = Counter(
+        "boardops_acl_filtered_requests_total",
+        "Total RAG retrieval requests executed with chunk-level ACL prefiltering",
+        ["user_dept", "clearance"],
+    )
+    ALARM_EVENTS_PROCESSED_TOTAL = Counter(
+        "boardops_alarm_events_processed_total",
+        "Total raw alarm events processed by the Redpanda alarm-worker",
+        ["board_id"],
+    )
+    INCIDENTS_CREATED_TOTAL = Counter(
+        "boardops_incidents_created_total",
+        "Total deduplicated incidents emitted by alarm-worker",
+        ["primary_device"],
+    )
+    DLQ_MESSAGES_TOTAL = Counter(
+        "boardops_dlq_messages_total",
+        "Total poison messages routed to dead-letter queues",
+        ["topic"],
+    )
+    MCP_TOOL_CALLS_TOTAL = Counter(
+        "boardops_mcp_tool_calls_total",
+        "Total MCP tool invocations by tool name, mode (remote/local), and status",
+        ["tool_name", "mode", "status"],
+    )
+    LLM_TTFT_SECONDS = Histogram(
+        "boardops_llm_ttft_seconds",
+        "Time to first token (seconds) for streaming RAG/Agent responses",
+        buckets=(0.02, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+    )
+
+
+def init_telemetry(
+    app: Any | None = None,
+    *,
+    service_name: str | None = None,
+    settings: Settings | None = None,
+) -> bool:
+    """初始化 OpenTelemetry OTLP 追踪与 Prometheus FastAPI /metrics 暴露。"""
+    global _TRACER_INITIALIZED
+    cfg = settings or get_settings()
+    svc_name = service_name or cfg.otel_service_name
+
+    if app is not None and _PROM_AVAILABLE:
+        try:
+            from prometheus_fastapi_instrumentator import Instrumentator
+
+            Instrumentator(
+                should_group_status_codes=False,
+                excluded_handlers=["/metrics"],
+            ).instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Prometheus FastAPI instrumentation skipped: %s", exc)
+
+    if not cfg.otel_exporter_otlp_endpoint or not _OTEL_AVAILABLE:
+        return False
+
+    if not _TRACER_INITIALIZED:
+        resource = Resource.create(
+            {
+                "service.name": svc_name,
+                "service.instance.id": cfg.instance_id,
+                "deployment.environment": "distributed-v3",
+            }
+        )
+        provider = TracerProvider(resource=resource)
+        exporter = OTLPSpanExporter(
+            endpoint=cfg.otel_exporter_otlp_endpoint,
+            insecure=True,
+        )
+        provider.add_span_processor(BatchSpanProcessor(exporter))
+        otel_trace.set_tracer_provider(provider)
+        _TRACER_INITIALIZED = True
+
+        try:
+            from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+
+            HTTPXClientInstrumentor().instrument()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("HTTPX OTel instrumentation skipped: %s", exc)
+
+        try:
+            from opentelemetry.instrumentation.redis import RedisInstrumentor
+
+            RedisInstrumentor().instrument()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Redis OTel instrumentation skipped: %s", exc)
+
+    if app is not None:
+        try:
+            from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+            FastAPIInstrumentor.instrument_app(app)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("FastAPI OTel instrumentation skipped: %s", exc)
+
+    return True
+
+
+@contextmanager
+def trace_span(name: str, attributes: dict[str, Any] | None = None) -> Iterator[Any]:
+    """创建可嵌套的 OpenTelemetry Span；未启用 OTel 时零开销退化为空上下文。"""
+    if not _OTEL_AVAILABLE:
+        yield None
+        return
+    tracer = otel_trace.get_tracer("boardops.distributed")
+    with tracer.start_as_current_span(name) as span:
+        if attributes:
+            for k, v in attributes.items():
+                if v is not None:
+                    span.set_attribute(k, str(v) if not isinstance(v, (bool, int, float)) else v)
+        yield span
+
+
+def record_cache_lookup(layer: str, *, hit: bool) -> None:
+    if _PROM_AVAILABLE:
+        CACHE_HITS_TOTAL.labels(layer=layer, result="hit" if hit else "miss").inc()
+
+
+def record_redis_fail_open(operation: str) -> None:
+    if _PROM_AVAILABLE:
+        REDIS_FAIL_OPEN_TOTAL.labels(operation=operation).inc()
+
+
+def record_verifier_outcome(outcome: str) -> None:
+    if _PROM_AVAILABLE:
+        VERIFIER_RETRIES_TOTAL.labels(outcome=outcome).inc()
+
+
+def record_approval_interrupt(action_name: str, decision: str) -> None:
+    if _PROM_AVAILABLE:
+        APPROVAL_INTERRUPTS_TOTAL.labels(action_name=action_name, decision=decision).inc()
+
+
+def record_acl_request(user_dept: str, clearance: int) -> None:
+    if _PROM_AVAILABLE:
+        ACL_FILTERED_REQUESTS_TOTAL.labels(user_dept=user_dept, clearance=str(clearance)).inc()
+
+
+def record_alarm_events(board_id: str, count: int) -> None:
+    if _PROM_AVAILABLE:
+        ALARM_EVENTS_PROCESSED_TOTAL.labels(board_id=board_id).inc(count)
+
+
+def record_incident_created(primary_device: str) -> None:
+    if _PROM_AVAILABLE:
+        INCIDENTS_CREATED_TOTAL.labels(primary_device=primary_device).inc()
+
+
+def record_dlq_message(topic: str) -> None:
+    if _PROM_AVAILABLE:
+        DLQ_MESSAGES_TOTAL.labels(topic=topic).inc()
+
+
+def record_mcp_tool_call(tool_name: str, mode: str, status: str) -> None:
+    if _PROM_AVAILABLE:
+        MCP_TOOL_CALLS_TOTAL.labels(tool_name=tool_name, mode=mode, status=status).inc()
+
+
+def observe_llm_ttft(seconds: float) -> None:
+    if _PROM_AVAILABLE and seconds >= 0:
+        LLM_TTFT_SECONDS.observe(seconds)

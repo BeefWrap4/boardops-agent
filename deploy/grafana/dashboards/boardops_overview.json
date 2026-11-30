@@ -1,0 +1,134 @@
+{
+  "uid": "boardops-v3-sre",
+  "title": "BoardOps-Agent v3.0 — Distributed Cloud-Native SRE & LLM Overview",
+  "tags": ["boardops", "v3.0", "distributed", "sre"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total API Requests (Nginx 2x Pool)",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        { "expr": "sum(http_requests_total{job=\"boardops-api\"})", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Alarm Events Processed (Kafka 3.9)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        { "expr": "sum(boardops_alarm_events_processed_total) or vector(0)", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Redis Fail-Open Degradations",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        { "expr": "sum(boardops_redis_fail_open_total) or vector(0)", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] } } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Ingest DLQ Poison Messages",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        { "expr": "sum(boardops_dlq_messages_total) or vector(0)", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Load Balance Distribution by API Instance (api-1 vs api-2)",
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        {
+          "expr": "sum by (instance) (http_requests_total{job=\"boardops-api\"})",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "API P95 Latency (ms)",
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=\"boardops-api\"}[5m]))) * 1000",
+          "legendFormat": "P95 Latency (ms)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Cache Hits/Misses, ACL Filtered Queries & MCP Remote Calls",
+      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 8 },
+      "options": { "orientation": "horizontal", "displayMode": "gradient", "valueMode": "color", "showUnfilled": true },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        {
+          "expr": "sum by (layer, result) (boardops_cache_hits_total)",
+          "legendFormat": "cache {{layer}}:{{result}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (user_dept, clearance) (boardops_acl_filtered_requests_total)",
+          "legendFormat": "acl {{user_dept}}/L{{clearance}}",
+          "refId": "B"
+        },
+        {
+          "expr": "sum by (tool_name, mode) (boardops_mcp_tool_calls_total)",
+          "legendFormat": "mcp {{tool_name}} ({{mode}})",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "bargauge",
+      "title": "HITL Approval Interrupts, Deduplicated Incidents & Verifier Outcomes",
+      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 8 },
+      "options": { "orientation": "horizontal", "displayMode": "gradient", "valueMode": "color", "showUnfilled": true },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        {
+          "expr": "sum by (action_name, decision) (boardops_approval_interrupts_total)",
+          "legendFormat": "hitl {{action_name}}:{{decision}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (primary_device) (boardops_incidents_created_total)",
+          "legendFormat": "incident {{primary_device}}",
+          "refId": "B"
+        },
+        {
+          "expr": "sum by (outcome) (boardops_verifier_retries_total)",
+          "legendFormat": "verifier {{outcome}}",
+          "refId": "C"
+        }
+      ]
+    }
+  ]
+}

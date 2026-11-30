@@ -20,6 +20,7 @@ from typing import Any
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, Filter, PointStruct, VectorParams
 
+from boardops.ops.telemetry import record_cache_lookup
 from boardops.rag.parser import extract_hardware_entities
 
 CHIP_MODEL_RE = re.compile(r"\b(?:lmk\d{4,5}|lmx\d{4,5}|stm32[a-z0-9]*|xc7[a-z0-9]*)\b", re.IGNORECASE)
@@ -75,16 +76,21 @@ class HardwareSemanticCache:
         *,
         provider: str,
         use_reranker: bool,
+        tenant_id: str = "default",
+        acl_hash: str = "default",
+        kb_version: int = 1,
+        model_id: str = "default",
     ) -> tuple[dict[str, Any] | None, float]:
-        """查询语义缓存，命中返回 (缓存响应字典, 相似度)；未命中或实体门控拦截返回 (None, 0.0)。"""
+        """查询 5 维隔离语义缓存，命中返回 (缓存响应字典, 相似度)；未命中或门控拦截返回 (None, 0.0)。"""
         if not self.qdrant.collection_exists(self.collection):
+            record_cache_lookup("semantic", hit=False)
             return None, 0.0
 
         req_entities = extract_cache_entity_signature(question)
         resp = self.qdrant.query_points(
             collection_name=self.collection,
             query=query_vector,
-            limit=5,
+            limit=8,
         )
         now = time.time()
         for hit in resp.points:
@@ -92,7 +98,14 @@ class HardwareSemanticCache:
             if score < self.similarity_threshold:
                 continue
             payload = hit.payload or {}
-            if payload.get("provider") != provider or bool(payload.get("use_reranker")) != use_reranker:
+            if (
+                payload.get("provider") != provider
+                or bool(payload.get("use_reranker")) != use_reranker
+                or str(payload.get("tenant_id", "default")) != tenant_id
+                or str(payload.get("acl_hash", "default")) != acl_hash
+                or int(payload.get("kb_version", 1)) != kb_version
+                or str(payload.get("model_id", "default")) != model_id
+            ):
                 continue
             created_at = float(payload.get("created_at", 0.0))
             if now - created_at > self.ttl_seconds:
@@ -103,8 +116,10 @@ class HardwareSemanticCache:
                 continue
             cached_raw = payload.get("response_json")
             if cached_raw:
+                record_cache_lookup("semantic", hit=True)
                 return json.loads(str(cached_raw)), round(score, 4)
 
+        record_cache_lookup("semantic", hit=False)
         return None, 0.0
 
     def store(
@@ -115,14 +130,18 @@ class HardwareSemanticCache:
         *,
         provider: str,
         use_reranker: bool,
+        tenant_id: str = "default",
+        acl_hash: str = "default",
+        kb_version: int = 1,
+        model_id: str = "default",
     ) -> None:
-        """将问答结果写入语义缓存并附带硬件实体指纹与写入时间戳。"""
+        """将问答结果写入语义缓存并附带 5 维隔离指纹（租户/ACL/知识库版本/模型/硬件实体）。"""
         self._ensure_collection(len(query_vector))
         entities = extract_cache_entity_signature(question)
         point_id = str(
             uuid.uuid5(
                 uuid.NAMESPACE_DNS,
-                f"cache:{provider}:{use_reranker}:{question.strip().lower()}",
+                f"cache:{tenant_id}:{acl_hash}:v{kb_version}:{provider}:{model_id}:{use_reranker}:{question.strip().lower()}",
             )
         )
         self.qdrant.upsert(
@@ -135,6 +154,10 @@ class HardwareSemanticCache:
                         "question": question,
                         "provider": provider,
                         "use_reranker": use_reranker,
+                        "tenant_id": tenant_id,
+                        "acl_hash": acl_hash,
+                        "kb_version": kb_version,
+                        "model_id": model_id,
                         "entity_signature": entities,
                         "created_at": time.time(),
                         "response_json": json.dumps(response_dict, ensure_ascii=False),

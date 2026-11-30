@@ -7,10 +7,13 @@ import re
 import time
 from typing import Any
 
+from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from boardops.agent.state import DiagnosisState, StructuredDiagnosis, TraceStep
 from boardops.llm.client import LLMGateway, ProviderName
+from boardops.ops.security import ACLContext, get_remediation_plan
+from boardops.ops.telemetry import record_verifier_outcome, trace_span
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.simulator.board_sim import (
     BoardScenario,
@@ -22,6 +25,7 @@ from boardops.tools.fault_tree import (
     VALID_ROOT_CATEGORIES,
     query_fault_tree,
 )
+from boardops.tools.mcp_client import MCPHardwareToolClient
 from boardops.tools.register_tools import parse_register_hex
 
 # 合法的根因器件枚举集合（避免模型把 PLL_LMK04828 写成自由文本如 "TI LMK04828"）
@@ -107,125 +111,170 @@ def build_agent_nodes(
     scenarios: dict[str, BoardScenario] | None = None,
     rag_engine: HybridRAGv2 | None = None,
     llm_gateway: LLMGateway | None = None,
+    mcp_client: MCPHardwareToolClient | None = None,
 ) -> dict[str, Any]:
-    """工厂函数：注入可测试的依赖（场景库 / V2 RAG / LLM 网关），返回 6 个状态机节点函数。"""
+    """工厂函数：注入可测试的依赖（场景库 / V2-V3 RAG / LLM 网关 / 独立 MCP 客户端），返回 7 个状态机节点。"""
     scenario_map = scenarios if scenarios is not None else build_builtin_scenarios()
     llm = llm_gateway or LLMGateway()
+    tool_client = mcp_client or MCPHardwareToolClient()
 
     def triage_and_denoise(state: DiagnosisState) -> dict[str, Any]:
         """节点 1（确定性）：拉取场景原始日志，执行告警风暴去噪与首因排序。"""
         t0 = time.perf_counter()
         sid = state["scenario_id"]
-        scenario = scenario_map.get(sid)
-        if scenario is None:
-            raise ValueError(f"未知故障场景: {sid}")
+        with trace_span("agent.node.triage_and_denoise", {"scenario_id": sid}):
+            if tool_client.is_remote and scenarios is None:
+                remote_res = tool_client.call_tool("query_board_alarms", {"scenario_id": sid})
+                if "error" in remote_res:
+                    raise ValueError(remote_res["error"])
+                title = str(remote_res["title"])
+                summary_dict = dict(remote_res["summary"])
+            else:
+                scenario = scenario_map.get(sid)
+                if scenario is None:
+                    raise ValueError(f"未知故障场景: {sid}")
+                title = scenario.title
+                summary_dict = aggregate_alarm_storm(scenario.events).model_dump(mode="json")
 
-        summary = aggregate_alarm_storm(scenario.events)
-        first = summary.first_abnormal_event
-        msg = (
-            f"原始 {summary.raw_event_count} 条告警收敛为 {summary.unique_cluster_count} 个告警簇"
-            f"（降噪 {summary.noise_reduction_pct}%），首现异常: "
-            f"{first.device}:{first.alarm_code}"
-            if first
-            else "未发现异常告警"
-        )
-        return {
-            "scenario_title": scenario.title,
-            "alarm_summary": summary.model_dump(mode="json"),
-            "retry_count": 0,
-            "verification_errors": [],
-            "trace": _append_trace(
-                state, node="triage_and_denoise", status="ok", t0=t0, summary=msg
-            ),
-        }
+            first = summary_dict.get("first_abnormal_event")
+            msg = (
+                f"原始 {summary_dict.get('raw_event_count', 0)} 条告警收敛为 "
+                f"{summary_dict.get('unique_cluster_count', 0)} 个告警簇"
+                f"（降噪 {summary_dict.get('noise_reduction_pct', 0)}%），首现异常: "
+                f"{first['device']}:{first['alarm_code']}"
+                if first
+                else "未发现异常告警"
+            )
+            return {
+                "scenario_title": title,
+                "alarm_summary": summary_dict,
+                "retry_count": 0,
+                "verification_errors": [],
+                "trace": _append_trace(
+                    state, node="triage_and_denoise", status="ok", t0=t0, summary=msg
+                ),
+            }
 
     def inspect_hardware_state(state: DiagnosisState) -> dict[str, Any]:
-        """节点 2（确定性工具）：调用寄存器精确位域解析器 + 查询单板故障树。"""
+        """节点 2（确定性工具）：通过 MCP 工具解析十六进制寄存器位域 + 查询单板故障树。"""
         t0 = time.perf_counter()
         summary = state["alarm_summary"]
         clusters = summary.get("clusters", [])
         first = summary.get("first_abnormal_event") or {}
 
-        decoded_list: list[dict[str, Any]] = []
-        primary_anomalies: list[str] = []
-        mode_pin_meaning = ""
+        with trace_span(
+            "agent.node.inspect_hardware_state",
+            {"primary_device": first.get("device", ""), "mcp_remote": tool_client.is_remote},
+        ):
+            decoded_list: list[dict[str, Any]] = []
+            primary_anomalies: list[str] = []
+            mode_pin_meaning = ""
 
-        for cluster in clusters:
-            schema_id = cluster.get("register_schema")
-            reg_hex = cluster.get("register_hex")
-            if schema_id and reg_hex:
-                parsed = parse_register_hex(schema_id, reg_hex)
-                parsed_dict = parsed.model_dump(mode="json")
-                decoded_list.append(parsed_dict)
+            for cluster in clusters:
+                schema_id = cluster.get("register_schema")
+                reg_hex = cluster.get("register_hex")
+                if schema_id and reg_hex:
+                    if tool_client.is_remote:
+                        parsed_dict = dict(
+                            tool_client.call_tool(
+                                "parse_register_bits",
+                                {"schema_id": schema_id, "hex_value": reg_hex},
+                            )
+                        )
+                    else:
+                        parsed_dict = parse_register_hex(schema_id, reg_hex).model_dump(mode="json")
+                    decoded_list.append(parsed_dict)
 
-                # 记录首因器件的异常位域与 FPGA 启动模式引脚含义
-                if cluster.get("device") == first.get("device"):
-                    primary_anomalies.extend(parsed.anomalies)
-                    for f in parsed.fields:
-                        if f.name == "MODE_PINS":
-                            mode_pin_meaning = f.meaning
+                    if cluster.get("device") == first.get("device"):
+                        primary_anomalies.extend(list(parsed_dict.get("anomalies") or []))
+                        for f in parsed_dict.get("fields") or []:
+                            if f.get("name") == "MODE_PINS":
+                                mode_pin_meaning = str(f.get("meaning", ""))
 
-        hint = query_fault_tree(
-            primary_device=str(first.get("device", "")),
-            primary_alarm_code=str(first.get("alarm_code", "")),
-            decoded_anomalies=primary_anomalies,
-            mode_pin_meaning=mode_pin_meaning,
-        )
-        status = "ok" if hint.sufficient_evidence else "warn"
-        msg = (
-            f"解码 {len(decoded_list)} 个硬件寄存器；命中故障树 [{hint.matched_rule_id}] -> "
-            f"怀疑根因={hint.suspected_root_device}/{hint.suspected_category}"
-            f"（证据充分={hint.sufficient_evidence}）"
-        )
-        return {
-            "decoded_registers": decoded_list,
-            "fault_tree_hint": hint.model_dump(mode="json"),
-            "trace": _append_trace(
-                state, node="inspect_hardware_state", status=status, t0=t0, summary=msg
-            ),
-        }
+            if tool_client.is_remote:
+                hint_dict = dict(
+                    tool_client.call_tool(
+                        "lookup_fault_tree",
+                        {
+                            "primary_device": str(first.get("device", "")),
+                            "primary_alarm_code": str(first.get("alarm_code", "")),
+                            "decoded_anomalies": primary_anomalies,
+                            "mode_pin_meaning": mode_pin_meaning,
+                        },
+                    )
+                )
+            else:
+                hint_dict = query_fault_tree(
+                    primary_device=str(first.get("device", "")),
+                    primary_alarm_code=str(first.get("alarm_code", "")),
+                    decoded_anomalies=primary_anomalies,
+                    mode_pin_meaning=mode_pin_meaning,
+                ).model_dump(mode="json")
+
+            sufficient = bool(hint_dict.get("sufficient_evidence", False))
+            status = "ok" if sufficient else "warn"
+            msg = (
+                f"解码 {len(decoded_list)} 个硬件寄存器；命中故障树 [{hint_dict.get('matched_rule_id')}] -> "
+                f"怀疑根因={hint_dict.get('suspected_root_device')}/{hint_dict.get('suspected_category')}"
+                f"（证据充分={sufficient}）"
+            )
+            return {
+                "decoded_registers": decoded_list,
+                "fault_tree_hint": hint_dict,
+                "trace": _append_trace(
+                    state, node="inspect_hardware_state", status=status, t0=t0, summary=msg
+                ),
+            }
 
     def retrieve_datasheet(state: DiagnosisState) -> dict[str, Any]:
-        """节点 3（V2a 混合 RAG）：按故障树建议的查询词检索芯片手册，获取带页码的权威依据。"""
+        """节点 3（V2/V3 混合 RAG）：按故障树建议的查询词检索芯片手册（支持 Chunk 级 ACL 隔离）。"""
         t0 = time.perf_counter()
         hint = state.get("fault_tree_hint") or {}
         queries: list[str] = list(hint.get("recommended_datasheet_queries") or [])
+        acl_raw = state.get("acl_context")
+        acl_obj = ACLContext.model_validate(acl_raw) if acl_raw else None
 
         hits_out: list[dict[str, Any]] = []
         seen_pages: set[tuple[str, int]] = set()
 
-        if rag_engine is not None and queries:
-            for q in queries[:2]:
-                try:
-                    hits = rag_engine.retrieve(q, top_k=2, use_reranker=False)
-                except (RuntimeError, ValueError, OSError):
-                    hits = []
-                for h in hits:
-                    key = (h.source_file, h.page)
-                    if key in seen_pages:
-                        continue
-                    seen_pages.add(key)
-                    hits_out.append(
-                        {
-                            "source_file": h.source_file,
-                            "page": h.page,
-                            "section_title": h.section_title,
-                            "score": h.score,
-                            "excerpt": h.child_text[:900],
-                        }
-                    )
+        with trace_span("agent.node.retrieve_datasheet", {"query_count": len(queries[:2])}):
+            if rag_engine is not None and queries:
+                for q in queries[:2]:
+                    try:
+                        hits = rag_engine.retrieve(
+                            q,
+                            top_k=2,
+                            use_reranker=False,
+                            acl_context=acl_obj,
+                        )
+                    except (RuntimeError, ValueError, OSError):
+                        hits = []
+                    for h in hits:
+                        key = (h.source_file, h.page)
+                        if key in seen_pages:
+                            continue
+                        seen_pages.add(key)
+                        hits_out.append(
+                            {
+                                "source_file": h.source_file,
+                                "page": h.page,
+                                "section_title": h.section_title,
+                                "score": h.score,
+                                "excerpt": h.child_text[:900],
+                            }
+                        )
 
-        msg = (
-            f"执行 {len(queries[:2])} 条手册查询，命中 {len(hits_out)} 页权威参考"
-            if queries
-            else "当前故障类别无需外部手册或证据不足，跳过手册检索"
-        )
-        return {
-            "datasheet_hits": hits_out,
-            "trace": _append_trace(
-                state, node="retrieve_datasheet", status="ok", t0=t0, summary=msg
-            ),
-        }
+            msg = (
+                f"执行 {len(queries[:2])} 条手册查询，命中 {len(hits_out)} 页权威参考"
+                if queries
+                else "当前故障类别无需外部手册或证据不足，跳过手册检索"
+            )
+            return {
+                "datasheet_hits": hits_out,
+                "trace": _append_trace(
+                    state, node="retrieve_datasheet", status="ok", t0=t0, summary=msg
+                ),
+            }
 
     def synthesize_diagnosis(state: DiagnosisState) -> dict[str, Any]:
         """节点 4（LLM 综合推理）：汇总客观证据链，生成严格结构化的根因诊断 JSON。"""
@@ -363,6 +412,7 @@ def build_agent_nodes(
                 )
 
         passed = len(errors) == 0
+        record_verifier_outcome("pass" if passed else "retry")
         next_retry = int(state.get("retry_count") or 0) + (0 if passed else 1)
         status = "ok" if passed else "retry"
         msg = "全部 4 项防幻觉规则核验通过" if passed else f"核验拦截（{len(errors)} 项）: {'; '.join(errors)}"
@@ -413,6 +463,97 @@ def build_agent_nodes(
             ),
         }
 
+    def request_remediation_approval(state: DiagnosisState) -> dict[str, Any]:
+        """节点 7（高危写操作 HITL 审批门控）：使用 LangGraph 原生 interrupt() 挂起并持久化至 Checkpointer。"""
+        t0 = time.perf_counter()
+        diag = state.get("diagnosis") or {}
+        root_category = str(diag.get("root_category", ""))
+        target_device = str(diag.get("root_device", "UNKNOWN"))
+        thread_id = str(state.get("thread_id", ""))
+        plan = get_remediation_plan(root_category)
+        if plan is None:
+            return {
+                "pending_approval": None,
+                "remediation_result": {"status": "skipped", "reason": "当前根因无需写操作修复"},
+            }
+
+        approval_payload = {
+            "thread_id": thread_id,
+            "scenario_id": str(state.get("scenario_id", "")),
+            "action_name": plan["action_name"],
+            "target_device": target_device,
+            "risk_level": plan["risk_level"],
+            "description": plan["description"],
+            "root_category": root_category,
+            "root_cause_summary": str(diag.get("root_cause_summary", "")),
+        }
+
+        # LangGraph 原生中断点：首次执行到此自动挂起并将完整状态持久化到 PostgreSQL Checkpoint；
+        # 即使 API 容器全部重启，收到 Command(resume=...) 后仍会精确从此行恢复执行！
+        decision = interrupt(approval_payload)
+
+        with trace_span(
+            "agent.node.execute_remediation",
+            {
+                "action_name": plan["action_name"],
+                "approved": bool(decision.get("approved", False)),
+            },
+        ):
+            if not decision or not decision.get("approved", False):
+                approver = str((decision or {}).get("approver", "unknown"))
+                reason = str((decision or {}).get("reason", "值班工程师拒绝自动写操作"))
+                rej_res = {
+                    "status": "rejected",
+                    "approved": False,
+                    "approver": approver,
+                    "reason": reason,
+                    "action_name": plan["action_name"],
+                    "target_device": target_device,
+                }
+                return {
+                    "pending_approval": None,
+                    "remediation_result": rej_res,
+                    "trace": _append_trace(
+                        state,
+                        node="request_remediation_approval",
+                        status="warn",
+                        t0=t0,
+                        summary=f"审批被拒绝（审批人={approver}）：{reason}",
+                    ),
+                }
+
+            action_name = plan["action_name"]
+            idem_key = str(decision.get("idempotency_key") or f"idem_{thread_id}_{action_name}")
+            exec_res = tool_client.call_tool(
+                action_name,
+                {
+                    "target_device": target_device,
+                    "thread_id": thread_id,
+                    "approval_token": str(decision.get("approval_token", "")),
+                    "idempotency_key": idem_key,
+                    "role": str(decision.get("role", "oncall_admin")),
+                },
+            )
+            ok = bool(isinstance(exec_res, dict) and exec_res.get("executed"))
+            status = "ok" if ok else "warn"
+            msg = (
+                f"人工审批通过（审批人={decision.get('approver')}），已通过 MCP 执行写操作 "
+                f"{action_name}({target_device})，结果={exec_res.get('hardware_audit', {}).get('post_check', 'OK')}"
+                if ok
+                else f"写操作 {action_name} 执行被拒绝或失败：{exec_res}"
+            )
+            return {
+                "pending_approval": None,
+                "remediation_result": exec_res,
+                "trace": _append_trace(
+                    state,
+                    node="request_remediation_approval",
+                    status=status,
+                    t0=t0,
+                    summary=msg,
+                ),
+            }
+
     return {
         "triage_and_denoise": triage_and_denoise,
         "inspect_hardware_state": inspect_hardware_state,
@@ -420,4 +561,5 @@ def build_agent_nodes(
         "synthesize_diagnosis": synthesize_diagnosis,
         "verify_diagnosis": verify_diagnosis,
         "escalate_to_human": escalate_to_human,
+        "request_remediation_approval": request_remediation_approval,
     }

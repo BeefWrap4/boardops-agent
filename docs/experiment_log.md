@@ -373,6 +373,46 @@
 - 开源公开仓库：[https://github.com/BeefWrap4/boardops-agent](https://github.com/BeefWrap4/boardops-agent)（全量密钥扫描 0 泄露，附 Stitch 实机控制台截图与全部可复现 JSON/PNG 报告）；
 - 公网可体验 Demo（Google Cloud Run `us-central1`, Scale-to-Zero）：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)——支持无外部向量库/GPU 依赖的 `DEMO_MODE`（内置 `682 KB` gzip 压缩 2,680 切片硬件 BM25+V2.1 软路由索引 + 4 张预渲染 TI 图表 PNG + `40 req/hr/IP` 滑动窗口限流保护）。
 
+---
+
+## 里程碑 12：Phase 2.5 + Phase 3 分布式云原生多服务架构演进与全栈混沌验证（`v3.0` · 2026-12-01）
+
+在保留 `main` 分支（`v2.1.1`）单机轻量编排与 Cloud Run 线上 Demo 零破坏的前提下，在 `feat/v3.0-distributed` 分支通过独立编排文件 `docker-compose.distributed.yml`（子网 `10.220.0.0/24`）将平台完整演进为 **13 容器无状态分布式云原生架构**，并完成 8 项端到端实测与混沌演练（全部数据落盘 `eval/reports/distributed_v3_report.json`，总常驻内存仅 **`1.54 GiB`**）。
+
+### 1. 七大分布式架构升级（M1–M6）
+- **M1 · 状态外置与 HITL 断点续传**（`src/boardops/ops/pg_store.py`, `src/boardops/agent/graph.py`）：迁移 SQLite 至 **PostgreSQL 16**（`psycopg3 ConnectionPool` + `langgraph-checkpoint-postgres` 官方 `PostgresSaver`），新增节点 7 `request_remediation_approval` 基于 LangGraph 原生 `interrupt()` 拦截高危硬件写操作并落盘工单，通过 `POST /agent/diagnose/{thread_id}/resume`（`Command(resume=...)`）签发短效 HMAC-SHA256 审批令牌后跨副本恢复执行；
+- **M2 · Redis 8 Fail-Open、5 维缓存隔离与 SSE 零丢帧续传**（`src/boardops/ops/redis_layer.py`, `src/boardops/ops/semantic_cache.py`）：
+  - 全链路 Redis 超时收紧至 `150 ms`，异常自动递增 `boardops_redis_fail_open_total` 并静默放行；
+  - 原子 Lua 滑动窗口 IP 限流 + 两级 **5 维严格隔离缓存**（`tenant_id | acl_hash | kb_version | model_id | hw_entity_sig`）；
+  - 基于 Redis Streams 的 SSE 帧缓冲与 `Last-Event-ID` 补发端点（`GET /streams/{run_id}/replay`）；
+- **M3 · Qdrant 原生 Dense+Sparse(IDF) 混合检索 + Chunk 级 ACL 前置过滤 + Nginx 2× 无状态 API**（`src/boardops/rag/hybrid_v2.py`, `deploy/nginx.conf`）：
+  - 彻底移除 API 本地 `bm25_v2.json` 文件依赖，通过无状态 `blake2b` 32-bit 硬件分词稀疏向量 + Qdrant 服务端 `Modifier.IDF` + 原生 `Prefetch + Fusion.RRF` 实现无状态多副本一致检索；
+  - 检索前强制施加 `security_level <= user_clearance` 与 `allowed_depts` 过滤，杜绝密级文档进入重排或 LLM 上下文；
+- **M4 · 独立 MCP 2.x Streamable HTTP 微服务容器**（`src/boardops/tools/mcp_server.py`, `src/boardops/tools/mcp_client.py`）：拆分为独立容器 `:8010/mcp`（无状态 JSON Streamable HTTP），读写工具严格隔离，3 个高危写工具强制校验 `oncall_admin` 角色 + HMAC 审批令牌 + PostgreSQL `action_idempotency_keys` 强幂等；
+- **M5 · Apache Kafka 3.9 KRaft 实时告警风暴聚合与 Outbox/DLQ 异步入库**（`src/boardops/workers/alarm_worker.py`, `src/boardops/workers/ingest_worker.py`）：
+  - `alarm-worker` 按 `board_id` 分区消费 `board.alarms.raw`（4 分区），执行窗口去噪聚合与确定性初诊并幂等落盘 `incident_records`；
+  - `POST /rag/v2/documents/upload` 在单 PG ACID 事务内原子写 `ingest_jobs` 与 `outbox_events`；`ingest-worker` 经 Outbox Relay 投递 `rag.ingest.tasks`，入库成功后 `INCR boardops:kb_version` 触发全局 O(1) 缓存失效，毒丸文档 3 次退避重试失败后路由至 `rag.ingest.dlq`；
+- **M6 · 全链路可观测性**（`src/boardops/ops/telemetry.py`, `deploy/prometheus.yml`, `deploy/grafana/`）：OpenTelemetry OTLP gRPC 上报 **Jaeger v2 (`:16686`)**，**Prometheus (`:9090`)** 采集 API / MCP / Worker 业务指标并自动配置 **Grafana 11 (`:3000`)** SRE 监控大盘。
+
+### 2. 全栈 8 项实测与混沌演练成绩单（`eval/reports/distributed_v3_report.json` · `all_passed=true`）
+
+| 核验项 | 核心实测指标 | 结论 |
+| :--- | :--- | :---: |
+| **0. Qdrant V3 原生 Dense+Sparse+ACL (120Q)** | 2,680 切片无本地 BM25 文件；**Recall@5 `99.0%`** (+1.0pp vs V2.1)、DocHit `99.0%`、MRR `0.9137`、跨格式多跳 `92.3%` (+7.7pp)、**Retrieve P50 `23.53 ms` / P95 `28.34 ms`** (**`2.77x`** 提速) | PASS |
+| **1. Nginx 2× 无状态负载均衡 (`C=8`, 40 reqs)** | `40/40` HTTP 200 (0 错误)、`79.42 QPS`、`P50 79.45 ms` / `P95 175.56 ms`、均匀分发 `boardops-api-1: 22` / `boardops-api-2: 18` | PASS |
+| **2. Chunk 级 ACL 零越权（10 机密查询）** | `guest (Level 0)` 机密文档泄漏 **`0/10 (0.0%)`**；`rf_hw (Level 2)` 机密文档正常召回 **`10/10 (100.0%)`** | PASS |
+| **3. PG Checkpointer 断电恢复（真实 `docker restart`）** | `boardops-api-1` 挂起 `th_chaos_5e077556e8` → `docker restart boardops-api-1 boardops-api-2`（7.64s 恢复）→ **`boardops-api-2` 跨实例 `/resume` 完成**，MCP 回读 `PLL_LOCKED`，**0 状态丢失** | PASS |
+| **4. Redis `docker pause` Fail-Open + SSE 续传** | SSE `Last-Event-ID` 断线续传 **`232/232` 帧零丢失**；5D Exact Cache **`8.64 ms`**；Redis 冻结期间 **`20/20` HTTP 200** (`P95 175.86 ms`)，解冻瞬时自愈 | PASS |
+| **5. 独立 MCP 容器 (`:8010`) 安全与写幂等** | 未授权 `viewer` → **`403`**；伪造 HMAC → **`403`**；合法令牌 + 同 `idempotency_key` 连续重放 3 次 → **`unique_execution_ids=1`**（仅真实执行 1 次） | PASS |
+| **6. Kafka 4,000 告警风暴 + Outbox/DLQ** | 4,000 条 8 单板告警写入 **`25,552.4 ev/s`**（端到端 `0.70s` / **`5,714.3 ev/s`**），收敛为 9 条事故单（**平均降噪 `97.82%`**）；有效文档 `COMPLETED` 且 `kb_version 1→2`；毒丸 PDF 3 次重试进 **`rag.ingest.dlq`** 实测命中 | PASS |
+| **7. OTel/Jaeger + Prometheus + 内存足迹** | Jaeger 4 微服务全链路 Trace 入库；Prometheus 5 采集目标全 UP；**13 容器实测总内存 `1,574.7 MiB (1.54 GiB)`**；离线回归 **`33/33 pytest` + `ruff` 零告警** | PASS |
+
+### 3. Phase 3 实操排障沉淀（真实生产踩坑记录）
+1. **API cgroup 内存与冷启动全量解析职责分离**：初期在 `384m` 无状态 API 容器内同步触发 9 份 TI PDF 全量 `pymupdf4llm` 解析导致子进程 OOM 被 Nginx 报 `502`；将全量语料初始化与在线无状态检索解耦（在线增量单文件走 Outbox + `ingest-worker` 异步消费），并将 API/Worker cgroup 上限放宽至 `512m` 后零报错通过（稳态常驻仍仅 ~220–275 MiB）。
+2. **Nginx Docker 桥接网络 DNS 缓存**：`docker compose up --force-recreate` 重建后端容器后容器 IP 变化导致 Nginx 持有旧 IP 返回 `111 Connection refused`；重启 Nginx 刷新上游解析后恢复均衡分发，而 `docker restart` 原地重启保持 IP 不变（验证了 Check 3 的无缝故障恢复）。
+3. **MCP 2.3.0 Streamable HTTP 无状态模式 DNS Rebinding 保护**：`MCPServer.streamable_http_app()` 默认仅放行 `127.0.0.1` Host 头，容器间调用 `http://mcp-hw-tools:8010/mcp` 需显式关闭 `TransportSecuritySettings(enable_dns_rebinding_protection=False)` 并以 `stateless_http=True, json_response=True` 托管。
+
+
 
 
 

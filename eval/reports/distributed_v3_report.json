@@ -1,0 +1,294 @@
+{
+  "generated_at": "2026-11-30T19:10:49.647664+00:00",
+  "cluster_health": {
+    "healthy_instances": [
+      "boardops-api-1",
+      "boardops-api-2"
+    ],
+    "sample": {
+      "status": "ok",
+      "instance_id": "boardops-api-2",
+      "default_provider": "local",
+      "local_model": "boardops-qwen3-8b:v2-dpo",
+      "gemini_configured": false,
+      "demo_mode": false,
+      "pg_enabled": true,
+      "redis_enabled": true,
+      "redis_ok": true,
+      "native_hybrid": true,
+      "mcp_remote": true,
+      "kafka_enabled": true,
+      "kb_version": 1
+    }
+  },
+  "check_0_qdrant_native_hybrid_120q": {
+    "sync_report": {
+      "qdrant_mode": "server(http://127.0.0.1:6333)",
+      "collection": "hardware_datasheets_v3",
+      "added_files": [
+        "ti_dp83867ir_datasheet.pdf",
+        "ti_ds125df1610_datasheet.pdf",
+        "ti_ina226_datasheet.pdf",
+        "ti_lmk04828_datasheet.pdf",
+        "ti_lmx2594_datasheet.pdf",
+        "ti_tca9548a_datasheet.pdf",
+        "ti_tmp117_datasheet.pdf",
+        "ti_tps546d24a_datasheet.pdf",
+        "ti_ucd90120a_datasheet.pdf",
+        "Board_Bringup_and_Oncall_SOP.md",
+        "board_register_and_alarm_matrix.xlsx",
+        "carrier_board_bom_and_bus_map.csv",
+        "carrier_board_topology.yaml",
+        "ECN_2026_Hardware_Errata.docx",
+        "historical_postmortem_cases.txt",
+        "pmbus_rail_thresholds.json"
+      ],
+      "modified_files": [],
+      "skipped_unchanged_files": [],
+      "deleted_files": [],
+      "new_or_updated_chunks": 2680,
+      "total_active_chunks": 0,
+      "by_doc_type": {
+        "markdown": 6,
+        "docx": 6,
+        "excel": 6,
+        "csv": 2,
+        "yaml": 3,
+        "log_txt": 15,
+        "json": 2,
+        "datasheet_pdf": 2640
+      },
+      "elapsed_sec": 522.8,
+      "points_count": 2680
+    },
+    "answerable_count": 100,
+    "page_recall_at_5_pct": 99.0,
+    "doc_hit_rate_pct": 99.0,
+    "mrr": 0.9137,
+    "retrieve_p50_ms": 23.53,
+    "retrieve_p95_ms": 28.34,
+    "category_recall": {
+      "concept_zh": {
+        "hit": 4,
+        "total": 4,
+        "recall_pct": 100.0
+      },
+      "sequence": {
+        "hit": 3,
+        "total": 3,
+        "recall_pct": 100.0
+      },
+      "exact_register": {
+        "hit": 35,
+        "total": 35,
+        "recall_pct": 100.0
+      },
+      "numeric_timing_threshold": {
+        "hit": 25,
+        "total": 25,
+        "recall_pct": 100.0
+      },
+      "ecn_errata_sop_postmortem": {
+        "hit": 20,
+        "total": 20,
+        "recall_pct": 100.0
+      },
+      "cross_format_multi_hop": {
+        "hit": 12,
+        "total": 13,
+        "recall_pct": 92.3
+      }
+    }
+  },
+  "check_1_nginx_2x_concurrency": {
+    "total_requests": 40,
+    "concurrency": 8,
+    "http_200_count": 40,
+    "error_count": 0,
+    "throughput_qps": 79.42,
+    "p50_ms": 79.45,
+    "p95_ms": 175.56,
+    "upstream_distribution": {
+      "boardops-api-1": 22,
+      "boardops-api-2": 18
+    },
+    "both_replicas_served": true
+  },
+  "check_2_chunk_acl_security": {
+    "queries_tested": 10,
+    "guest_l0_confidential_leaks": 0,
+    "guest_leakage_rate_pct": 0.0,
+    "rf_hw_l2_confidential_hits": 10,
+    "rf_hw_recall_pct": 100.0,
+    "passed": true
+  },
+  "check_3_pg_checkpoint_crash_recovery": {
+    "thread_id": "th_chaos_5e077556e8",
+    "origin_instance": "boardops-api-1",
+    "resume_instance": "boardops-api-2",
+    "container_restart_sec": 7.64,
+    "paused_status": "pending_approval",
+    "paused_action": "sim_unlock_spi_lock",
+    "resumed_status": "completed",
+    "remediation_executed": true,
+    "post_check": "PLL_LOCKED",
+    "passed": true
+  },
+  "check_4_redis_fail_open_and_sse_replay": {
+    "sse_total_frames": 234,
+    "sse_replayed_frames": 232,
+    "sse_zero_loss_reconnect": true,
+    "exact_cache_hit": true,
+    "exact_cache_latency_ms": 8.64,
+    "redis_paused_requests": 20,
+    "redis_paused_http_200": 20,
+    "redis_paused_p95_ms": 175.86,
+    "redis_recovered_ok": true,
+    "passed": true
+  },
+  "check_5_standalone_mcp_security_idempotency": {
+    "mcp_health": {
+      "status": "ok",
+      "service": "mcp-hw-tools",
+      "transport": "streamable-http",
+      "read_tools": [
+        "query_board_alarms",
+        "parse_register_bits",
+        "lookup_fault_tree",
+        "search_hardware_datasheet"
+      ],
+      "write_tools": [
+        "sim_unlock_spi_lock",
+        "sim_reset_power_rail",
+        "sim_retimer_cdr_retrain"
+      ]
+    },
+    "unauth_viewer_status": 403,
+    "forged_hmac_status": 403,
+    "first_call_executed": true,
+    "first_call_replay_flag": false,
+    "second_call_replay_flag": true,
+    "third_call_replay_flag": true,
+    "unique_execution_ids": 1,
+    "passed": true
+  },
+  "check_6_kafka_alarm_storm_and_outbox_dlq": {
+    "alarm_events_produced": 4000,
+    "boards_count": 8,
+    "producer_throughput_eps": 25552.4,
+    "end_to_end_drain_sec": 0.7,
+    "effective_e2e_eps": 5714.3,
+    "deduped_incidents_persisted": 9,
+    "avg_noise_reduction_pct": 97.82,
+    "outbox_valid_job_status": "COMPLETED",
+    "outbox_valid_chunks": 1,
+    "kb_version_bumped": true,
+    "kb_version_before": 1,
+    "kb_version_after": 2,
+    "poison_job_status": "DLQ_FAILED",
+    "poison_job_retries": 3,
+    "dlq_topic_verified": true,
+    "passed": true
+  },
+  "check_7_observability_and_memory": {
+    "jaeger_services": [
+      "boardops-alarm-worker",
+      "boardops-api",
+      "boardops-ingest-worker",
+      "boardops-mcp-hw-tools"
+    ],
+    "jaeger_api_traces_sampled": 5,
+    "prometheus_up_targets": [
+      "boardops-api:boardops-api-1:8008",
+      "boardops-api:boardops-api-2:8008",
+      "boardops-mcp-hw-tools:mcp-hw-tools:8010",
+      "boardops-workers:alarm-worker:9101",
+      "boardops-workers:ingest-worker:9102"
+    ],
+    "container_count": 13,
+    "total_memory_mib": 1574.7,
+    "total_memory_gib": 1.54,
+    "containers": [
+      {
+        "name": "boardops-api-1",
+        "mem_mib": 217.4,
+        "mem_raw": "217.4MiB / 512MiB",
+        "cpu": "0.15%"
+      },
+      {
+        "name": "boardops-api-2",
+        "mem_mib": 274.8,
+        "mem_raw": "274.8MiB / 512MiB",
+        "cpu": "0.11%"
+      },
+      {
+        "name": "boardops-v3-alarm-worker",
+        "mem_mib": 80.0,
+        "mem_raw": "80.02MiB / 256MiB",
+        "cpu": "0.33%"
+      },
+      {
+        "name": "boardops-v3-grafana",
+        "mem_mib": 74.1,
+        "mem_raw": "74.09MiB / 256MiB",
+        "cpu": "1.71%"
+      },
+      {
+        "name": "boardops-v3-ingest-worker",
+        "mem_mib": 236.4,
+        "mem_raw": "236.4MiB / 512MiB",
+        "cpu": "0.39%"
+      },
+      {
+        "name": "boardops-v3-jaeger",
+        "mem_mib": 24.5,
+        "mem_raw": "24.49MiB / 256MiB",
+        "cpu": "0.24%"
+      },
+      {
+        "name": "boardops-v3-kafka",
+        "mem_mib": 317.0,
+        "mem_raw": "317MiB / 512MiB",
+        "cpu": "5.52%"
+      },
+      {
+        "name": "boardops-v3-mcp-tools",
+        "mem_mib": 175.4,
+        "mem_raw": "175.4MiB / 256MiB",
+        "cpu": "0.25%"
+      },
+      {
+        "name": "boardops-v3-nginx",
+        "mem_mib": 7.2,
+        "mem_raw": "7.176MiB / 64MiB",
+        "cpu": "0.00%"
+      },
+      {
+        "name": "boardops-v3-postgres",
+        "mem_mib": 67.0,
+        "mem_raw": "66.99MiB / 256MiB",
+        "cpu": "0.05%"
+      },
+      {
+        "name": "boardops-v3-prometheus",
+        "mem_mib": 26.4,
+        "mem_raw": "26.35MiB / 192MiB",
+        "cpu": "0.13%"
+      },
+      {
+        "name": "boardops-v3-qdrant",
+        "mem_mib": 65.2,
+        "mem_raw": "65.25MiB / 512MiB",
+        "cpu": "0.06%"
+      },
+      {
+        "name": "boardops-v3-redis",
+        "mem_mib": 9.3,
+        "mem_raw": "9.344MiB / 128MiB",
+        "cpu": "0.10%"
+      }
+    ],
+    "passed": true
+  },
+  "all_passed": true
+}

@@ -11,7 +11,7 @@ class TraceStep(BaseModel):
     """单个状态机节点的执行轨迹（供 API 返回和后续前端可视化展示）。"""
 
     node: str
-    status: Literal["ok", "warn", "retry", "escalated"]
+    status: Literal["ok", "warn", "retry", "escalated", "pending_approval"]
     latency_ms: float
     summary: str
 
@@ -36,7 +36,7 @@ class StructuredDiagnosis(BaseModel):
 
 
 class DiagnosisReport(BaseModel):
-    """最终对外返回的完整诊断结果（含结构化结论、Verifier 核验状态、原始工具证据与轨迹）。"""
+    """最终对外返回的完整诊断结果（含结构化结论、Verifier 核验状态、原始工具证据、人工审批状态与轨迹）。"""
 
     scenario_id: str
     scenario_title: str
@@ -52,6 +52,10 @@ class DiagnosisReport(BaseModel):
     datasheet_hits: list[dict[str, Any]]
     trace: list[TraceStep]
     total_latency_ms: float
+    thread_id: str | None = None
+    status: Literal["completed", "pending_approval", "rejected"] = "completed"
+    pending_approval: dict[str, Any] | None = None
+    remediation_result: dict[str, Any] | None = None
 
 
 class DiagnosisState(TypedDict, total=False):
@@ -60,9 +64,12 @@ class DiagnosisState(TypedDict, total=False):
     # 输入参数
     scenario_id: str
     scenario_title: str
+    thread_id: str
     provider: str | None
     model: str | None
     max_retries: int
+    require_approval: bool
+    acl_context: dict[str, Any] | None
 
     # 确定性工具节点采集的客观硬件证据
     alarm_summary: dict[str, Any]
@@ -78,6 +85,10 @@ class DiagnosisState(TypedDict, total=False):
     verified: bool
     verification_errors: list[str]
     retry_count: int
+
+    # 高危写操作人工审批与执行结果（LangGraph Checkpoint 持久化字段）
+    pending_approval: dict[str, Any] | None
+    remediation_result: dict[str, Any] | None
 
     # 全链路节点执行轨迹
     trace: list[dict[str, Any]]

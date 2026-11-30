@@ -86,6 +86,68 @@ class TraceAndMemoryStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_turns_session ON conversation_turns(session_id, id);
+
+                CREATE TABLE IF NOT EXISTS approval_tickets (
+                    thread_id TEXT PRIMARY KEY,
+                    scenario_id TEXT NOT NULL,
+                    action_name TEXT NOT NULL,
+                    target_device TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    approver TEXT,
+                    approval_token TEXT,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS action_idempotency_keys (
+                    idempotency_key TEXT PRIMARY KEY,
+                    action_name TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    target_device TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ingest_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    doc_type TEXT,
+                    security_level INTEGER NOT NULL DEFAULT 1,
+                    allowed_depts_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    retry_count INTEGER NOT NULL DEFAULT 0,
+                    chunk_count INTEGER NOT NULL DEFAULT 0,
+                    error_message TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS outbox_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT UNIQUE NOT NULL,
+                    topic TEXT NOT NULL,
+                    partition_key TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    published INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    published_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS incident_records (
+                    incident_id TEXT PRIMARY KEY,
+                    board_id TEXT NOT NULL,
+                    primary_device TEXT NOT NULL,
+                    primary_alarm_code TEXT NOT NULL,
+                    raw_event_count INTEGER NOT NULL,
+                    unique_cluster_count INTEGER NOT NULL,
+                    noise_reduction_pct REAL NOT NULL,
+                    status TEXT NOT NULL,
+                    diagnosis_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             self._conn.commit()
@@ -227,3 +289,324 @@ class TraceAndMemoryStore:
             used += len(t.content)
         kept_dialog.reverse()
         return anchors + kept_dialog
+
+    # ==================== V3 扩展：审批单 / 写幂等 / Outbox / 告警事故 ====================
+
+    def upsert_approval_ticket(
+        self,
+        *,
+        thread_id: str,
+        scenario_id: str,
+        action_name: str,
+        target_device: str,
+        status: str,
+        payload: dict[str, Any],
+        approver: str | None = None,
+        approval_token: str | None = None,
+        result: dict[str, Any] | None = None,
+    ) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO approval_tickets (
+                    thread_id, scenario_id, action_name, target_device, status,
+                    approver, approval_token, payload_json, result_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id) DO UPDATE SET
+                    status=excluded.status,
+                    approver=COALESCE(excluded.approver, approval_tickets.approver),
+                    approval_token=COALESCE(excluded.approval_token, approval_tickets.approval_token),
+                    result_json=COALESCE(excluded.result_json, approval_tickets.result_json),
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    thread_id,
+                    scenario_id,
+                    action_name,
+                    target_device,
+                    status,
+                    approver,
+                    approval_token,
+                    json.dumps(payload, ensure_ascii=False),
+                    json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    now,
+                    now,
+                ),
+            )
+            self._conn.commit()
+
+    def get_approval_ticket(self, thread_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM approval_tickets WHERE thread_id = ?",
+                (thread_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "thread_id": row["thread_id"],
+            "scenario_id": row["scenario_id"],
+            "action_name": row["action_name"],
+            "target_device": row["target_device"],
+            "status": row["status"],
+            "approver": row["approver"],
+            "payload": json.loads(row["payload_json"]),
+            "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_approval_tickets(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM approval_tickets ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "thread_id": r["thread_id"],
+                "scenario_id": r["scenario_id"],
+                "action_name": r["action_name"],
+                "target_device": r["target_device"],
+                "status": r["status"],
+                "approver": r["approver"],
+                "payload": json.loads(r["payload_json"]),
+                "result": json.loads(r["result_json"]) if r["result_json"] else None,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def get_idempotency_result(self, idempotency_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT result_json FROM action_idempotency_keys WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+        return json.loads(row["result_json"]) if row else None
+
+    def save_idempotency_result(
+        self,
+        *,
+        idempotency_key: str,
+        action_name: str,
+        thread_id: str,
+        target_device: str,
+        result: dict[str, Any],
+    ) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO action_idempotency_keys (
+                    idempotency_key, action_name, thread_id, target_device, result_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    idempotency_key,
+                    action_name,
+                    thread_id,
+                    target_device,
+                    json.dumps(result, ensure_ascii=False),
+                    now,
+                ),
+            )
+            self._conn.commit()
+
+    def create_ingest_job_with_outbox(
+        self,
+        *,
+        filename: str,
+        file_path: str,
+        doc_type: str,
+        security_level: int,
+        allowed_depts: list[str],
+        topic: str = "rag.ingest.tasks",
+    ) -> dict[str, Any]:
+        job_id = f"ing_{uuid.uuid4().hex[:12]}"
+        event_id = f"ev_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(UTC).isoformat()
+        event_payload = {
+            "event_id": event_id,
+            "job_id": job_id,
+            "filename": filename,
+            "file_path": file_path,
+            "doc_type": doc_type,
+            "security_level": security_level,
+            "allowed_depts": allowed_depts,
+            "created_at": now,
+        }
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ingest_jobs (
+                    job_id, filename, file_path, doc_type, security_level,
+                    allowed_depts_json, status, retry_count, chunk_count,
+                    error_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', 0, 0, NULL, ?, ?)
+                """,
+                (
+                    job_id,
+                    filename,
+                    file_path,
+                    doc_type,
+                    security_level,
+                    json.dumps(allowed_depts, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO outbox_events (
+                    event_id, topic, partition_key, payload_json, published, created_at
+                ) VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    event_id,
+                    topic,
+                    filename,
+                    json.dumps(event_payload, ensure_ascii=False),
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return {"job_id": job_id, "event_id": event_id, "status": "QUEUED", "filename": filename}
+
+    def update_ingest_job(
+        self,
+        job_id: str,
+        *,
+        status: str,
+        retry_count: int | None = None,
+        chunk_count: int | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE ingest_jobs
+                SET status = ?,
+                    retry_count = COALESCE(?, retry_count),
+                    chunk_count = COALESCE(?, chunk_count),
+                    error_message = COALESCE(?, error_message),
+                    updated_at = ?
+                WHERE job_id = ?
+                """,
+                (status, retry_count, chunk_count, error_message, now, job_id),
+            )
+            self._conn.commit()
+
+    def get_ingest_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ingest_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "job_id": row["job_id"],
+            "filename": row["filename"],
+            "file_path": row["file_path"],
+            "doc_type": row["doc_type"],
+            "security_level": int(row["security_level"]),
+            "allowed_depts": json.loads(row["allowed_depts_json"]),
+            "status": row["status"],
+            "retry_count": int(row["retry_count"]),
+            "chunk_count": int(row["chunk_count"]),
+            "error_message": row["error_message"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def fetch_unpublished_outbox(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM outbox_events WHERE published = 0 ORDER BY id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "event_id": r["event_id"],
+                "topic": r["topic"],
+                "partition_key": r["partition_key"],
+                "payload": json.loads(r["payload_json"]),
+            }
+            for r in rows
+        ]
+
+    def mark_outbox_published(self, event_id: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE outbox_events SET published = 1, published_at = ? WHERE event_id = ?",
+                (now, event_id),
+            )
+            self._conn.commit()
+
+    def save_incident_record(
+        self,
+        *,
+        incident_id: str,
+        board_id: str,
+        primary_device: str,
+        primary_alarm_code: str,
+        raw_event_count: int,
+        unique_cluster_count: int,
+        noise_reduction_pct: float,
+        status: str,
+        diagnosis: dict[str, Any],
+    ) -> bool:
+        """幂等落盘告警风暴聚合事故单（重复 incident_id 静默忽略，返回是否为新建记录）。"""
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO incident_records (
+                    incident_id, board_id, primary_device, primary_alarm_code,
+                    raw_event_count, unique_cluster_count, noise_reduction_pct,
+                    status, diagnosis_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    incident_id,
+                    board_id,
+                    primary_device,
+                    primary_alarm_code,
+                    raw_event_count,
+                    unique_cluster_count,
+                    noise_reduction_pct,
+                    status,
+                    json.dumps(diagnosis, ensure_ascii=False),
+                    now,
+                ),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def list_incidents(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM incident_records ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "incident_id": r["incident_id"],
+                "board_id": r["board_id"],
+                "primary_device": r["primary_device"],
+                "primary_alarm_code": r["primary_alarm_code"],
+                "raw_event_count": int(r["raw_event_count"]),
+                "unique_cluster_count": int(r["unique_cluster_count"]),
+                "noise_reduction_pct": float(r["noise_reduction_pct"]),
+                "status": r["status"],
+                "diagnosis": json.loads(r["diagnosis_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]

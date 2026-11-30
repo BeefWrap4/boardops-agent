@@ -1,0 +1,253 @@
+"""Redis 7 分布式缓存、原子 Lua 滑动窗口限流、知识库版本号与 SSE 断线重连事件缓冲层。
+
+核心稳定性保障（Fail-Open）：
+- 所有 Redis 操作配置极短超时（默认 150ms），一旦 Redis 发生 pause / 网络抖动 / 宕机，
+  立即捕获异常、递增 `boardops_redis_fail_open_total` 指标并静默放行，绝不拖垮主诊断链路。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from typing import Any
+
+from boardops.ops.telemetry import record_cache_lookup, record_redis_fail_open
+
+try:
+    import redis
+
+    _REDIS_AVAILABLE = True
+except ImportError:
+    redis = None  # type: ignore[assignment]
+    _REDIS_AVAILABLE = False
+
+# 原子 Lua 滑动窗口限流脚本：清理过期时间戳 -> 判断当前计数 -> 允许则写入新事件并刷新 TTL
+_SLIDING_WINDOW_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+local current = redis.call('ZCARD', key)
+if current >= limit then
+    return {0, current}
+end
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, math.ceil(window) + 5)
+return {1, current + 1}
+"""
+
+_KB_VERSION_KEY = "boardops:kb_version"
+
+
+class RedisDistributedLayer:
+    """支持严格 Fail-Open 的分布式 Redis 基础设施封装。"""
+
+    def __init__(
+        self,
+        redis_url: str = "",
+        *,
+        socket_timeout_sec: float = 0.15,
+    ) -> None:
+        self.redis_url = redis_url.strip()
+        self.socket_timeout_sec = socket_timeout_sec
+        self._client: Any | None = None
+        self._rate_script: Any | None = None
+        self._local_seq: int = 0
+
+        if self.redis_url and _REDIS_AVAILABLE:
+            self._client = redis.Redis.from_url(
+                self.redis_url,
+                socket_timeout=socket_timeout_sec,
+                socket_connect_timeout=socket_timeout_sec,
+                decode_responses=True,
+                retry_on_timeout=False,
+            )
+            self._rate_script = self._client.register_script(_SLIDING_WINDOW_LUA)
+
+    @property
+    def enabled(self) -> bool:
+        return self._client is not None
+
+    def ping(self) -> bool:
+        if self._client is None:
+            return False
+        try:
+            return bool(self._client.ping())
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("ping")
+            return False
+
+    # ==================== 1. 原子 Lua 分布式滑动窗口限流 ====================
+
+    def check_rate_limit(
+        self,
+        bucket_key: str,
+        *,
+        limit: int,
+        window_sec: int = 60,
+    ) -> tuple[bool, int, bool]:
+        """检查分布式限流。返回 (allowed, current_count, degraded_fail_open)。"""
+        if self._client is None or self._rate_script is None:
+            return True, 0, False
+        now = time.time()
+        member = f"{now:.6f}:{time.monotonic_ns()}"
+        try:
+            res = self._rate_script(
+                keys=[f"boardops:rl:{bucket_key}"],
+                args=[str(now), str(window_sec), str(limit), member],
+            )
+            allowed = bool(int(res[0]))
+            count = int(res[1])
+            return allowed, count, False
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("rate_limit")
+            return True, 0, True
+
+    # ==================== 2. 知识库全局版本号（缓存失效锚点） ====================
+
+    def get_kb_version(self) -> int:
+        if self._client is None:
+            return 1
+        try:
+            val = self._client.get(_KB_VERSION_KEY)
+            return int(val) if val is not None else 1
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("get_kb_version")
+            return 1
+
+    def bump_kb_version(self) -> int:
+        if self._client is None:
+            return 1
+        try:
+            return int(self._client.incr(_KB_VERSION_KEY))
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("bump_kb_version")
+            return 1
+
+    # ==================== 3. 5 维严格隔离 Exact Cache ====================
+
+    @staticmethod
+    def build_exact_cache_key(
+        *,
+        tenant_id: str,
+        acl_hash: str,
+        kb_version: int,
+        model_id: str,
+        entity_signature: list[str],
+        question: str,
+        use_reranker: bool,
+    ) -> str:
+        """构造 5 维隔离精确缓存键，彻底杜绝跨租户/跨密级/旧知识库/错寄存器误命中。"""
+        canonical = json.dumps(
+            {
+                "tenant": tenant_id,
+                "acl": acl_hash,
+                "kb_v": kb_version,
+                "model": model_id,
+                "rerank": use_reranker,
+                "entities": entity_signature,
+                "q": " ".join(question.strip().lower().split()),
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+        return f"boardops:exact_cache:v3:{digest}"
+
+    def get_exact_cache(self, cache_key: str) -> dict[str, Any] | None:
+        if self._client is None:
+            return None
+        try:
+            raw = self._client.get(cache_key)
+            if raw:
+                record_cache_lookup("exact", hit=True)
+                return json.loads(raw)
+            record_cache_lookup("exact", hit=False)
+            return None
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("get_exact_cache")
+            return None
+
+    def set_exact_cache(
+        self,
+        cache_key: str,
+        payload: dict[str, Any],
+        *,
+        ttl_sec: int = 1800,
+    ) -> bool:
+        if self._client is None:
+            return False
+        try:
+            self._client.setex(
+                cache_key,
+                ttl_sec,
+                json.dumps(payload, ensure_ascii=False),
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("set_exact_cache")
+            return False
+
+    # ==================== 4. SSE 断线重连事件缓冲（Redis Streams + Last-Event-ID） ====================
+
+    def publish_sse_event(
+        self,
+        run_id: str,
+        event_name: str,
+        payload: dict[str, Any],
+        *,
+        ttl_sec: int = 300,
+    ) -> str:
+        """将 SSE 帧写入 Redis Stream 并返回单调递增事件 ID，支持客户端携带 Last-Event-ID 零丢帧重连。"""
+        if self._client is None:
+            self._local_seq += 1
+            return f"local-{self._local_seq}"
+        stream_key = f"boardops:sse:{run_id}"
+        try:
+            event_id = self._client.xadd(
+                stream_key,
+                {
+                    "event": event_name,
+                    "data": json.dumps(payload, ensure_ascii=False),
+                },
+                maxlen=500,
+                approximate=True,
+            )
+            self._client.expire(stream_key, ttl_sec)
+            return str(event_id)
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("publish_sse_event")
+            self._local_seq += 1
+            return f"local-{self._local_seq}"
+
+    def replay_sse_events(
+        self,
+        run_id: str,
+        *,
+        last_event_id: str = "0-0",
+    ) -> list[dict[str, Any]]:
+        """按 Last-Event-ID 从 Redis Stream 补发断线期间遗漏的 SSE 帧（严格排他，不重复发送已收帧）。"""
+        if self._client is None:
+            return []
+        stream_key = f"boardops:sse:{run_id}"
+        start_id = "-" if not last_event_id or last_event_id == "0-0" else f"({last_event_id}"
+        try:
+            entries = self._client.xrange(stream_key, min=start_id, max="+")
+            out: list[dict[str, Any]] = []
+            for entry_id, fields in entries:
+                raw_data = fields.get("data", "{}")
+                out.append(
+                    {
+                        "id": str(entry_id),
+                        "event": str(fields.get("event", "message")),
+                        "data": json.loads(raw_data),
+                    }
+                )
+            return out
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("replay_sse_events")
+            return []

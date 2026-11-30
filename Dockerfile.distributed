@@ -1,0 +1,25 @@
+# Phase 3 分布式无状态统一镜像：共享 Python 3.12 + uv + distributed 依赖，
+# 同时驱动 boardops-api-1/2、mcp-hw-tools、alarm-worker 与 ingest-worker 四个微服务角色。
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ uv
+
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --extra agent --extra distributed --no-install-project
+
+COPY src ./src
+COPY ui ./ui
+COPY eval ./eval
+COPY data ./data
+
+RUN uv sync --frozen --no-dev --extra agent --extra distributed
+
+EXPOSE 8008 8010 9101 9102
+
+CMD ["uv", "run", "--no-sync", "uvicorn", "boardops.api.main:app", "--host", "0.0.0.0", "--port", "8008"]
