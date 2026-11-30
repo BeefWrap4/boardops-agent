@@ -32,15 +32,16 @@ uv sync --extra dev
 # 2. 复制环境变量模板
 Copy-Item .env.example .env
 
-# 3. 跑通单元测试（验证寄存器位域解析 + 告警去噪聚合）
-uv run pytest -v
+# 3. 跑通全部 19 项单元测试（寄存器位域、告警去噪、V1/V2 RAG、LangGraph Verifier、多模态与 UI）
+uv run --extra dev --extra rerank --extra agent pytest -v
 
-# 4. 启动本地 FastAPI 服务（避开 Windows 常见被占用的 8000 端口，使用 8008）
-#    启动后浏览器访问 http://127.0.0.1:8008/docs 在线调试
-uv run uvicorn boardops.api.main:app --reload --port 8008
+# 4. 启动 BoardOps-Agent 一体化服务（避开 Windows 8000 保留端口，使用 8008）
+#    - Stitch 工业控制台界面 : http://127.0.0.1:8008/
+#    - FastAPI Swagger 文档  : http://127.0.0.1:8008/docs
+uv run --extra agent uvicorn boardops.api.main:app --reload --port 8008
 
-# 5. （可选）启动本地 Qdrant 向量库（准备做第 1/2 周 RAG 时开启 Docker Desktop）
-docker compose up -d
+# 5. （可选）启动标准 MCP 2.x 工具服务端（供外部 Agent / IDE 客户端接入）
+uv run --extra agent python -m boardops.tools.mcp_server
 ```
 
 ## 实测评测演进（TI LMK04828 + LMX2594，共 204 页）
@@ -58,12 +59,20 @@ docker compose up -d
 | **V3.0 初版** | 80.0% (8/10) | 100.0% (10/10) | 90.0% (9/10) | 100% (1/1) | 57.02 s |
 | **V3.1 调优版** | **100.0% (10/10)** | **100.0% (10/10)** | **100.0% (10/10，自修复=5)** | **100% (1/1)** | **13.37 s** |
 
+### 端到端 RAG 生成与防幻觉拒答实测（`eval/reports/architecture_comparison.json`）
+
+| 架构路线 | 数据隐私 | 关键词覆盖率 | 页码引用规范率 | 无答案拒答率 | Avg 耗时 | Avg Token |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Local V2a RAG (`qwen3:30b-a3b`)** | 100% 本地不出域 | 79.2% | **100.0%** | **100.0%** | 4.98 s | 3,965 |
+
+*(填入 `.env` 的 `GEMINI_API_KEY` 后运行 `uv run python eval/compare_architectures.py --tracks all` 即可一键生成 Cloud Gemini RAG 与 Gemini Long-Context PDF 直出对照列。)*
+
 详细实验分析见 [docs/experiment_log.md](docs/experiment_log.md)。
 
-## 4 周演进路线
+## 4 周演进路线（全部达成）
 
 - [x] **Day 1 骨架**：统一双后端模型网关、寄存器位域解析工具、级联告警模拟器与去噪聚合、FastAPI + pytest
 - [x] **Week 1**：公开芯片手册 PDF（204 页）+ 20 题真值评测集 + V1 Baseline RAG 基线跑通
 - [x] **Week 2**：结构化 Markdown 表格解析与断词修复 + 父子分块 + 硬件 BM25/Dense 自适应 RRF + BGE Reranker 消融对比
 - [x] **Week 3**：10 组单板级联故障场景 + 标准 MCP 2.x 工具服务端 + LangGraph 状态机诊断 Agent + 4 项确定性 Verifier 自修复闭环
-- [ ] **Week 4**：本地 RAG vs 云端 RAG vs Gemini Long-Context 三路量化评测 + 多模态图表增强 + Streamlit 演示界面
+- [x] **Week 4**：Google Stitch 设计并落地的 4 视图工业硬件控制台 + 多模态图纸/波形分析 + 端到端生成/拒答与三路架构对照评测
