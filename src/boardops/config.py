@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_local_path: Path = Path("./.local_data/qdrant_local")
     qdrant_collection: str = "hardware_datasheets_v1"
+    qdrant_collection_v2: str = "hardware_datasheets_v2"
+    bm25_index_path: Path = Path("./.local_data/bm25_v2.json")
     datasheets_dir: Path = Path("./data/datasheets")
     database_url: str = "sqlite:///./.local_data/boardops.db"
 

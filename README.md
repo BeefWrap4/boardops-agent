@@ -43,10 +43,20 @@ uv run uvicorn boardops.api.main:app --reload --port 8008
 docker compose up -d
 ```
 
+## 实测评测演进（TI LMK04828 + LMX2594，共 204 页）
+
+| 版本 | 核心方案 | Page Recall@5 | 精确寄存器召回 | MRR | Retrieve P95 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **V1 Baseline** | PyMuPDF 固定切块 + `bge-m3` 纯向量 | 81.25% (13/16) | 66.7% (6/9) | 0.7708 | 40.19 ms |
+| **V2a 混合检索** | Markdown 表格断词修复 + 父子分块 + 硬件 BM25 + 自适应 RRF | **100.00% (16/16)** | **100.0% (9/9)** | **0.9375** | **39.38 ms** |
+| **V2b + Reranker** | V2a + 本地 `bge-reranker-v2-m3` (CPU 消融对照) | 100.00% (16/16) | 100.0% (9/9) | 0.9187 | 5153.05 ms |
+
+详细实验分析见 [docs/experiment_log.md](docs/experiment_log.md)。
+
 ## 4 周演进路线
 
 - [x] **Day 1 骨架**：统一双后端模型网关、寄存器位域解析工具、级联告警模拟器与去噪聚合、FastAPI + pytest
-- [ ] **Week 1**：下载 3 份公开芯片手册 PDF + 构建 40 题评测集 + 跑通 V1 Baseline RAG
-- [ ] **Week 2**：接入 MinerU/Docling 保留寄存器表格 + Qdrant 混合检索（BGE-M3 + BGE-Reranker-v2-m3）+ 中英 Query 改写 + 离线图表多模态增强
+- [x] **Week 1**：公开芯片手册 PDF（204 页）+ 20 题真值评测集 + V1 Baseline RAG 基线跑通
+- [x] **Week 2**：结构化 Markdown 表格解析与断词修复 + 父子分块 + 硬件 BM25/Dense 自适应 RRF + BGE Reranker 消融对比
 - [ ] **Week 3**：LangGraph 状态机诊断 Agent + MCP 工具层 + Verifier 证据核验 + 20 组级联告警评测
-- [ ] **Week 4**：本地 RAG vs 云端 RAG vs Gemini Long-Context 三路量化评测 + Streamlit 演示界面 + 录屏包装
+- [ ] **Week 4**：本地 RAG vs 云端 RAG vs Gemini Long-Context 三路量化评测 + 多模态图表增强 + Streamlit 演示界面

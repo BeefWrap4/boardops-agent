@@ -7,7 +7,8 @@ from pydantic import BaseModel
 
 from boardops.config import get_settings
 from boardops.llm.client import LLMGateway, LLMResponse, ProviderName
-from boardops.rag.baseline import BaselineRAG, IngestReport, RagAnswer
+from boardops.rag.baseline import BaselineRAG, IngestReport, RagAnswer, create_qdrant_client
+from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.simulator.board_sim import (
     AlarmStormSummary,
     aggregate_alarm_storm,
@@ -22,21 +23,40 @@ from boardops.tools.register_tools import (
 # 初始化 FastAPI 应用实例，会自动生成 OpenAPI/Swagger 交互文档（/docs）
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="0.1.0",
-    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台",
+    version="0.2.0",
+    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（支持 V1/V2 混合检索与精排）",
 )
 
-# 启动时在内存中加载内置仿真场景；RAG 引擎按需懒加载，避免未入库前占用本地 Qdrant 文件锁
+# 启动时在内存中加载内置仿真场景；V1/V2 RAG 共享同一个 Qdrant 客户端，避免本地磁盘模式文件锁冲突
 SCENARIOS = build_builtin_scenarios()
-_RAG_ENGINE: BaselineRAG | None = None
+_QDRANT_SINGLETON: tuple[object, str] | None = None
+_RAG_V1_ENGINE: BaselineRAG | None = None
+_RAG_V2_ENGINE: HybridRAGv2 | None = None
+
+
+def _get_shared_qdrant():
+    global _QDRANT_SINGLETON
+    if _QDRANT_SINGLETON is None:
+        _QDRANT_SINGLETON = create_qdrant_client(get_settings())
+    return _QDRANT_SINGLETON
 
 
 def get_rag_engine() -> BaselineRAG:
-    """获取进程内单例 BaselineRAG 引擎。"""
-    global _RAG_ENGINE
-    if _RAG_ENGINE is None:
-        _RAG_ENGINE = BaselineRAG()
-    return _RAG_ENGINE
+    """获取进程内单例 V1 BaselineRAG 引擎。"""
+    global _RAG_V1_ENGINE
+    if _RAG_V1_ENGINE is None:
+        client, mode = _get_shared_qdrant()
+        _RAG_V1_ENGINE = BaselineRAG(qdrant_client=client, qdrant_mode=mode)  # type: ignore[arg-type]
+    return _RAG_V1_ENGINE
+
+
+def get_rag_v2_engine() -> HybridRAGv2:
+    """获取进程内单例 V2 HybridRAGv2 引擎（结构化表格 + Dense/BM25 RRF + BGE Rerank）。"""
+    global _RAG_V2_ENGINE
+    if _RAG_V2_ENGINE is None:
+        client, mode = _get_shared_qdrant()
+        _RAG_V2_ENGINE = HybridRAGv2(qdrant_client=client, qdrant_mode=mode)  # type: ignore[arg-type]
+    return _RAG_V2_ENGINE
 
 
 class RegisterParseRequest(BaseModel):
@@ -177,3 +197,49 @@ def rag_query(req: RagQueryRequest) -> RagAnswer:
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"RAG query failed: {exc}") from exc
+
+
+class RagV2IngestRequest(BaseModel):
+    """V2 结构化混合检索入库参数。"""
+
+    max_chunk_chars: int = 1000
+    max_table_chars: int = 2400
+    recreate: bool = True
+
+
+class RagV2QueryRequest(BaseModel):
+    """V2 混合检索 + 精排问答请求体。"""
+
+    question: str
+    top_k: int = 5
+    use_reranker: bool = True
+    provider: ProviderName | None = None
+    model: str | None = None
+
+
+@app.post("/rag/v2/ingest", response_model=IngestReport)
+def rag_v2_ingest(req: RagV2IngestRequest) -> IngestReport:
+    """V2 全量入库：Markdown 表格解析 + 父子分块 + Qdrant 稠密向量 + BM25 稀疏索引。"""
+    try:
+        return get_rag_v2_engine().ingest_directory(
+            max_chunk_chars=req.max_chunk_chars,
+            max_table_chars=req.max_table_chars,
+            recreate=req.recreate,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"RAG V2 ingest failed: {exc}") from exc
+
+
+@app.post("/rag/v2/query", response_model=RagAnswer)
+def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
+    """基于 V2 混合 RAG（Dense + BM25 + RRF + BGE-Reranker-v2-m3 + 父上下文）生成带页码溯源的回答。"""
+    try:
+        return get_rag_v2_engine().query(
+            req.question,
+            top_k=req.top_k,
+            use_reranker=req.use_reranker,
+            provider=req.provider,
+            model=req.model,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"RAG V2 query failed: {exc}") from exc

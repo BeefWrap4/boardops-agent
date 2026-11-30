@@ -14,9 +14,17 @@ dependencies = [
     "qdrant-client>=1.13.0",
     "httpx>=0.28.0",
     "pymupdf>=1.25.0",
+    "pymupdf4llm>=0.0.17",
+    "rank-bm25>=0.2.2",
 ]
 
 [project.optional-dependencies]
+rerank = [
+    "torch>=2.5.0",
+    "transformers>=4.45.0",
+    "safetensors>=0.4.5",
+    "sentencepiece>=0.2.0",
+]
 agent = [
     "langgraph>=0.3.0",
     "mcp>=1.6.0",
