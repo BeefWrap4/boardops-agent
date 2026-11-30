@@ -529,7 +529,8 @@ class HybridRAGv2:
             provider=provider,
             model=model,
             temperature=0.1,
-            max_tokens=1024,
+            max_tokens=1536,
+            disable_thinking=True,
         )
         citations = [
             RetrievedChunk(

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from boardops.agent.graph import BoardDiagnosisAgent
@@ -11,6 +16,12 @@ from boardops.config import get_settings
 from boardops.llm.client import LLMGateway, LLMResponse, ProviderName
 from boardops.rag.baseline import BaselineRAG, IngestReport, RagAnswer, create_qdrant_client
 from boardops.rag.hybrid_v2 import HybridRAGv2
+from boardops.rag.multimodal import (
+    DATASHEET_DIAGRAM_PRESETS,
+    MultimodalAnalysisResult,
+    MultimodalHardwareAnalyzer,
+    render_pdf_page_png_bytes,
+)
 from boardops.simulator.board_sim import (
     AlarmStormSummary,
     aggregate_alarm_storm,
@@ -25,9 +36,13 @@ from boardops.tools.register_tools import (
 # 初始化 FastAPI 应用实例，会自动生成 OpenAPI/Swagger 交互文档（/docs）
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="0.3.0",
-    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（V2 混合检索 + LangGraph 诊断 Agent）",
+    version="1.0.0",
+    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（V2 混合检索 + LangGraph Agent + 多模态分析）",
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+UI_INDEX_PATH = PROJECT_ROOT / "ui" / "index.html"
+REPORTS_DIR = PROJECT_ROOT / "eval" / "reports"
 
 # 启动时在内存中加载内置仿真场景；V1/V2 RAG 与诊断 Agent 共享 Qdrant 客户端，避免本地磁盘模式文件锁冲突
 SCENARIOS = build_builtin_scenarios()
@@ -282,3 +297,104 @@ def agent_diagnose(req: AgentDiagnoseRequest) -> DiagnosisReport:
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Agent diagnosis failed: {exc}") from exc
+
+
+# ==================== 第 4 周：Stitch 前端控制台、多模态图纸分析与评测看板接口 ====================
+
+
+@app.get("/", include_in_schema=False)
+def serve_console_ui() -> FileResponse:
+    """直接挂载基于 Stitch 设计规范构建的工业硬件诊断控制台界面。"""
+    if not UI_INDEX_PATH.exists():
+        raise HTTPException(status_code=404, detail="UI file ui/index.html not found.")
+    return FileResponse(UI_INDEX_PATH, media_type="text/html; charset=utf-8")
+
+
+@app.get("/eval/reports")
+def get_eval_reports() -> dict[str, Any]:
+    """读取 eval/reports/ 下的真实评测与消融实验 JSON，供评测看板可视化展示。"""
+    files = {
+        "rag_ablation": REPORTS_DIR / "rag_v1_vs_v2_report.json",
+        "agent_v3": REPORTS_DIR / "agent_v3_report.json",
+        "architecture_comparison": REPORTS_DIR / "architecture_comparison.json",
+    }
+    payload: dict[str, Any] = {}
+    for key, path in files.items():
+        if path.exists():
+            payload[key] = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            payload[key] = None
+    return payload
+
+
+@app.get("/multimodal/presets")
+def get_multimodal_presets() -> list[dict[str, Any]]:
+    """列出内置的 4 张公开芯片手册经典图表页（时序图、PLL 框图、DLD 状态流程图）。"""
+    return [p.model_dump() for p in DATASHEET_DIAGRAM_PRESETS]
+
+
+@app.get("/multimodal/presets/{preset_id}/image")
+def get_multimodal_preset_image(preset_id: str) -> Response:
+    """将指定预设的 PDF 图表页实时渲染为 PNG 图片，供前端直观预览。"""
+    preset = next((p for p in DATASHEET_DIAGRAM_PRESETS if p.preset_id == preset_id), None)
+    if preset is None:
+        raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found.")
+    pdf_path = get_settings().datasheets_dir / preset.pdf_file
+    try:
+        png_bytes = render_pdf_page_png_bytes(pdf_path, preset.page, dpi=140)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=png_bytes, media_type="image/png")
+
+
+class MultimodalPresetRequest(BaseModel):
+    preset_id: str
+    question: str | None = None
+    provider: ProviderName | None = None
+    model: str | None = None
+
+
+@app.post("/multimodal/analyze-preset", response_model=MultimodalAnalysisResult)
+def analyze_multimodal_preset(req: MultimodalPresetRequest) -> MultimodalAnalysisResult:
+    """调用多模态模型（Gemini 4 或本地 llava）深度解读内置芯片手册图表页。"""
+    analyzer = MultimodalHardwareAnalyzer()
+    try:
+        res, _ = analyzer.analyze_datasheet_preset(
+            req.preset_id,
+            question=req.question,
+            provider=req.provider,
+            model=req.model,
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Multimodal analysis failed: {exc}") from exc
+
+
+@app.post("/multimodal/analyze-upload", response_model=MultimodalAnalysisResult)
+async def analyze_multimodal_upload(
+    file: Annotated[UploadFile, File()],
+    question: Annotated[str, Form()] = "请解读该示波器波形/硬件图纸中的关键信号特征、潜在异常和排查建议。",
+    provider: Annotated[ProviderName | None, Form()] = None,
+    model: Annotated[str | None, Form()] = None,
+) -> MultimodalAnalysisResult:
+    """上传示波器波形截图、逻辑分析仪截图或原理图局部，执行多模态硬件分析。"""
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="上传文件为空。")
+    mime = file.content_type or "image/png"
+    analyzer = MultimodalHardwareAnalyzer()
+    try:
+        return analyzer.analyze_image_bytes(
+            raw_bytes,
+            mime_type=mime,
+            question=question,
+            provider=provider,
+            model=model,
+            source_label=file.filename or "uploaded_image",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Multimodal upload analysis failed: {exc}") from exc

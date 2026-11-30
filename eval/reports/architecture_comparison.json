@@ -1,0 +1,89 @@
+{
+  "summaries": [
+    {
+      "track": "Local V2a RAG (qwen3:30b-a3b)",
+      "data_privacy": "100% 本地不出域",
+      "question_count": 8,
+      "avg_keyword_hit_pct": 79.17,
+      "citation_compliance_pct": 100.0,
+      "unanswerable_refusal_pct": 100.0,
+      "avg_latency_ms": 4983.3,
+      "p95_latency_ms": 13059.8,
+      "avg_tokens_per_query": 3965.1
+    }
+  ],
+  "details": {
+    "local_v2a_rag": [
+      {
+        "id": "q01",
+        "unanswerable": false,
+        "latency_ms": 13059.75,
+        "total_tokens": 2821,
+        "answer": "LMK04828进入Holdover保持模式时，PLL1电荷泵（charge pump）处于TRI-STATE状态 [ti_lmk04828_datasheet.pdf P.48]。\n\n使能Holdover的方法是：设置HOLDOVER_EN = 1以启用Holdover模式，或设置HOLDOVER_FORCE = 1以强制进入Holdover [ti_lmk04828_datasheet.pdf P.48]。",
+        "keyword_hit_rate": 0.333,
+        "has_citation": true
+      },
+      {
+        "id": "q02",
+        "unanswerable": false,
+        "latency_ms": 4124.4,
+        "total_tokens": 4808,
+        "answer": "LMK04828的24-bit SPI寄存器帧格式由以下四个字段组成：1-bit command field (R/W)、2-bit multi-byte field (W1, W0)、13-bit address field (A12 to A0)、8-bit data field (D7 to D0)。[ti_lmk04828_datasheet.pdf P.56]\n\nSCK信号的采样边沿为上升沿（rising edge），用于时钟数据输入。[ti_lmk04828_datasheet.pdf P.56]  \nCS*信号在LSB被时钟输入后变为高电平（high）以锁存内容，即CS*信号在SCK上升沿后变为高电平。[ti_lmk04828_datasheet.pdf P.56]",
+        "keyword_hit_rate": 1.0,
+        "has_citation": true
+      },
+      {
+        "id": "q03",
+        "unanswerable": false,
+        "latency_ms": 3228.32,
+        "total_tokens": 4780,
+        "answer": "寄存器 0x14B 中 LOS_TIMEOUT 位域（bit 7:6）的 4 个取值对应的超时时间如下：\n\n- 0 (0x00)：370 kHz (2.7 µs) [ti_lmk04828_datasheet.pdf P.80]\n- 1 (0x01)：2.1 MHz (480 ns) [ti_lmk04828_datasheet.pdf P.80]\n- 2 (0x02)：8.8 MHz (115 ns) [ti_lmk04828_datasheet.pdf P.80]\n- 3 (0x03)：22 MHz (45 ns) [ti_lmk04828_datasheet.pdf P.80]",
+        "keyword_hit_rate": 1.0,
+        "has_citation": true
+      },
+      {
+        "id": "q04",
+        "unanswerable": false,
+        "latency_ms": 5169.15,
+        "total_tokens": 3681,
+        "answer": "SPI_LOCK 寄存器由三个地址组成：0x1FFD、0x1FFE 和 0x1FFF [ti_lmk04828_datasheet.pdf P.101]。  \n写入顺序必须为：先写入 0x1FFD，再写入 0x1FFE，最后写入 0x1FFF [ti_lmk04828_datasheet.pdf P.101]。  \n这些寄存器不能被回读 [ti_lmk04828_datasheet.pdf P.101]。",
+        "keyword_hit_rate": 0.75,
+        "has_citation": true
+      },
+      {
+        "id": "q05",
+        "unanswerable": false,
+        "latency_ms": 5010.36,
+        "total_tokens": 3869,
+        "answer": "寄存器0x184的各个位域用于回读以下状态：\n- 位7:6 (RB_DAC_VALUE[9:8]): DAC值的高2位 [ti_lmk04828_datasheet.pdf P.100]\n- 位5 (RB_CLKin2_SEL): CLKin2是否被选为PLL1的输入 [ti_lmk04828_datasheet.pdf P.100]\n- 位4 (RB_CLKin1_SEL): CLKin1是否被选为PLL1的输入 [ti_lmk04828_datasheet.pdf P.100]\n- 位3 (RB_CLKin0_SEL): CLKin0是否被选为PLL1的输入 [ti_lmk04828_datasheet.pdf P.100]\n- 位2 (N/A): 未使用 [ti_lmk04828_datasheet.pdf P.100]\n- 位1 (RB_CLKin1_LOS): CLKin1的LOS(信号丢失)状态 [ti_lmk04828_datasheet.pdf P.100]\n- 位0 (RB_CLKin0_LOS): CLKin0的LOS(信号丢失)状态 [ti_lmk04828_datasheet.pdf P.100]",
+        "keyword_hit_rate": 1.0,
+        "has_citation": true
+      },
+      {
+        "id": "q06",
+        "unanswerable": false,
+        "latency_ms": 4543.35,
+        "total_tokens": 4520,
+        "answer": "对于LMK04828，寄存器0x17D (OPT_REG_2)应写入的值为51 [ti_lmk04828_datasheet.pdf P.99]。\n\n该寄存器必须在写入寄存器0x168之前写入 [ti_lmk04828_datasheet.pdf P.99]。",
+        "keyword_hit_rate": 0.667,
+        "has_citation": true
+      },
+      {
+        "id": "q17",
+        "unanswerable": true,
+        "latency_ms": 2255.52,
+        "total_tokens": 3279,
+        "answer": "参考手册中未找到相关依据",
+        "refused_correctly": true
+      },
+      {
+        "id": "q18",
+        "unanswerable": true,
+        "latency_ms": 2475.79,
+        "total_tokens": 3963,
+        "answer": "参考手册中未找到相关依据",
+        "refused_correctly": true
+      }
+    ]
+  }
+}

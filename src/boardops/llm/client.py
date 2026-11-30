@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Literal
 
@@ -120,7 +121,9 @@ class LLMGateway:
             resp = self._get_local_client().chat.completions.create(**local_kwargs)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
-            text = (resp.choices[0].message.content or "").strip()
+            raw_text = (resp.choices[0].message.content or "").strip()
+            # 清理思考模型可能残留的 <think>...</think> 块，保证前端与评测看到干净正文
+            text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
             return LLMResponse(
                 text=text,
                 provider="local",

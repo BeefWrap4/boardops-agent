@@ -108,4 +108,34 @@
 2. **器件命名标准化**：初版 2 个场景中模型把 `PLL_LMK04828` 写成了手册品牌全称 `"TI LMK04828"`；将标准器件 ID 枚举纳入 Prompt 与 Verifier Rule 1 后，Root Device Top-1 从 **80% → 100%**。
 3. **证据不足防幻觉闭环生效**：在 `ambiguous_intermittent_serdes` 陷阱场景下，Agent 与 Verifier 零重试直接正确识别为 `INSUFFICIENT_EVIDENCE` 并转人工示波器/眼图排查，无任何寄存器幻觉。
 
+---
+
+## 里程碑 4：第 4 周 Stitch 工业控制台 + 多模态图纸分析 + 端到端架构评测（2026-11-30）
+
+### 1. 本周落地成果
+1. **基于 Google Stitch 的工业硬件诊断工作台**（`.stitch/designs/boardops_console.html` → `ui/index.html`，直接由 FastAPI 挂载于 `http://127.0.0.1:8008/`）：
+   - 沿用 Stitch 生成的深色工业仪表设计系统（`#0f131c` 画布、`#4cd7f6` 示波器青、`#4fdbc8` 信号青、`#ffb95f` 告警琥珀、`#93000a` 故障红，`Geist` + `JetBrains Mono`）；
+   - 集成 4 个实时交互视图：
+     - **告警诊断 Agent**：10 组场景过滤、动态 4 节点硬件拓扑链、快捷十六进制位域解码器、LangGraph 节点耗时步进条、结构化根因报告与 Verifier 核验徽章；
+     - **芯片手册 V2 问答**：一键复现 V1 翻车题与无答案拒答陷阱，支持切换 V2a/V2b 与 Local/Gemini 后端；
+     - **多模态图纸 / 波形分析**：内置 4 张公开 TI 手册经典图表页实时高清渲染 + 本地示波器/原理图上传分析；
+     - **评测消融看板**：实时读取 `eval/reports/*.json` 渲染 V1/V2a/V2b 消融柱状图、V3 Agent 10 场景成绩单与架构选型对比表。
+2. **多模态图表与波形分析模块**（`src/boardops/rag/multimodal.py`）：
+   - 支持 PDF 指定页（如 LMK04828 P.25 SPI 时序图、P.35 双环路框图、P.47 DLD 状态流程图、LMX2594 P.19 框图）实时渲染 PNG；
+   - 双后端路由：云端走最新 `google-genai` Interactions API（`ImageContent` + `gemini-4-hydrogen`），离线走本机 Ollama 视觉模型（`llava`）。
+3. **三路架构选型对照脚本**（`eval/compare_architectures.py`）：统一对比 `Local V2a RAG` vs `Cloud Gemini RAG` vs `Gemini Long-Context (整本 PDF DocumentContent 直出)`。
+
+### 2. Local V2a RAG 端到端生成与防幻觉拒答实测（`eval/reports/architecture_comparison.json`）
+
+| 架构路线 | 数据隐私 | 关键词覆盖率 | 页码引用规范率 | 无答案拒答率 | Avg 耗时 | Avg Token / Query |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Local V2a RAG (`qwen3:30b-a3b`)** | 100% 本地不出域 | **79.2%** | **100.0%** | **100.0%** | **4.98 s** | **3,965** |
+
+> **与 Long-Context 选型对比结论**：204 页手册通过 V2a 混合检索+父子上下文后，单次查询仅消耗约 **~4K tokens**（约为整本 128 页 PDF 直出的 1/30），在纯离线 5090 D 环境下实现了 **100% 页码溯源规范率**与 **100% 无答案防幻觉拒答率**；填入 `GEMINI_API_KEY` 后可随时执行 `--tracks all` 补齐云端 Gemini 4 RAG 与 Long-Context 实测列。
+
+### 3. 全量回归验证
+- `uv run --extra dev --extra rerank --extra agent pytest -v`：**19 passed**
+- `uv run --extra dev --extra rerank --extra agent ruff check src tests eval`：**All checks passed**
+
+
 

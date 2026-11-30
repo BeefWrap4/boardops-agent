@@ -1,0 +1,219 @@
+"""第 4 周多模态硬件图表与波形截图分析模块。
+
+核心能力：
+1. 将芯片 PDF 手册的指定图表页（如 SPI 时序图、PLL 功能框图、锁定检测流程图）直接渲染为高清 PNG，
+   既支持前端可视化展示，也支持送入多模态模型提取纯文本解析器读不懂的时序/框图约束。
+2. 支持用户上传示波器波形截图、逻辑分析仪截图或原理图局部截图，结合问题输出结构化排查建议。
+3. 双后端路由：
+   - provider="gemini"：调用最新官方 google-genai Interactions API（gemini-4-hydrogen），
+     使用标准 ImageContent ({type: "image", data: base64, mime_type: ...})；
+   - provider="local" ：调用本机 Ollama 视觉模型（如 llava / qwen3-vl）走 OpenAI 兼容 image_url，
+     满足内网纯离线隐私场景。
+"""
+
+from __future__ import annotations
+
+import base64
+import time
+from pathlib import Path
+
+import pymupdf
+from google import genai
+from openai import OpenAI
+from pydantic import BaseModel, Field
+
+from boardops.config import Settings, get_settings
+from boardops.llm.client import ProviderName
+
+MULTIMODAL_SYSTEM_PROMPT = """你是资深硬件与嵌入式系统工程师（擅长 FPGA、锁相环 PLL、SPI/I2C 时序、电源上电时序与示波器波形分析）。
+请仔细观察提供的硬件图表（芯片框图、时序图、寄存器位图、原理图或示波器波形截图），严格依据图像中可见内容作答：
+1. 先用一句话概括图像展示的核心模块或信号现象；
+2. 逐条列出关键工程约束、时序关系、信号异常点或引脚连接关系（禁止编造图中看不清的数值）；
+3. 给出 2-4 条可直接落地的硬件/底软排查或配置建议。
+请使用清晰、专业的中文回复，芯片型号、引脚名、寄存器名保留英文原文。"""
+
+
+class DatasheetDiagramPreset(BaseModel):
+    """内置的公开芯片手册代表性图表页（方便前端一键预览与多模态解析演示）。"""
+
+    preset_id: str
+    title: str
+    pdf_file: str
+    page: int
+    suggested_question: str
+
+
+class MultimodalAnalysisResult(BaseModel):
+    """多模态图表/波形分析返回结构体。"""
+
+    provider: str
+    model: str
+    question: str
+    latency_ms: float
+    total_tokens: int = 0
+    analysis_markdown: str
+    source_label: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+# 精选自已下载公开 TI 手册的 4 张经典工程图表页（零涉密，覆盖时序图、框图、状态流程图）
+DATASHEET_DIAGRAM_PRESETS: list[DatasheetDiagramPreset] = [
+    DatasheetDiagramPreset(
+        preset_id="lmk_spi_timing",
+        title="LMK04828 SPI 读写时序图（P.25）",
+        pdf_file="ti_lmk04828_datasheet.pdf",
+        page=25,
+        suggested_question="请解读图中 SPI 写操作与读操作的时序关系：CS*、SCLK、SDIO 采样边沿以及 A12-A0/D7-D0 帧顺序有什么约束？",
+    ),
+    DatasheetDiagramPreset(
+        preset_id="lmk_block_diagram",
+        title="LMK04828 双环路 PLL 功能框图（P.35）",
+        pdf_file="ti_lmk04828_datasheet.pdf",
+        page=35,
+        suggested_question="请根据该功能框图梳理 CLKin0/1/2 → PLL1 → OSCin → PLL2 → 内部 VCO → 时钟输出的完整信号链路，指出参考时钟丢失会先影响哪一级。",
+    ),
+    DatasheetDiagramPreset(
+        preset_id="lmk_dld_flowchart",
+        title="LMK04828 数字锁定检测 DLD 状态流程图（P.47）",
+        pdf_file="ti_lmk04828_datasheet.pdf",
+        page=47,
+        suggested_question="请按图中流程图说明 PLLX Lock Detected 置 True/False 的状态机转移条件，以及 PLLX_DLD_CNT 计数器的清零触发条件。",
+    ),
+    DatasheetDiagramPreset(
+        preset_id="lmx_block_diagram",
+        title="LMX2594 15GHz 射频 PLL 功能框图（P.19）",
+        pdf_file="ti_lmx2594_datasheet.pdf",
+        page=19,
+        suggested_question="请结合框图说明 LMX2594 输入倍频/分频链、小数 N 分频器、VCO 与 RFoutA/RFoutB 输出通道之间的连接架构。",
+    ),
+]
+
+
+def render_pdf_page_png_bytes(pdf_path: Path, page_num: int, *, dpi: int = 150) -> bytes:
+    """将 PDF 指定页（1-based）渲染为 PNG 二进制字节流，供前端展示或视觉模型输入。"""
+    if not pdf_path.exists():
+        raise FileNotFoundError(f"芯片手册文件不存在: {pdf_path}")
+    with pymupdf.open(pdf_path) as doc:
+        if page_num < 1 or page_num > len(doc):
+            raise ValueError(f"页码 {page_num} 超出范围 [1, {len(doc)}]")
+        page = doc[page_num - 1]
+        pix = page.get_pixmap(dpi=dpi)
+        return pix.tobytes("png")
+
+
+class MultimodalHardwareAnalyzer:
+    """多模态硬件图表/波形分析器（同时支持 Gemini Interactions API 与本地 Ollama 视觉模型）。"""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or get_settings()
+
+    def analyze_image_bytes(
+        self,
+        image_bytes: bytes,
+        *,
+        mime_type: str = "image/png",
+        question: str,
+        provider: ProviderName | None = None,
+        model: str | None = None,
+        source_label: str = "uploaded_image",
+    ) -> MultimodalAnalysisResult:
+        """分析硬件图表或示波器截图，输出结构化中文解读。"""
+        active_provider: ProviderName = provider or (
+            "gemini" if self.settings.gemini_api_key else "local"
+        )
+        b64_data = base64.b64encode(image_bytes).decode("ascii")
+        t0 = time.perf_counter()
+
+        if active_provider == "gemini":
+            if not self.settings.gemini_api_key:
+                raise ValueError(
+                    "未配置 GEMINI_API_KEY。请在 .env 中填入 Google AI Studio Key，"
+                    "或将 provider 切换为 'local' 使用本机 Ollama 视觉模型（如 llava）。"
+                )
+            active_model = model or self.settings.gemini_model
+            client = genai.Client(api_key=self.settings.gemini_api_key)
+            interaction = client.interactions.create(
+                model=active_model,
+                system_instruction=MULTIMODAL_SYSTEM_PROMPT,
+                input=[
+                    {"type": "image", "data": b64_data, "mime_type": mime_type},
+                    {"type": "text", "text": question},
+                ],
+                store=False,
+                generation_config={"temperature": 0.1, "max_output_tokens": 1536},
+            )
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            usage = interaction.usage
+            return MultimodalAnalysisResult(
+                provider="gemini",
+                model=active_model,
+                question=question,
+                latency_ms=elapsed_ms,
+                total_tokens=getattr(usage, "total_tokens", 0) or 0,
+                analysis_markdown=(interaction.output_text or "").strip(),
+                source_label=source_label,
+            )
+
+        # 本地私有化视觉路径：通过 Ollama OpenAI 兼容多模态接口调用 llava（本机已安装）
+        active_model = model or "llava:latest"
+        client = OpenAI(
+            base_url=self.settings.local_llm_base_url,
+            api_key=self.settings.local_llm_api_key,
+        )
+        resp = client.chat.completions.create(
+            model=active_model,
+            messages=[
+                {"role": "system", "content": MULTIMODAL_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                        },
+                    ],
+                },
+            ],
+            temperature=0.1,
+            max_tokens=1024,
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        usage = resp.usage
+        return MultimodalAnalysisResult(
+            provider="local",
+            model=active_model,
+            question=question,
+            latency_ms=elapsed_ms,
+            total_tokens=getattr(usage, "total_tokens", 0) or 0,
+            analysis_markdown=(resp.choices[0].message.content or "").strip(),
+            source_label=source_label,
+            warnings=[
+                "当前使用本地轻量视觉模型进行离线隐私演示；若需高精度小字时序图解读，填入 GEMINI_API_KEY 后可一键切换 Gemini 4 多模态。"
+            ],
+        )
+
+    def analyze_datasheet_preset(
+        self,
+        preset_id: str,
+        *,
+        question: str | None = None,
+        provider: ProviderName | None = None,
+        model: str | None = None,
+    ) -> tuple[MultimodalAnalysisResult, bytes]:
+        """渲染并分析内置芯片手册经典图表页。"""
+        preset = next((p for p in DATASHEET_DIAGRAM_PRESETS if p.preset_id == preset_id), None)
+        if preset is None:
+            known = [p.preset_id for p in DATASHEET_DIAGRAM_PRESETS]
+            raise ValueError(f"未知图表预设 '{preset_id}'，可选: {known}")
+        pdf_path = self.settings.datasheets_dir / preset.pdf_file
+        png_bytes = render_pdf_page_png_bytes(pdf_path, preset.page, dpi=150)
+        res = self.analyze_image_bytes(
+            png_bytes,
+            mime_type="image/png",
+            question=question or preset.suggested_question,
+            provider=provider,
+            model=model,
+            source_label=f"{preset.pdf_file} P.{preset.page}",
+        )
+        return res, png_bytes
