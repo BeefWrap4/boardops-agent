@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from typing import Any, Literal
 
 from google import genai
+from google.genai import _interactions_errors
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
@@ -19,6 +20,35 @@ logger = logging.getLogger(__name__)
 
 # 允许的模型后端类型枚举（类似 C 中的 enum）
 ProviderName = Literal["local", "gemini"]
+
+
+def extract_interaction_text(interaction: Any) -> str:
+    """兼容提取 Gemini Interactions API 返回的全部正文文本。
+
+    说明：在多模态或思考模型响应中，`ModelOutputStep.content` 可能包含多个 `TextContent` 块
+    （例如正文块 + 末尾换行块 `\\n`），此时 `interaction.output_text` 可能仅反映最后一个块；
+    因此优先拼接所有 `model_output` 步骤的 `text` 内容，再兜底 `interaction.output_text`。
+    """
+    parts: list[str] = []
+    for step in getattr(interaction, "steps", None) or []:
+        if getattr(step, "type", None) != "model_output":
+            continue
+        content = getattr(step, "content", None)
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            for item in content:
+                txt = getattr(item, "text", None)
+                if txt:
+                    parts.append(str(txt))
+        elif content is not None:
+            txt = getattr(content, "text", None)
+            if txt:
+                parts.append(str(txt))
+    joined = "".join(parts).strip()
+    if joined:
+        return joined
+    return (getattr(interaction, "output_text", None) or "").strip()
 
 
 class LLMResponse(BaseModel):
@@ -71,7 +101,10 @@ class LLMGateway:
                 "或切换 provider='local' 使用本地 Ollama/vLLM 私有化推理。"
             )
         if self._gemini_client is None:
-            self._gemini_client = genai.Client(api_key=self.settings.gemini_api_key)
+            self._gemini_client = genai.Client(
+                api_key=self.settings.gemini_api_key,
+                http_options={"timeout": 90_000},
+            )
         return self._gemini_client
 
     def _get_gemini_beta_client(self) -> genai.Client:
@@ -81,7 +114,7 @@ class LLMGateway:
         if self._gemini_beta_client is None:
             self._gemini_beta_client = genai.Client(
                 api_key=self.settings.gemini_api_key,
-                http_options={"api_version": "v1beta"},
+                http_options={"api_version": "v1beta", "timeout": 60_000},
             )
         return self._gemini_beta_client
 
@@ -164,14 +197,19 @@ class LLMGateway:
         # 分支 2：云端 Gemini Interactions API（外发前自动执行敏感 IP/MAC/SN/密钥脱敏）
         safe_prompt, redacted_tags = redact_sensitive_info(prompt)
         active_model = model or self.settings.gemini_model
+        gen_cfg: dict[str, Any] = {
+            "temperature": temperature,
+            # Gemini 4 思考 token (total_thought_tokens) 也计入 max_output_tokens，预留 4096 余量防止正文被截断为空
+            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+        }
+        # Gemini 4 Hydrogen/Neon 默认 thinking_level="high"，在线低延迟 RAG/QA 下调为 "low" 显著降延迟与 Token 消耗
+        if disable_thinking and active_model.startswith("gemini-4"):
+            gen_cfg["thinking_level"] = "low"
         kwargs: dict[str, Any] = {
             "model": active_model,
             "input": safe_prompt,
             "store": False,
-            "generation_config": {
-                "temperature": temperature,
-                "max_output_tokens": max_tokens,
-            },
+            "generation_config": gen_cfg,
         }
         if json_mode:
             kwargs["response_mime_type"] = "application/json"
@@ -180,11 +218,28 @@ class LLMGateway:
         if cached_content:
             kwargs["cached_content"] = cached_content
 
-        interaction = self._get_gemini_client().interactions.create(**kwargs)
+        # 针对免费/高峰期偶发 503/429 抖动做有限次指数退避重试
+        interaction = None
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                interaction = self._get_gemini_client().interactions.create(**kwargs)
+                break
+            except _interactions_errors.APIStatusError as exc:
+                if getattr(exc, "status_code", 0) in (429, 503) and attempt < 2:
+                    last_exc = exc
+                    wait_s = 3.0 * (attempt + 1)
+                    logger.warning("Gemini API 瞬时限流/过载 (%s)，%.1fs 后重试...", exc.status_code, wait_s)
+                    time.sleep(wait_s)
+                    continue
+                raise
+        if interaction is None and last_exc is not None:
+            raise last_exc
+        assert interaction is not None
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         usage = interaction.usage
         return LLMResponse(
-            text=(interaction.output_text or "").strip(),
+            text=extract_interaction_text(interaction),
             provider="gemini",
             model=active_model,
             latency_ms=round(elapsed_ms, 2),
@@ -252,15 +307,18 @@ class LLMGateway:
         # 云端 Gemini Interactions API 流式输出（同样先做敏感信息脱敏）
         safe_prompt, _ = redact_sensitive_info(prompt)
         active_model = model or self.settings.gemini_model
+        stream_gen_cfg: dict[str, Any] = {
+            "temperature": temperature,
+            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+        }
+        if disable_thinking and active_model.startswith("gemini-4"):
+            stream_gen_cfg["thinking_level"] = "low"
         kwargs: dict[str, Any] = {
             "model": active_model,
             "input": safe_prompt,
             "store": False,
             "stream": True,
-            "generation_config": {
-                "temperature": temperature,
-                "max_output_tokens": max_tokens,
-            },
+            "generation_config": stream_gen_cfg,
         }
         if system_instruction:
             kwargs["system_instruction"] = system_instruction

@@ -28,8 +28,11 @@ from pathlib import Path
 from typing import Any
 
 from google import genai
+from google.genai import _interactions_errors
+from google.genai import errors as genai_errors
 
 from boardops.config import get_settings
+from boardops.llm.client import extract_interaction_text
 from boardops.rag.baseline import RAG_SYSTEM_PROMPT, create_qdrant_client
 from boardops.rag.hybrid_v2 import HybridRAGv2
 
@@ -120,7 +123,7 @@ def run_gemini_long_context_track(
     model: str,
 ) -> list[dict[str, Any]]:
     """纯长上下文直出对照：零切片，直接将公开英文 PDF 以 DocumentContent 送入 Gemini 4。"""
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"timeout": 120_000})
     pdf_b64_cache: dict[str, str] = {}
 
     def _get_pdf_b64(fname: str) -> str:
@@ -138,22 +141,35 @@ def run_gemini_long_context_track(
             else "ti_lmk04828_datasheet.pdf"
         )
         pdf_b64 = _get_pdf_b64(target_pdf)
+        gen_cfg: dict[str, Any] = {"temperature": 0.1, "max_output_tokens": 4096}
+        if model.startswith("gemini-4"):
+            gen_cfg["thinking_level"] = "low"
         t0 = time.perf_counter()
-        interaction = client.interactions.create(
-            model=model,
-            system_instruction=RAG_SYSTEM_PROMPT,
-            input=[
-                {"type": "document", "data": pdf_b64, "mime_type": "application/pdf"},
-                {
-                    "type": "text",
-                    "text": f"手册文件名：{target_pdf}\n用户问题：{item['question']}\n请严格带页码引用作答：",
-                },
-            ],
-            store=False,
-            generation_config={"temperature": 0.1, "max_output_tokens": 1024},
-        )
+        interaction = None
+        for attempt in range(3):
+            try:
+                interaction = client.interactions.create(
+                    model=model,
+                    system_instruction=RAG_SYSTEM_PROMPT,
+                    input=[
+                        {"type": "document", "data": pdf_b64, "mime_type": "application/pdf"},
+                        {
+                            "type": "text",
+                            "text": f"手册文件名：{target_pdf}\n用户问题：{item['question']}\n请严格带页码引用作答：",
+                        },
+                    ],
+                    store=False,
+                    generation_config=gen_cfg,
+                )
+                break
+            except _interactions_errors.APIStatusError as exc:
+                if getattr(exc, "status_code", 0) in (429, 503) and attempt < 2:
+                    time.sleep(4.0 * (attempt + 1))
+                    continue
+                raise
+        assert interaction is not None
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        ans_text = (interaction.output_text or "").strip()
+        ans_text = extract_interaction_text(interaction)
         usage = interaction.usage
         rec = {
             "id": item["id"],
@@ -194,7 +210,13 @@ def main() -> None:
         print(f">>> [Track 1] Local V2a RAG ({settings.local_llm_model}) | {len(items)} 题...")
         local_recs: list[dict[str, Any]] = []
         for item in items:
-            ans = rag_v2.query(item["question"], top_k=5, use_reranker=False, provider="local")
+            ans = rag_v2.query(
+                item["question"],
+                top_k=5,
+                use_reranker=False,
+                use_cache=False,
+                provider="local",
+            )
             rec = {
                 "id": item["id"],
                 "unanswerable": bool(item.get("unanswerable", False)),
@@ -211,37 +233,46 @@ def main() -> None:
             if not settings.gemini_api_key:
                 print("[提示] 未配置 GEMINI_API_KEY，跳过 Cloud Gemini RAG 与 Gemini Long-Context 路线。")
             else:
-                # 路线 2：云端 Gemini 4 RAG
-                print(f">>> [Track 2] Cloud Gemini RAG ({settings.gemini_model}) | {len(items)} 题...")
-                cloud_rag_recs: list[dict[str, Any]] = []
-                for item in items:
-                    ans = rag_v2.query(item["question"], top_k=5, use_reranker=False, provider="gemini")
-                    rec = {
-                        "id": item["id"],
-                        "unanswerable": bool(item.get("unanswerable", False)),
-                        "latency_ms": round(ans.retrieve_ms + ans.generate_ms, 2),
-                        "total_tokens": ans.total_tokens,
-                        "answer": ans.answer,
-                        **_score_answer(item, ans.answer),
-                    }
-                    cloud_rag_recs.append(rec)
-                all_details["cloud_gemini_rag"] = cloud_rag_recs
-                summaries.append(
-                    _summarize_track(f"Cloud Gemini RAG ({settings.gemini_model})", "仅发送命中片段", cloud_rag_recs)
-                )
+                try:
+                    # 路线 2：云端 Gemini 4 RAG
+                    print(f">>> [Track 2] Cloud Gemini RAG ({settings.gemini_model}) | {len(items)} 题...")
+                    cloud_rag_recs: list[dict[str, Any]] = []
+                    for item in items:
+                        ans = rag_v2.query(
+                            item["question"],
+                            top_k=5,
+                            use_reranker=False,
+                            use_cache=False,
+                            provider="gemini",
+                        )
+                        rec = {
+                            "id": item["id"],
+                            "unanswerable": bool(item.get("unanswerable", False)),
+                            "latency_ms": round(ans.retrieve_ms + ans.generate_ms, 2),
+                            "total_tokens": ans.total_tokens,
+                            "answer": ans.answer,
+                            **_score_answer(item, ans.answer),
+                        }
+                        cloud_rag_recs.append(rec)
+                    all_details["cloud_gemini_rag"] = cloud_rag_recs
+                    summaries.append(
+                        _summarize_track(f"Cloud Gemini RAG ({settings.gemini_model})", "仅发送命中片段", cloud_rag_recs)
+                    )
 
-                # 路线 3：Gemini 整本 PDF Long-Context 零切片对照
-                print(f">>> [Track 3] Gemini Long-Context PDF ({settings.gemini_model}) | {len(items)} 题...")
-                lc_recs = run_gemini_long_context_track(
-                    items,
-                    settings.datasheets_dir,
-                    settings.gemini_api_key,
-                    settings.gemini_model,
-                )
-                all_details["gemini_long_context"] = lc_recs
-                summaries.append(
-                    _summarize_track(f"Gemini Long-Context ({settings.gemini_model})", "整本公开 PDF 上云", lc_recs)
-                )
+                    # 路线 3：Gemini 整本 PDF Long-Context 零切片对照
+                    print(f">>> [Track 3] Gemini Long-Context PDF ({settings.gemini_model}) | {len(items)} 题...")
+                    lc_recs = run_gemini_long_context_track(
+                        items,
+                        settings.datasheets_dir,
+                        settings.gemini_api_key,
+                        settings.gemini_model,
+                    )
+                    all_details["gemini_long_context"] = lc_recs
+                    summaries.append(
+                        _summarize_track(f"Gemini Long-Context ({settings.gemini_model})", "整本公开 PDF 上云", lc_recs)
+                    )
+                except (genai_errors.APIError, _interactions_errors.APIError) as exc:
+                    print(f"[警告] 云端 Gemini 轨道调用失败（将保留本地 V2a 结果）: {exc}")
 
         print("\n================ 架构选型实测对比总表 ================")
         print(

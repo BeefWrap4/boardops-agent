@@ -1,105 +1,105 @@
 {
-  "qdrant_mode": "local(.local_data\\qdrant_local)",
+  "qdrant_mode": "server(http://127.0.0.1:6333)",
   "local_model": "qwen3:30b-a3b",
   "deterministic_tools": {
     "c1": {
       "concurrency": 1,
       "requests": 40,
-      "qps": 11145.48,
+      "qps": 13067.62,
       "avg_ms": 0.05,
       "p50_ms": 0.04,
-      "p95_ms": 0.09
+      "p95_ms": 0.05
     },
     "c4": {
       "concurrency": 4,
       "requests": 60,
-      "qps": 15771.21,
+      "qps": 12075.11,
       "avg_ms": 0.05,
       "p50_ms": 0.04,
-      "p95_ms": 0.07
+      "p95_ms": 0.09
     },
     "c8": {
       "concurrency": 8,
       "requests": 120,
-      "qps": 16538.49,
+      "qps": 13258.35,
       "avg_ms": 0.05,
-      "p50_ms": 0.04,
-      "p95_ms": 0.07
+      "p50_ms": 0.05,
+      "p95_ms": 0.08
     },
     "c16": {
       "concurrency": 16,
       "requests": 240,
-      "qps": 16877.28,
-      "avg_ms": 0.05,
+      "qps": 16301.14,
+      "avg_ms": 0.06,
       "p50_ms": 0.04,
-      "p95_ms": 0.06
+      "p95_ms": 0.07
     }
   },
   "deterministic_tools_c16": {
     "concurrency": 16,
     "requests": 240,
-    "qps": 16877.28,
-    "avg_ms": 0.05,
+    "qps": 16301.14,
+    "avg_ms": 0.06,
     "p50_ms": 0.04,
-    "p95_ms": 0.06
+    "p95_ms": 0.07
   },
   "v2a_hybrid_retrieval": {
     "c1": {
       "concurrency": 1,
       "requests": 3,
-      "qps": 56.63,
-      "avg_ms": 17.55,
-      "p50_ms": 17.15,
-      "p95_ms": 19.03
+      "qps": 14.68,
+      "avg_ms": 68.0,
+      "p50_ms": 60.57,
+      "p95_ms": 90.99
     },
     "c4": {
       "concurrency": 4,
       "requests": 12,
-      "qps": 148.12,
-      "avg_ms": 24.13,
-      "p50_ms": 21.25,
-      "p95_ms": 34.67
+      "qps": 98.79,
+      "avg_ms": 31.94,
+      "p50_ms": 27.65,
+      "p95_ms": 41.8
     },
     "c8": {
       "concurrency": 8,
       "requests": 24,
-      "qps": 165.82,
-      "avg_ms": 45.29,
-      "p50_ms": 43.13,
-      "p95_ms": 76.14
+      "qps": 147.55,
+      "avg_ms": 50.26,
+      "p50_ms": 52.16,
+      "p95_ms": 78.56
     }
   },
   "sse_streaming": {
-    "ttft_ms": 4023.11,
-    "total_ms": 5106.55,
-    "perceived_wait_reduction_pct": 21.2
+    "ttft_ms": 4352.27,
+    "total_ms": 5618.86,
+    "perceived_wait_reduction_pct": 22.5
   },
   "semantic_cache": {
-    "cold_ms": 5106.55,
+    "cold_ms": 5618.86,
     "cache_hit": true,
-    "cache_similarity": 1.0,
-    "cache_hit_ms": 24.32,
-    "speedup_x": 210.0,
+    "cache_similarity": 0.9216,
+    "cache_hit_ms": 44.93,
+    "speedup_x": 125.1,
     "false_hit_blocked": true
   },
   "ollama_gpu_queue": {
     "c1": {
       "concurrency": 1,
       "requests": 2,
-      "qps": 3.79,
-      "avg_ms": 263.43,
-      "p50_ms": 263.43,
-      "p95_ms": 318.78
+      "qps": 3.59,
+      "avg_ms": 278.07,
+      "p50_ms": 278.07,
+      "p95_ms": 344.66
     },
     "c4": {
       "concurrency": 4,
       "requests": 4,
       "qps": 4.87,
-      "avg_ms": 509.8,
-      "p50_ms": 506.94,
-      "p95_ms": 818.29
+      "avg_ms": 518.25,
+      "p50_ms": 518.9,
+      "p95_ms": 818.13
     },
-    "c1_p95_ms": 318.78,
-    "c4_p95_ms": 818.29
+    "c1_p95_ms": 344.66,
+    "c4_p95_ms": 818.13
   }
 }

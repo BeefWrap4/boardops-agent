@@ -524,6 +524,7 @@ def get_eval_reports() -> dict[str, Any]:
         "agent_v3": REPORTS_DIR / "agent_v3_report.json",
         "architecture_comparison": REPORTS_DIR / "architecture_comparison.json",
         "concurrency_bench": REPORTS_DIR / "concurrency_bench.json",
+        "gemini_ultra": REPORTS_DIR / "gemini_ultra_eval.json",
     }
     payload: dict[str, Any] = {}
     for key, path in files.items():

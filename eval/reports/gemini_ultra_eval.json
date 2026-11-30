@@ -1,0 +1,125 @@
+{
+  "decision_judge_model": "gemini-decision-1",
+  "decisions_api_judge": {
+    "local_v2a_rag": {
+      "evaluated_count": 5,
+      "avg_p_grounded_citation": 0.9318,
+      "avg_p_technical_clarity": 0.9342,
+      "items": [
+        {
+          "id": "q01",
+          "p_grounded_citation": 0.9583,
+          "p_technical_clarity": 0.9627
+        },
+        {
+          "id": "q02",
+          "p_grounded_citation": 0.8322,
+          "p_technical_clarity": 0.9446
+        },
+        {
+          "id": "q03",
+          "p_grounded_citation": 0.9572,
+          "p_technical_clarity": 0.8826
+        },
+        {
+          "id": "q04",
+          "p_grounded_citation": 0.9489,
+          "p_technical_clarity": 0.9261
+        },
+        {
+          "id": "q05",
+          "p_grounded_citation": 0.9623,
+          "p_technical_clarity": 0.9552
+        }
+      ]
+    },
+    "cloud_gemini_rag": {
+      "evaluated_count": 5,
+      "avg_p_grounded_citation": 0.9511,
+      "avg_p_technical_clarity": 0.9571,
+      "items": [
+        {
+          "id": "q01",
+          "p_grounded_citation": 0.9545,
+          "p_technical_clarity": 0.9606
+        },
+        {
+          "id": "q02",
+          "p_grounded_citation": 0.9417,
+          "p_technical_clarity": 0.9645
+        },
+        {
+          "id": "q03",
+          "p_grounded_citation": 0.9609,
+          "p_technical_clarity": 0.9588
+        },
+        {
+          "id": "q04",
+          "p_grounded_citation": 0.9572,
+          "p_technical_clarity": 0.9457
+        },
+        {
+          "id": "q05",
+          "p_grounded_citation": 0.9412,
+          "p_technical_clarity": 0.9561
+        }
+      ]
+    },
+    "gemini_long_context": {
+      "evaluated_count": 5,
+      "avg_p_grounded_citation": 0.9374,
+      "avg_p_technical_clarity": 0.9632,
+      "items": [
+        {
+          "id": "q01",
+          "p_grounded_citation": 0.9277,
+          "p_technical_clarity": 0.9678
+        },
+        {
+          "id": "q02",
+          "p_grounded_citation": 0.9568,
+          "p_technical_clarity": 0.9639
+        },
+        {
+          "id": "q03",
+          "p_grounded_citation": 0.9627,
+          "p_technical_clarity": 0.96
+        },
+        {
+          "id": "q04",
+          "p_grounded_citation": 0.9535,
+          "p_technical_clarity": 0.9573
+        },
+        {
+          "id": "q05",
+          "p_grounded_citation": 0.8861,
+          "p_technical_clarity": 0.9668
+        }
+      ]
+    }
+  },
+  "multimodal_spi_timing_pk": {
+    "local": {
+      "provider": "local",
+      "model": "llava:latest",
+      "question": "请解读图中 SPI 写操作与读操作的时序关系：CS*、SCLK、SDIO 采样边沿以及 A12-A0/D7-D0 帧顺序有什么约束？",
+      "latency_ms": 27464.6,
+      "total_tokens": 1932,
+      "analysis_markdown": "1. 图像展示的核心模块或信号现象是一个芯片的时序图和寄存器位图，以及一个原理图或示波器波形截图。\n2. 关键工程约束、时序关系、信号异常点或引脚连接关系：\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时序和寄存器的布局。\n   - 原理图或示波器波形截图可以帮助我们理解信号的传输和连接方式。\n   - 图像中显示的时序图和寄存器位图可以帮助我们理解芯片的时",
+      "source_label": "ti_lmk04828_datasheet.pdf P.25",
+      "warnings": [
+        "当前使用本地轻量视觉模型进行离线隐私演示；若需高精度小字时序图解读，填入 GEMINI_API_KEY 后可一键切换 Gemini 4 多模态。"
+      ]
+    },
+    "gemini": {
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen",
+      "question": "请解读图中 SPI 写操作与读操作的时序关系：CS*、SCLK、SDIO 采样边沿以及 A12-A0/D7-D0 帧顺序有什么约束？",
+      "latency_ms": 15094.5,
+      "total_tokens": 3715,
+      "analysis_markdown": "该图展示了 **LMK04821 / LMK04826 / LMK04828** 的 **SPI 接口时序规范（7.6 SPI Interface Timing）与读写帧结构（Figure 1）**，明确了 3 线/4 线 SPI 通信的时钟速率、建立/保持时间及数据锁存机制。\n\n### 关键时序关系与帧结构约束\n\n1. **SCLK 时钟与采样/输出边沿**：\n   - **最大频率**：`SCLK` 周期 $t_{SCLK}$ 最小为 **50 ns**（最高 **20 MHz**），高电平宽度 $t_{HIGH}$ 与低电平宽度 $t_{LOW}$ 均至少为 **25 ns**。\n   - **写操作采样边沿**：`SDIO`（或 4 线模式下的 `SDI`）上的数据在 `SCLK` 的**上升沿**锁存进入内部移位寄存器。要求数据建立时间 $t_{dS} \\ge 10\\text{ ns}$，保持时间 $t_{dH} \\ge 10\\text{ ns}$。\n   - **读操作输出边沿**：在读操作的数据阶段，`SDIO`（4 线模式读回引脚时序相同）在 `SCLK` 的**下降沿**之后输出有效数据，延迟 $t_{dV}$ 最大为 **20 ns**。\n\n2. **CS* 片选信号控制约束**：\n   - **片选建立时间**：`CS*` 下降沿到首个 `SCLK` 上升沿之间的建立时间 $t_{CS}$ 至少为 **10 ns**。\n   - **片选保持与数据生效**：最后一个 `SCLK` 上升沿到 `CS*` 上升沿之间的保持时间 $t_{CH}$ 至少为 **30 ns**。**`CS*` 的上升沿**将移位寄存器中的数据真正写入目标地址的寄存器中；编程完成后 `CS*` 必须恢复高电平。\n\n3. **帧结构与位顺序（MSB 在前）**：\n   - 完整一帧由高到低依次为：**`R/W` (1 bit) → `W1` (1 bit) → `W0` (1 bit) → `A12 to A0` (13-bit 地址) → `D7 to D0` (8-bit 数据)**，共 24 bit。\n   - **控制位定义**：`R/W = 0` 表示 SPI 写操作，`R/W = 1` 表示 SPI 读操作；`W1` 和 `W0` 必须固定写入 **0**。\n   - **读写总线切换**：在写操作时，`SDIO (WRITE)` 连续发送 `A12 to A0` 和 `D7 to D0`（图中分段示意了 `D7 to D2`、`D1`、`D0`）；在读操作时，主机在发送完 `R/W`、`W1`、`W0` 及 `A12 to A0` 后，由芯片在 `D7 to D2`、`D1`、`D0` 周期通过 `SDIO (Read)` 驱动回读数据（仅在读阶段有效）。\n\n4. **电气与射频干扰约束**：\n   - 建议 `CS*`、`SCLK`、`SDIO` 信号的压摆率（slew rate）至少达到 **30 V/μs**。\n   - 若芯片与其他器件共享 SPI 总线，在 VCO 锁定期间翻转 `SCK`（`SCLK`）或 `SDIO` 信号线，可能会恶化 PLL 的相位噪声（phase noise）。\n\n---\n\n### 硬件与底软配置/排查建议\n\n1. **MCU/FPGA SPI 模式配置（CPOL/CPHA）**：\n   - 建议将主控 SPI 配置为 **Mode 0（CPOL=0, CPHA=0）**：空闲时 `SCLK` 为低电平，主机在 `SCLK` 上升沿发送或让芯片采样、在下降沿切换数据。在读回数据时，由于 $t_{dV}$ 最大为 20 ns，主控应在下一个 `SCLK` **上升沿**采样 `SDIO` 回读数据（若跑满 20 MHz，$t_{LOW}=25\\text{ ns}$ 仅留有 5 ns 余量，需严格核算主控的输入建立时间，必要时适当降低 `SCLK` 频率）。\n\n2. **片选时序与寄存器生效检查**：\n   - 若出现“SPI 波形正确但寄存器未生效”的现象，重点使用示波器检查最后一个 `SCLK` 上升沿到 `CS*` 拉高之间的时间是否满足 **$t_{CH} \\ge 30\\text{ ns}$**，并确认 `CS*` 是否有完整的低电平-高电平跳变（寄存器仅在 `CS*` 上升沿更新）。\n\n3. **3 线 SPI 双向总线防冲突与压摆率优化**：\n   - 使用 3 线 `SDIO` 模式读寄存器时，主控必须在发送完 16-bit 地址头（`R/W` + `W1:W0` + `A12:A0`）后的第 16 个 `SCLK` 下降沿之前及时将 `SDIO` 切换为高阻输入态，避免与芯片输出发生总线冲突。\n   - 若通信误码率高，检查 SPI 走线串联端接电阻是否过大或容性负载过重，确保信号边沿压摆率满足 **$\\ge 30\\text{ V/}\\mu\\text{s}$**。\n\n4. **低相噪系统的总线隔离建议**：\n   - 在对相位噪声敏感的应用中，尽量不要让 `LMK04821`/`LMK04826`/`LMK04828` 与其他高频频繁通信的器件共享同一组 `SCLK`/`SDIO` 总线；或确保在完成时钟芯片配置、VCO 进入锁定状态后，冻结总线上不必要的翻转。",
+      "source_label": "ti_lmk04828_datasheet.pdf P.25",
+      "warnings": []
+    }
+  }
+}

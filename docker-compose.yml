@@ -1,4 +1,5 @@
 services:
+  # 1. 独立 Qdrant 向量数据库服务（多进程无锁并发读写，数据持久化在 D 盘当前目录）
   qdrant:
     image: qdrant/qdrant:latest
     container_name: boardops-qdrant
@@ -10,3 +11,36 @@ services:
       - ./.docker_data/qdrant:/qdrant/storage
     environment:
       - QDRANT__SERVICE__GRPC_PORT=6334
+
+  # 2. BoardOps-Agent 一体化服务容器（FastAPI + Stitch 控制台，通过 host.docker.internal 调用宿主机 RTX 5090 D Ollama）
+  boardops-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: boardops-api
+    restart: unless-stopped
+    depends_on:
+      - qdrant
+    ports:
+      - "8008:8008"
+    env_file:
+      - .env
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+      - LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - TRACE_DB_PATH=/app/.local_data/boardops.db
+      - BM25_INDEX_PATH=/app/.local_data/bm25_v2.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/app/data
+      - ./.local_data:/app/.local_data
+      - ./eval/reports:/app/eval/reports
+
+# 显式指定独立 /24 子网，避免宿主机默认 172.17-31 / 192.168 地址池耗尽冲突
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.219.0.0/24

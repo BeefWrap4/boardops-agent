@@ -19,11 +19,12 @@ from pathlib import Path
 
 import pymupdf
 from google import genai
+from google.genai import _interactions_errors
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from boardops.config import Settings, get_settings
-from boardops.llm.client import ProviderName
+from boardops.llm.client import ProviderName, extract_interaction_text
 
 MULTIMODAL_SYSTEM_PROMPT = """你是资深硬件与嵌入式系统工程师（擅长 FPGA、锁相环 PLL、SPI/I2C 时序、电源上电时序与示波器波形分析）。
 请仔细观察提供的硬件图表（芯片框图、时序图、寄存器位图、原理图或示波器波形截图），严格依据图像中可见内容作答：
@@ -131,17 +132,34 @@ class MultimodalHardwareAnalyzer:
                     "或将 provider 切换为 'local' 使用本机 Ollama 视觉模型（如 llava）。"
                 )
             active_model = model or self.settings.gemini_model
-            client = genai.Client(api_key=self.settings.gemini_api_key)
-            interaction = client.interactions.create(
-                model=active_model,
-                system_instruction=MULTIMODAL_SYSTEM_PROMPT,
-                input=[
-                    {"type": "image", "data": b64_data, "mime_type": mime_type},
-                    {"type": "text", "text": question},
-                ],
-                store=False,
-                generation_config={"temperature": 0.1, "max_output_tokens": 1536},
+            client = genai.Client(
+                api_key=self.settings.gemini_api_key,
+                http_options={"timeout": 90_000},
             )
+            gen_cfg: dict[str, object] = {"temperature": 0.1, "max_output_tokens": 4096}
+            if active_model.startswith("gemini-4"):
+                # 实测高密度时序图在 low 档偶发空输出，medium 档可稳定提取 ns 级建立/保持时间与相噪约束
+                gen_cfg["thinking_level"] = "medium"
+            interaction = None
+            for attempt in range(3):
+                try:
+                    interaction = client.interactions.create(
+                        model=active_model,
+                        system_instruction=MULTIMODAL_SYSTEM_PROMPT,
+                        input=[
+                            {"type": "image", "data": b64_data, "mime_type": mime_type},
+                            {"type": "text", "text": question},
+                        ],
+                        store=False,
+                        generation_config=gen_cfg,
+                    )
+                    break
+                except _interactions_errors.APIStatusError as exc:
+                    if getattr(exc, "status_code", 0) in (429, 503) and attempt < 2:
+                        time.sleep(3.0 * (attempt + 1))
+                        continue
+                    raise
+            assert interaction is not None
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             usage = interaction.usage
             return MultimodalAnalysisResult(
@@ -150,7 +168,7 @@ class MultimodalHardwareAnalyzer:
                 question=question,
                 latency_ms=elapsed_ms,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
-                analysis_markdown=(interaction.output_text or "").strip(),
+                analysis_markdown=extract_interaction_text(interaction),
                 source_label=source_label,
             )
 

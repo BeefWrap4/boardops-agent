@@ -171,6 +171,50 @@
 - `uv run --extra dev --extra rerank --extra agent pytest -v`：**24 passed in 2.18s**
 - `uv run --extra dev --extra rerank --extra agent ruff check src tests eval`：**All checks passed**
 
+---
+
+## 里程碑 6：Docker 全栈容器化 + Google AI Ultra / Gemini 4 实测闭环（v1.1 · 2026-11-30）
+
+### 1. Docker 全栈容器化与真实网络服务压测
+1. **双容器一键编排**（`Dockerfile`、`.dockerignore`、`docker-compose.yml`）：
+   - `boardops-qdrant`（`qdrant/qdrant:latest`，端口 `6333/6334`，持久化数据卷挂载于 D 盘 `.docker_data/qdrant`，不占用 C 盘）；
+   - `boardops-api`（基于 `python:3.12-slim` + 阿里云 PyPI 镜像 + `uv` 构建，映射宿主机端口 `8008`，通过 `QDRANT_URL=http://qdrant:6333` 连容器内 Qdrant、通过 `host.docker.internal:11434` 调用宿主机 RTX 5090 D Ollama GPU 推理）。
+2. **真实环境排障记录**：
+   - 宿主机 31 个默认 Docker 网段（`172.17-31/16` 与 `192.168.0-240/20`）已被其他项目占满导致 `docker compose up` 建网失败 → 在 `docker-compose.yml` 中显式配置自定义 `10.219.0.0/24` IPAM 子网无痛隔离解决；
+   - 实测容器间联调：`GET http://127.0.0.1:8008/health`、`GET /`（Stitch 控制台 200 OK）及 `POST /rag/v2/query`（容器 API → Docker Qdrant 检索 `23.72 ms` → 宿主机 Ollama 生成）全链路打通。
+3. **Docker Qdrant Server 建库与分层并发压测实测**（`eval/reports/rag_v2a_report.json` & `eval/reports/concurrency_bench.json`）：
+   - 全量 V2 建库（204 页 → 602 块）：Page Recall@5 = **`100.0%` (16/16)**、精确寄存器 = **`100.0%` (9/9)**、MRR = **`0.9375`**、Retrieve P95 = **`62.66 ms`**；
+   - 分层压测：确定性工具 16 并发 **`16,301.14 QPS`（P95 `0.07 ms`）**；Docker Qdrant 混合检索 4 并发 **`98.79 QPS`（P95 `41.80 ms`）** / 8 并发 **`147.55 QPS`（P95 `78.56 ms`）**；
+   - 语义缓存实测：同寄存器改写（`0x0184` vs `0x184`，`sim=0.9216`）命中 **`44.93 ms`（提速 `125.1x`）**；不同寄存器同句式（`0x182` vs `0x184`，`sim=0.9762`）**`100%` 拦截零误命中**；SSE TTFT **`4,352.27 ms` vs `5,618.86 ms`（-22.5%）**。
+
+### 2. Google AI Ultra 订阅权益与 Gemini 4 实测调优记录
+1. **SDK 与工程边界排障（均已沉淀入主干代码）**：
+   - **AI Ultra 赠金激活机制**：通过 Google Developer Program 查明账号每月自动发放 **\$40 GCP/AI 赠金**（Tier 1 账号），AI Studio Prepay 需象征性充值 \$5 激活后优先扣除 \$40 赠金；
+   - **Gemini 4 思考预算与超时控制**：`gemini-4-hydrogen` 默认 `thinking_level="high"` 且思考 Token（`total_thought_tokens`）计入 `max_output_tokens`，导致小配额下正文被截断为空 → 文本 RAG 下调至 `thinking_level="low"`、高密度硬件时序图设为 `thinking_level="medium"`，并将 `max_output_tokens` 上调至 `4096`，同时为所有客户端增加 `90s/120s` 显式超时与 `503/429` 指数退避重试；
+   - **多段输出提取修复**：捕获 `google-genai 3.6.1` 在多模态响应中 `ModelOutputStep.content` 含多个文本块时 `interaction.output_text` 仅返回末尾 `\n` 的边界问题 → 新增 `extract_interaction_text()` 拼接全部 `model_output` 文本块；
+   - **离线评测缓存隔离**：在 `eval/compare_architectures.py` 中显式关闭语义缓存（`use_cache=False`），确保三路架构对比 100% 为公平冷启动实测。
+
+### 3. 三路架构选型实测对比（`eval/reports/architecture_comparison.json` + `eval/reports/gemini_ultra_eval.json`，6 题分层抽样，均冷启动 `use_cache=False`）
+
+| 架构路线 | 数据隐私边界 | 关键词命中 | 引用规范率 | 无答案拒答率 | Avg 耗时 | P95 耗时 | Avg Token / Query | `gemini-decision-1` 校准评分 (`P(引用可信) / P(解答清晰)`) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Local V2a RAG (`qwen3:30b-a3b`, RTX 5090 D)** | **100% 本地不出域** | `83.3%` | **`100.0%`** | **`100.0%`** | `6,838 ms` | `17,069 ms` | **`3,946`** | `0.932 / 0.934` |
+| **Cloud Gemini 4 RAG (`gemini-4-hydrogen`)** | 仅发 5 个脱敏父页 | **`86.7%`** | **`100.0%`** | **`100.0%`** | **`4,880 ms`** | **`6,212 ms`** | **`3,604`** | **`0.951 / 0.957`** |
+| **Gemini 4 Long-Context (`gemini-4-hydrogen`, 整本 PDF)** | 整本公开 PDF 上云 | `81.7%` | `100.0%` | `100.0%` | `18,367 ms` | `29,349 ms` | **`161,004`** | `0.937 / 0.963` |
+
+> **核心选型结论（回答“有 1M 上下文为什么还要做 RAG？”）**：
+> 在完全相同的 **`gemini-4-hydrogen`** 模型上，**Cloud RAG 相比整本 PDF Long-Context 实现 Token 成本直降 `44.7x`（`3,604` vs `161,004`）、平均延迟提速 `3.76x`（P95 提速 `4.72x`）、关键词命中率反超 `+5.0pp`（`86.7%` vs `81.7%`）且独立校准裁判的引用可信度更高（`0.951` vs `0.937`）**；而 **100% 内网不出域的 Local V2a RAG** 在零云端费用下仍以 `83.3%` 命中率与 `2.69x` 速度优势跑赢云端整本 PDF 长上下文。
+
+### 4. 多模态硬件时序图实测 PK（TI LMK04828 P.25 SPI 时序图 PNG，零文本输入）
+
+| 多模态后端 | 耗时 | Total Tokens | 输出长度 | 实测工程解读质量 |
+| :--- | :---: | :---: | :---: | :--- |
+| **Local `llava:latest` (7B, RTX 5090 D)** | `27,464.6 ms` | `1,932` | `1,047 chars` | **退化复读失败**：陷入 25 次模板句循环，未提取出任何 SPI 帧字段、ns 级时序参数或相噪约束 |
+| **Cloud `gemini-4-hydrogen` (`thinking_level="medium"`)** | **`15,094.5 ms`** (**快 1.82x**) | `3,715` | **`2,249 chars`** | **专家级精准读图**：零文本提示直接从时序图中读出 24-bit MSB-first 帧结构、`td_S >= 10ns`、`td_H >= 10ns`、`td_V <= 20ns`、`tc_S >= 10ns`、`tc_H >= 30ns`、`20 MHz` 最高频率、**5 ns 回读时序裕量计算**、以及 `>= 30 V/us` 压摆率与 VCO 锁定时翻转导致相噪恶化的隐藏注释 |
+
+> **架构设计闭环**：纯文本手册问答与敏感告警诊断走 **100% 本地 RTX 5090 D + Docker Qdrant** 保证零出域与低成本；对非涉密公开器件的高密度小字时序图/波形图，可按需路由至 **Gemini 4 多模态后端** 补齐 7B 本地视觉模型的精度短板，并用 **`gemini-decision-1`（Decisions API）** 作为离线无偏校准裁判防止“自评偏差”。
+
+
 
 
 

@@ -1,0 +1,874 @@
+{
+  "summary": {
+    "version": "V2a_Hybrid_BM25_RRF_NoRerank",
+    "mode": "retrieve",
+    "top_k": 5,
+    "qdrant_mode": "server(http://127.0.0.1:6333)",
+    "answerable_count": 16,
+    "unanswerable_count": 4,
+    "page_recall_at_k_pct": 100.0,
+    "page_hits": 16,
+    "doc_hit_rate_pct": 100.0,
+    "mrr": 0.9375,
+    "retrieve_p95_ms": 62.66,
+    "category_recall": {
+      "concept_zh": {
+        "hit": 4,
+        "total": 4,
+        "recall_pct": 100.0
+      },
+      "exact_register": {
+        "hit": 9,
+        "total": 9,
+        "recall_pct": 100.0
+      },
+      "sequence": {
+        "hit": 3,
+        "total": 3,
+        "recall_pct": 100.0
+      }
+    }
+  },
+  "details": [
+    {
+      "id": "q01",
+      "category": "concept_zh",
+      "question": "LMK04828 进入 Holdover 保持模式时，PLL1 电荷泵（charge pump）会处于什么状态？怎么使能 Holdover？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          48
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.0342
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.0341
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 49,
+          "score": 0.0323
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.032
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.0316
+        }
+      ],
+      "retrieve_ms": 28.75,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q02",
+      "category": "sequence",
+      "question": "LMK04828 的 24-bit SPI 寄存器帧格式由哪几个字段组成？CS* 和 SCK 的采样边沿要求是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          56
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0344
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0336
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0333
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 4,
+          "score": 0.0331
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 23,
+          "score": 0.0316
+        }
+      ],
+      "retrieve_ms": 57.86,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q03",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x14B 中 LOS_TIMEOUT 位域（bit 7:6）的 4 个取值分别对应什么超时时间？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          80
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 80,
+          "score": 0.0432
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 81,
+          "score": 0.042
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0376
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0371
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 83,
+          "score": 0.0368
+        }
+      ],
+      "retrieve_ms": 26.63,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q04",
+      "category": "exact_register",
+      "question": "LMK04828 的 SPI_LOCK 寄存器地址是多少？写入顺序有什么特殊要求？能否回读？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          101
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 101,
+          "score": 0.0432
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.041
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 101,
+          "score": 0.0393
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.039
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0388
+        }
+      ],
+      "retrieve_ms": 50.3,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q05",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x184 的各个位域分别用于回读什么状态？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          100
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.043
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0427
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0419
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 58,
+          "score": 0.039
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0376
+        }
+      ],
+      "retrieve_ms": 62.66,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q06",
+      "category": "exact_register",
+      "question": "在 LMK04828 中，寄存器 0x17D (OPT_REG_2) 对不同型号应写入什么值？需要在哪个寄存器之前写入？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          99
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0432
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0425
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 98,
+          "score": 0.0422
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0413
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 60,
+          "score": 0.0254
+        }
+      ],
+      "retrieve_ms": 24.04,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q07",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x182 中 RB_PLL1_LD_LOST 是什么触发置位的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          99
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0434
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0416
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.041
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 4,
+          "score": 0.0405
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 60,
+          "score": 0.0391
+        }
+      ],
+      "retrieve_ms": 51.14,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q08",
+      "category": "sequence",
+      "question": "LMK04828 自动输入时钟切换（Automatic Mode）下，CLKin_SEL_MODE 应设为几？切换顺序是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          47
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 46,
+          "score": 0.0342
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 47,
+          "score": 0.0334
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 47,
+          "score": 0.0333
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 75,
+          "score": 0.0326
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 31,
+          "score": 0.0326
+        }
+      ],
+      "retrieve_ms": 77.28,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q09",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x150 的 CLKin_OVERRIDE 位（bit 6）有什么作用？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          83
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 83,
+          "score": 0.0434
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 5,
+          "score": 0.0413
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 77,
+          "score": 0.04
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 76,
+          "score": 0.0397
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 75,
+          "score": 0.0393
+        }
+      ],
+      "retrieve_ms": 24.66,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q10",
+      "category": "concept_zh",
+      "question": "LMK04828 电源去耦设计中，为什么手册说外部小于 1 nF 的高频去耦电容是不必要的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          114
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 114,
+          "score": 0.0344
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 9,
+          "score": 0.0333
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0333
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0329
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 114,
+          "score": 0.0325
+        }
+      ],
+      "retrieve_ms": 37.36,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q11",
+      "category": "sequence",
+      "question": "LMX2594 的 24-bit 移位寄存器编程格式中，R/W 位、地址位和数据位各占多少 bit？读写极性如何定义？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          40
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0344
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0339
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0331
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 75,
+          "score": 0.0292
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 75,
+          "score": 0.0292
+        }
+      ],
+      "retrieve_ms": 22.42,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q12",
+      "category": "concept_zh",
+      "question": "LMX2594 的 VCO calibration status 锁定检测和 Indirect Vtune 锁定检测有什么区别？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          22
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 21,
+          "score": 0.0342
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 22,
+          "score": 0.0339
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 51,
+          "score": 0.0336
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 2,
+          "score": 0.0328
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 58,
+          "score": 0.0321
+        }
+      ],
+      "retrieve_ms": 24.51,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q13",
+      "category": "exact_register",
+      "question": "LMX2594 寄存器 R59[0] (LD_TYPE) 和 R60 (LD_DLY) 的功能与复位默认值分别是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          51
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 51,
+          "score": 0.0434
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 51,
+          "score": 0.0427
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 3,
+          "score": 0.041
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 43,
+          "score": 0.0405
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 22,
+          "score": 0.04
+        }
+      ],
+      "retrieve_ms": 44.02,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q14",
+      "category": "exact_register",
+      "question": "LMX2594 的 R0 寄存器中包含哪些核心控制位（如复位、掉电、校准使能等）？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          46
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 46,
+          "score": 0.0432
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 26,
+          "score": 0.0426
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0409
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 22,
+          "score": 0.0408
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 3,
+          "score": 0.0395
+        }
+      ],
+      "retrieve_ms": 47.51,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q15",
+      "category": "exact_register",
+      "question": "LMX2594 寄存器 R105[1:0] (RAMP1_NEXT_TRIG) 和 R106[4] (RAMP_TRIG_CAL) 分别控制什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          58
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 58,
+          "score": 0.0434
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 45,
+          "score": 0.0427
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 57,
+          "score": 0.0416
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 57,
+          "score": 0.041
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 3,
+          "score": 0.0405
+        }
+      ],
+      "retrieve_ms": 44.25,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q16",
+      "category": "concept_zh",
+      "question": "如果 LMX2594 对小数杂散（fractional spurs）敏感，手册在电源设计部分建议采取什么措施？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          64
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 64,
+          "score": 0.0344
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 114,
+          "score": 0.0339
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0333
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0323
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 114,
+          "score": 0.0321
+        }
+      ],
+      "retrieve_ms": 58.54,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q17",
+      "category": "unanswerable",
+      "question": "LMK04828 内置的 10G 以太网 MAC 控制器的默认硬件 MAC 地址寄存器在哪个偏移地址？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 6,
+          "score": 0.0322
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 18,
+          "score": 0.0258
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 13,
+          "score": 0.0258
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 6,
+          "score": 0.018
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 36,
+          "score": 0.0175
+        }
+      ],
+      "retrieve_ms": 26.61
+    },
+    {
+      "id": "q18",
+      "category": "unanswerable",
+      "question": "LMX2594 支持的 I2C 从设备 7-bit 默认地址是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0344
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 26,
+          "score": 0.0328
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 13,
+          "score": 0.0291
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 1,
+          "score": 0.0256
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0177
+        }
+      ],
+      "retrieve_ms": 45.34
+    },
+    {
+      "id": "q19",
+      "category": "unanswerable",
+      "question": "LMK04828 最多支持几条 PCIe Gen5 高速差分通道？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 6,
+          "score": 0.0311
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 6,
+          "score": 0.018
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 36,
+          "score": 0.0175
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 11,
+          "score": 0.0172
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 2,
+          "score": 0.0169
+        }
+      ],
+      "retrieve_ms": 51.93
+    },
+    {
+      "id": "q20",
+      "category": "unanswerable",
+      "question": "LMX2594 内部 CAN-FD 控制器的最大仲裁段波特率是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 1,
+          "score": 0.0328
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 18,
+          "score": 0.0317
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 59,
+          "score": 0.0313
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 18,
+          "score": 0.0307
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 37,
+          "score": 0.0303
+        }
+      ],
+      "retrieve_ms": 24.73
+    }
+  ]
+}

@@ -355,6 +355,7 @@
     <div id="eval-agent-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-arch-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-concurrency-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
+    <div id="eval-gemini-ultra-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-traces-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
   </main>
 
@@ -968,12 +969,41 @@
         concBox.innerHTML = `<div class="text-xs text-outline">尚未生成 concurrency_bench.json，运行 <span class="mono text-primary">uv run python eval/bench_concurrency.py</span> 后刷新可见。</div>`;
       }
 
-      // 5. SQLite 持久化 Trace 审计日志
+      // 5. Google AI Ultra / Gemini 4 专项实测（Decisions API 校准裁判 + 多模态时序图 PK）
+      const ultraBox = document.getElementById("eval-gemini-ultra-section");
+      if (reports.gemini_ultra) {
+        const gu = reports.gemini_ultra;
+        const judge = gu.decisions_api_judge || {};
+        const mm = gu.multimodal_spi_timing_pk || {};
+        const mmLocal = mm.local || {};
+        const mmGem = mm.gemini || {};
+        ultraBox.innerHTML = `
+          <h3 class="text-sm font-semibold text-tertiary">5. Google AI Ultra / Gemini 4 专项实测（${escapeHtml(gu.decision_judge_model || "gemini-decision-1")} 校准裁判 + 多模态 SPI 时序图 PK）</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mono text-xs">
+            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30 flex flex-col gap-1.5">
+              <div class="text-outline font-semibold">Decisions API 独立无偏校准评分（P(引用规范) / P(解答清晰)）</div>
+              ${Object.entries(judge).map(([k, v]) => `
+                <div class="flex justify-between">
+                  <span class="text-primary">${escapeHtml(k)}</span>
+                  <span class="text-secondary">${v.avg_p_grounded_citation ?? "—"} / ${v.avg_p_technical_clarity ?? "—"}</span>
+                </div>`).join("")}
+            </div>
+            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30 flex flex-col gap-1.5">
+              <div class="text-outline font-semibold">TI LMK04828 P.25 SPI 时序图多模态 PK（零文本输入）</div>
+              <div class="flex justify-between"><span class="text-error">Local ${escapeHtml(mmLocal.model || "llava")}</span><span>${mmLocal.latency_ms ?? "—"} ms · ${(mmLocal.analysis_markdown || "").length} chars（退化复读）</span></div>
+              <div class="flex justify-between"><span class="text-secondary">Cloud ${escapeHtml(mmGem.model || "gemini-4-hydrogen")}</span><span>${mmGem.latency_ms ?? "—"} ms · ${(mmGem.analysis_markdown || "").length} chars（精准提取 ns 参数）</span></div>
+            </div>
+          </div>`;
+      } else {
+        ultraBox.innerHTML = `<div class="text-xs text-outline">尚未生成 gemini_ultra_eval.json，运行 <span class="mono text-primary">uv run python eval/run_gemini_judge_and_multimodal.py</span> 后刷新可见。</div>`;
+      }
+
+      // 6. SQLite 持久化 Trace 审计日志
       const trBox = document.getElementById("eval-traces-section");
       try {
         const traces = await (await fetch("/ops/traces?limit=10")).json();
         trBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-secondary">5. SQLite 持久化请求审计日志（最近 ${traces.length} 条 · .local_data/boardops.db）</h3>
+          <h3 class="text-sm font-semibold text-secondary">6. SQLite 持久化请求审计日志（最近 ${traces.length} 条 · .local_data/boardops.db）</h3>
           ${traces.length ? `<div class="overflow-x-auto"><table class="w-full text-left mono text-[11px]">
             <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
               <tr><th class="p-2">Trace ID</th><th class="p-2">Endpoint</th><th class="p-2">Model</th><th class="p-2">Cache</th><th class="p-2">Verified</th><th class="p-2">Latency</th><th class="p-2">Input</th></tr>
