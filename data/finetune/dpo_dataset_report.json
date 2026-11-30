@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-11-30T16:58:25.845411+00:00",
+  "source_train": "data\\finetune\\boardops_sft_v1_train.jsonl",
+  "source_val": "data\\finetune\\boardops_sft_v1_val.jsonl",
+  "holdout_scenarios_checked": 30,
+  "holdout_leakage_count": 0,
+  "train_pairs": 311,
+  "val_pairs": 33,
+  "train_breakdown": {
+    "rule3_parametric_citation": 87,
+    "rule3_empty_hits_datasheet_ref": 41,
+    "rule1_brand_device_enum": 19,
+    "rule2_hex_hallucination": 19,
+    "rule4_insufficient_evidence": 20,
+    "skipped": 13,
+    "rag_citation_drift": 80,
+    "rag_refusal_hallucination": 45
+  },
+  "val_breakdown": {
+    "rule3_parametric_citation": 10,
+    "rule3_empty_hits_datasheet_ref": 2,
+    "rule1_brand_device_enum": 1,
+    "rule2_hex_hallucination": 1,
+    "rule4_insufficient_evidence": 1,
+    "skipped": 1,
+    "rag_citation_drift": 12,
+    "rag_refusal_hallucination": 6
+  }
+}
