@@ -247,9 +247,13 @@
           <p class="text-xs text-outline mt-0.5">结构化 Markdown 表格防断裂 + 硬件 BM25 + Qdrant 稠密向量自适应 RRF + 父页完整上下文溯源</p>
         </div>
         <div class="flex items-center gap-3 mono text-xs">
+          <label class="flex items-center gap-1.5 text-secondary cursor-pointer">
+            <input id="rag-use-cache" type="checkbox" checked class="accent-teal-400" />
+            <span>硬件实体门控语义缓存</span>
+          </label>
           <label class="flex items-center gap-1.5 text-on-surface-variant cursor-pointer">
             <input id="rag-use-reranker" type="checkbox" class="accent-cyan-400" />
-            <span>启用本地 BGE-Reranker-v2-m3 (CPU约5s)</span>
+            <span>BGE-Reranker (CPU约5s)</span>
           </label>
           <label class="flex items-center gap-1.5 text-on-surface-variant">
             <span>Top-K:</span>
@@ -350,6 +354,8 @@
     <div id="eval-rag-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-agent-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-arch-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
+    <div id="eval-concurrency-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
+    <div id="eval-traces-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
   </main>
 
   <script>
@@ -537,20 +543,78 @@
       ].map((step) => `<div class="p-2 rounded bg-surface-container-lowest border border-outline-variant/25 mono text-[11px] text-outline">${step}<div class="text-[10px] mt-1">待执行</div></div>`).join("");
     }
 
+    // 通用 POST SSE 解析器（用于实时消费 LangGraph 节点事件与 RAG 逐字 Token 流）
+    async function consumeSsePost(url, bodyObj, onEvent) {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyObj)
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const blocks = buf.split("\n\n");
+        buf = blocks.pop() || "";
+        for (const block of blocks) {
+          let ev = "message";
+          let dataLine = "";
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+          }
+          if (dataLine) onEvent(ev, JSON.parse(dataLine));
+        }
+      }
+    }
+
+    function renderTraceSteps(steps) {
+      document.getElementById("trace-stepper").innerHTML = steps.map((t) => {
+        const badgeCls = t.status === "ok" ? "text-secondary border-secondary/40" : t.status === "retry" ? "text-tertiary border-tertiary/40" : "text-error border-error/40";
+        return `<div class="p-2 rounded bg-surface-container-lowest border ${badgeCls} flex flex-col gap-1">
+          <div class="flex items-center justify-between mono text-[10px]">
+            <span class="font-semibold truncate">${escapeHtml(t.node)}</span>
+            <span>${t.latency_ms}ms</span>
+          </div>
+          <div class="text-[11px] text-on-surface-variant line-clamp-2" title="${escapeHtml(t.summary)}">${escapeHtml(t.summary)}</div>
+        </div>`;
+      }).join("");
+    }
+
     async function runAgentDiagnosis() {
       if (!activeScenarioId) return;
       const btn = document.getElementById("btn-run-agent");
       btn.disabled = true;
-      btn.innerHTML = `<span class="material-symbols-outlined text-[17px] animate-spin">progress_activity</span><span>状态机推理与 Verifier 核验中...</span>`;
-      try {
-        const resp = await fetch("/agent/diagnose", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ scenario_id: activeScenarioId, provider: currentProvider, max_retries: 1 })
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "诊断失败");
+      btn.innerHTML = `<span class="material-symbols-outlined text-[17px] animate-spin">progress_activity</span><span>SSE 实时流式执行状态机中...</span>`;
+      const liveTrace = [];
+      document.getElementById("trace-stepper").innerHTML = "";
 
+      try {
+        let finalReport = null;
+        let finalTraceId = "";
+        await consumeSsePost(
+          "/agent/diagnose/stream",
+          { scenario_id: activeScenarioId, session_id: activeScenarioId, provider: currentProvider, max_retries: 1 },
+          (ev, payload) => {
+            if (ev === "node_update" && payload.trace_step) {
+              liveTrace.push(payload.trace_step);
+              renderTraceSteps(liveTrace);
+              document.getElementById("agent-total-latency").textContent = `已完成节点: ${payload.node} (${payload.trace_step.latency_ms}ms)`;
+            } else if (ev === "done") {
+              finalReport = payload.report;
+              finalTraceId = payload.trace_id || "";
+            }
+          }
+        );
+        if (!finalReport) throw new Error("未收到完整诊断报告");
+        const data = finalReport;
         const d = data.diagnosis;
         const s = data.alarm_summary;
         document.getElementById("kpi-noise").textContent = `${s.raw_event_count} → ${s.unique_cluster_count} 簇`;
@@ -563,26 +627,13 @@
         const verEl = document.getElementById("kpi-verifier");
         verEl.textContent = data.verified ? `PASSED (重试 ${data.retry_count})` : `ESCALATED`;
         verEl.className = `mono text-base font-semibold ${data.verified ? "text-secondary" : "text-tertiary"}`;
-        document.getElementById("kpi-verifier-sub").textContent = data.verified ? "4/4 防幻觉核验通过" : (data.verification_errors.join("; ") || "已转人工");
-        document.getElementById("agent-total-latency").textContent = `总耗时 ${data.total_latency_ms} ms`;
+        document.getElementById("kpi-verifier-sub").textContent = data.verified ? `4/4 通过 · Trace ${finalTraceId}` : (data.verification_errors.join("; ") || "已转人工");
+        document.getElementById("agent-total-latency").textContent = `SSE 全链路耗时 ${data.total_latency_ms} ms`;
 
-        // 更新拓扑图
         renderTopology(d.root_device, data.fault_tree_hint.downstream_impacted || []);
         renderDecodedRegisters(data.decoded_registers || []);
+        renderTraceSteps(data.trace);
 
-        // 渲染状态机轨迹
-        document.getElementById("trace-stepper").innerHTML = data.trace.map((t) => {
-          const badgeCls = t.status === "ok" ? "text-secondary border-secondary/40" : t.status === "retry" ? "text-tertiary border-tertiary/40" : "text-error border-error/40";
-          return `<div class="p-2 rounded bg-surface-container-lowest border ${badgeCls} flex flex-col gap-1">
-            <div class="flex items-center justify-between mono text-[10px]">
-              <span class="font-semibold truncate">${escapeHtml(t.node)}</span>
-              <span>${t.latency_ms}ms</span>
-            </div>
-            <div class="text-[11px] text-on-surface-variant line-clamp-2" title="${escapeHtml(t.summary)}">${escapeHtml(t.summary)}</div>
-          </div>`;
-        }).join("");
-
-        // 渲染结构化诊断结论
         document.getElementById("diag-confidence-pill").textContent = `CONFIDENCE: ${d.confidence}`;
         document.getElementById("diag-report-body").innerHTML = `
           <div class="p-3 rounded ${d.escalate_to_human ? "bg-tertiary-container/40 border border-tertiary/40" : "bg-surface-container border border-primary/30"}">
@@ -608,9 +659,16 @@
                 ? d.citations.map((c) => `<span class="mono text-[11px] px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">${escapeHtml(c)}</span>`).join("")
                 : `<span class="mono text-[11px] text-outline">无外部手册引用（纯寄存器/故障树或证据不足降级）</span>`}
             </div>
+          </div>
+          <div class="border-t border-outline-variant/30 pt-2.5 flex flex-col gap-2">
+            <div class="mono text-[11px] text-primary">MULTI-TURN FOLLOW-UP（基于 SQLite 长短期记忆继续追问）</div>
+            <div id="followup-history" class="flex flex-col gap-1.5 max-h-36 overflow-y-auto text-xs"></div>
+            <div class="flex gap-1.5">
+              <input id="followup-input" type="text" placeholder="追问后续排查（如：如果换完器件还是报错，示波器优先测哪几个脚？）" class="flex-1 px-2.5 py-1.5 rounded bg-surface-container-lowest border border-outline-variant/40 text-xs text-on-surface focus:outline-none focus:border-primary" onkeydown="if(event.key==='Enter') sendAgentFollowup()" />
+              <button onclick="sendAgentFollowup()" class="px-3 py-1.5 rounded bg-secondary-container text-on-secondary-container text-xs font-semibold cursor-pointer">追问</button>
+            </div>
           </div>`;
 
-        // 渲染芯片手册召回切片
         const hits = data.datasheet_hits || [];
         document.getElementById("rag-hit-count").textContent = `命中 ${hits.length} 页`;
         document.getElementById("agent-datasheet-hits").innerHTML = hits.length
@@ -628,6 +686,28 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = `<span class="material-symbols-outlined text-[17px]">bolt</span><span>执行 LangGraph 状态机诊断</span>`;
+      }
+    }
+
+    async function sendAgentFollowup() {
+      const inp = document.getElementById("followup-input");
+      const q = (inp?.value || "").trim();
+      if (!q || !activeScenarioId) return;
+      inp.value = "";
+      const box = document.getElementById("followup-history");
+      box.innerHTML += `<div class="p-2 rounded bg-surface-container text-primary"><b>你：</b>${escapeHtml(q)}</div>`;
+      try {
+        const resp = await fetch("/agent/followup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: activeScenarioId, question: q, provider: currentProvider })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "追问失败");
+        box.innerHTML += `<div class="p-2 rounded bg-surface-container-lowest border border-outline-variant/25 text-on-surface whitespace-pre-wrap"><b>Agent (记忆轮次 ${data.history_turns_used} · ${data.latency_ms}ms)：</b>\n${escapeHtml(data.answer)}</div>`;
+        box.scrollTop = box.scrollHeight;
+      } catch (e) {
+        box.innerHTML += `<div class="p-2 rounded bg-error-container text-on-error-container">${escapeHtml(e.message)}</div>`;
       }
     }
 
@@ -663,35 +743,42 @@
       const q = document.getElementById("rag-question-input").value.trim();
       if (!q) return;
       const btn = document.getElementById("btn-rag-ask");
+      const ansBox = document.getElementById("rag-answer-box");
       btn.disabled = true;
-      btn.textContent = "检索与生成中...";
-      document.getElementById("rag-answer-box").textContent = "正在执行 V2 混合检索（Qdrant + 硬件 BM25 + RRF）并调用大模型生成带页码回答...";
+      btn.textContent = "SSE 流式生成中...";
+      ansBox.textContent = "";
+      document.getElementById("rag-meta-stats").textContent = "检索与流式连接中...";
       try {
-        const resp = await fetch("/rag/v2/query", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        await consumeSsePost(
+          "/rag/v2/query/stream",
+          {
             question: q,
             top_k: Number(document.getElementById("rag-topk").value || 5),
             use_reranker: document.getElementById("rag-use-reranker").checked,
+            use_cache: document.getElementById("rag-use-cache").checked,
             provider: currentProvider
-          })
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "RAG 查询失败");
-        document.getElementById("rag-meta-stats").textContent = `${data.provider}/${data.model} · 检索 ${data.retrieve_ms}ms · 生成 ${data.generate_ms}ms · ${data.total_tokens} tok`;
-        document.getElementById("rag-answer-box").textContent = data.answer;
-        document.getElementById("rag-citations-count").textContent = `${data.citations.length} 条`;
-        document.getElementById("rag-citations-box").innerHTML = data.citations.map((c, i) => `
-          <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/25">
-            <div class="flex items-center justify-between mono text-[11px] text-primary mb-1">
-              <span>#${i + 1} [${escapeHtml(c.source_file)} P.${c.page}]</span>
-              <span class="text-secondary">score ${c.score}</span>
-            </div>
-            <pre class="mono text-[11px] text-on-surface-variant max-h-40 overflow-y-auto">${escapeHtml(c.text)}</pre>
-          </div>`).join("");
+          },
+          (ev, data) => {
+            if (ev === "citations") {
+              document.getElementById("rag-citations-count").textContent = `${data.citations.length} 条`;
+              document.getElementById("rag-citations-box").innerHTML = data.citations.map((c, i) => `
+                <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/25">
+                  <div class="flex items-center justify-between mono text-[11px] text-primary mb-1">
+                    <span>#${i + 1} [${escapeHtml(c.source_file)} P.${c.page}]</span>
+                    <span class="text-secondary">score ${c.score}</span>
+                  </div>
+                  <pre class="mono text-[11px] text-on-surface-variant max-h-40 overflow-y-auto">${escapeHtml(c.text)}</pre>
+                </div>`).join("");
+            } else if (ev === "token") {
+              ansBox.textContent += data.delta;
+            } else if (ev === "done") {
+              const cacheTag = data.cache_hit ? `⚡ 语义缓存命中 (sim=${data.cache_similarity})` : `TTFT ${data.ttft_ms}ms · 生成 ${data.generate_ms}ms`;
+              document.getElementById("rag-meta-stats").textContent = `${data.provider}/${data.model} · 检索 ${data.retrieve_ms}ms · ${cacheTag} · ${data.trace_id || ""}`;
+            }
+          }
+        );
       } catch (e) {
-        document.getElementById("rag-answer-box").textContent = "请求失败：" + e.message;
+        ansBox.textContent = "请求失败：" + e.message;
       } finally {
         btn.disabled = false;
         btn.textContent = "执行 V2 混合检索问答";
@@ -852,6 +939,56 @@
         archBox.innerHTML = `
           <h3 class="text-sm font-semibold text-tertiary">3. 端到端架构选型对照（Local V2a RAG vs Cloud Gemini RAG vs Long-Context）</h3>
           <p class="text-xs text-outline">尚未生成 architecture_comparison.json。运行 <span class="mono text-primary">uv run python eval/compare_architectures.py --tracks local_rag</span>（或配置 GEMINI_API_KEY 后运行 <span class="mono text-primary">--tracks all</span>）后刷新即可查看。</p>`;
+      }
+
+      // 4. 分层并发压测与语义缓存基准
+      const concBox = document.getElementById("eval-concurrency-section");
+      if (reports.concurrency_bench) {
+        const cb = reports.concurrency_bench;
+        concBox.innerHTML = `
+          <h3 class="text-sm font-semibold text-primary">4. 分层并发压测、SSE 首字延迟 (TTFT) 与硬件防误命中语义缓存实测</h3>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mono text-xs">
+            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30">
+              <div class="text-outline mb-1">硬件实体门控语义缓存</div>
+              <div class="text-secondary font-bold">命中耗时: ${cb.semantic_cache.cache_hit_ms} ms（提速 ${cb.semantic_cache.speedup_x}x）</div>
+              <div class="text-primary mt-1">0x182 vs 0x184 误命中拦截: ${cb.semantic_cache.false_hit_blocked ? "PASS (零误命中)" : "FAIL"}</div>
+            </div>
+            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30">
+              <div class="text-outline mb-1">SSE 真流式首字延迟 (TTFT)</div>
+              <div class="text-primary font-bold">TTFT: ${cb.sse_streaming.ttft_ms} ms vs 整句 ${cb.sse_streaming.total_ms} ms</div>
+              <div class="text-on-surface-variant mt-1">感知等待降低 ${cb.sse_streaming.perceived_wait_reduction_pct}%</div>
+            </div>
+            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30">
+              <div class="text-outline mb-1">确定性位域工具 (16并发)</div>
+              <div class="text-secondary font-bold">吞吐: ${cb.deterministic_tools_c16.qps} QPS · P95: ${cb.deterministic_tools_c16.p95_ms} ms</div>
+              <div class="text-on-surface-variant mt-1">Ollama GPU 排队 (1 vs 4并发): ${cb.ollama_gpu_queue.c1_p95_ms}ms → ${cb.ollama_gpu_queue.c4_p95_ms}ms</div>
+            </div>
+          </div>`;
+      } else {
+        concBox.innerHTML = `<div class="text-xs text-outline">尚未生成 concurrency_bench.json，运行 <span class="mono text-primary">uv run python eval/bench_concurrency.py</span> 后刷新可见。</div>`;
+      }
+
+      // 5. SQLite 持久化 Trace 审计日志
+      const trBox = document.getElementById("eval-traces-section");
+      try {
+        const traces = await (await fetch("/ops/traces?limit=10")).json();
+        trBox.innerHTML = `
+          <h3 class="text-sm font-semibold text-secondary">5. SQLite 持久化请求审计日志（最近 ${traces.length} 条 · .local_data/boardops.db）</h3>
+          ${traces.length ? `<div class="overflow-x-auto"><table class="w-full text-left mono text-[11px]">
+            <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
+              <tr><th class="p-2">Trace ID</th><th class="p-2">Endpoint</th><th class="p-2">Model</th><th class="p-2">Cache</th><th class="p-2">Verified</th><th class="p-2">Latency</th><th class="p-2">Input</th></tr>
+            </thead>
+            <tbody>${traces.map((t) => `<tr class="border-b border-outline-variant/15">
+              <td class="p-2 text-primary">${escapeHtml(t.trace_id)}</td>
+              <td class="p-2">${escapeHtml(t.endpoint)}</td>
+              <td class="p-2 text-on-surface-variant">${escapeHtml(t.model)}</td>
+              <td class="p-2">${t.cache_hit ? '<span class="text-secondary">HIT</span>' : "MISS"}</td>
+              <td class="p-2">${t.verified === null ? "—" : t.verified ? '<span class="text-secondary">PASS</span>' : '<span class="text-error">ESC</span>'}</td>
+              <td class="p-2">${t.latency_ms}ms</td>
+              <td class="p-2 truncate max-w-xs">${escapeHtml(t.input_summary)}</td>
+            </tr>`).join("")}</tbody></table></div>` : `<div class="text-xs text-outline">暂无历史审计 Trace，触发一次问答或诊断后将自动落盘 SQLite。</div>`}`;
+      } catch (e) {
+        trBox.innerHTML = `<div class="text-xs text-outline">加载 Trace 审计日志失败。</div>`;
       }
     }
 

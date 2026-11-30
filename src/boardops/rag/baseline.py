@@ -67,7 +67,7 @@ class IngestReport(BaseModel):
 
 
 class RagAnswer(BaseModel):
-    """RAG 问答完整返回结构体（含回答正文、溯源片段、耗时与 Token 统计）。"""
+    """RAG 问答完整返回结构体（含回答正文、溯源片段、语义缓存状态、耗时与 Token 统计）。"""
 
     question: str
     answer: str
@@ -78,6 +78,9 @@ class RagAnswer(BaseModel):
     generate_ms: float
     total_tokens: int
     citations: list[RetrievedChunk]
+    cache_hit: bool = False
+    cache_similarity: float = 0.0
+    trace_id: str = ""
 
 
 def extract_pdf_pages(pdf_path: Path) -> list[tuple[int, str]]:

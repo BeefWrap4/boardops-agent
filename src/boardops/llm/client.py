@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
+from collections.abc import Iterator
 from typing import Any, Literal
 
 from google import genai
@@ -11,13 +13,16 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from boardops.config import Settings, get_settings
+from boardops.ops.guardrails import redact_sensitive_info
+
+logger = logging.getLogger(__name__)
 
 # 允许的模型后端类型枚举（类似 C 中的 enum）
 ProviderName = Literal["local", "gemini"]
 
 
 class LLMResponse(BaseModel):
-    """统一的大模型返回结构体：抹平本地与云端 SDK 的字段差异，方便统一监控耗时与 Token。"""
+    """统一的大模型返回结构体：抹平本地与云端 SDK 的字段差异，方便统一监控耗时、降级与 Token。"""
 
     text: str
     provider: ProviderName
@@ -27,6 +32,8 @@ class LLMResponse(BaseModel):
     output_tokens: int = 0
     cached_tokens: int = 0  # 命中长上下文缓存（Context Caching）的 Token 数
     total_tokens: int = 0
+    fallback_used: bool = False  # 是否触发了主备模型自动降级
+    redacted_tags: list[str] = Field(default_factory=list)  # 外发云端前触发的脱敏标签
 
 
 class DecisionScore(BaseModel):
@@ -95,7 +102,7 @@ class LLMGateway:
         active_provider: ProviderName = provider or self.settings.default_llm_provider
         t0 = time.perf_counter()
 
-        # 分支 1：本地私有化推理（数据不出本机，兼容 Ollama / vLLM）
+        # 分支 1：本地私有化推理（支持超时控制 + 主备模型自动降级 Fallback）
         if active_provider == "local":
             active_model = model or self.settings.local_llm_model
             messages: list[dict[str, str]] = []
@@ -103,22 +110,41 @@ class LLMGateway:
                 messages.append({"role": "system", "content": system_instruction})
             messages.append({"role": "user", "content": prompt})
 
-            local_kwargs: dict[str, Any] = {
-                "model": active_model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-            }
-            if json_mode:
-                # 约束采样器直接输出合法 JSON，避免 Markdown 包装或截断
-                local_kwargs["response_format"] = {"type": "json_object"}
-            if disable_thinking:
-                # Ollama OpenAI 兼容层可能忽略 extra_body.think；对 Qwen3 额外注入原生 /no_think 指令确保生效
-                if "qwen3" in active_model.lower():
-                    messages[-1]["content"] = f"/no_think\n{messages[-1]['content']}"
-                local_kwargs["extra_body"] = {"think": False}
+            def _call_local(target_model: str) -> Any:
+                msgs = [dict(m) for m in messages]
+                local_kwargs: dict[str, Any] = {
+                    "model": target_model,
+                    "messages": msgs,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "timeout": self.settings.llm_timeout_sec,
+                }
+                if json_mode:
+                    local_kwargs["response_format"] = {"type": "json_object"}
+                if disable_thinking:
+                    if "qwen3" in target_model.lower():
+                        msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
+                    local_kwargs["extra_body"] = {"think": False}
+                return self._get_local_client().chat.completions.create(**local_kwargs)
 
-            resp = self._get_local_client().chat.completions.create(**local_kwargs)
+            fallback_used = False
+            try:
+                resp = _call_local(active_model)
+            except Exception as primary_exc:
+                fb_model = self.settings.local_fallback_model
+                if fb_model and fb_model != active_model:
+                    logger.warning(
+                        "主模型 %s 调用失败 (%s)，自动触发熔断降级至备用模型 %s",
+                        active_model,
+                        primary_exc,
+                        fb_model,
+                    )
+                    active_model = fb_model
+                    fallback_used = True
+                    resp = _call_local(active_model)
+                else:
+                    raise
+
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
             raw_text = (resp.choices[0].message.content or "").strip()
@@ -132,14 +158,16 @@ class LLMGateway:
                 input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                 output_tokens=getattr(usage, "completion_tokens", 0) or 0,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
+                fallback_used=fallback_used,
             )
 
-        # 分支 2：云端 Gemini Interactions API（google-genai >= 3.5.0 官方推荐接口）
+        # 分支 2：云端 Gemini Interactions API（外发前自动执行敏感 IP/MAC/SN/密钥脱敏）
+        safe_prompt, redacted_tags = redact_sensitive_info(prompt)
         active_model = model or self.settings.gemini_model
         kwargs: dict[str, Any] = {
             "model": active_model,
-            "input": prompt,
-            "store": False,  # 单次无状态调用，关闭服务端历史存储以减少隐私留存
+            "input": safe_prompt,
+            "store": False,
             "generation_config": {
                 "temperature": temperature,
                 "max_output_tokens": max_tokens,
@@ -150,7 +178,6 @@ class LLMGateway:
         if system_instruction:
             kwargs["system_instruction"] = system_instruction
         if cached_content:
-            # 传入已创建的长上下文缓存 ID（用于“长上下文 vs RAG”对照实验）
             kwargs["cached_content"] = cached_content
 
         interaction = self._get_gemini_client().interactions.create(**kwargs)
@@ -165,7 +192,86 @@ class LLMGateway:
             output_tokens=getattr(usage, "total_output_tokens", 0) or 0,
             cached_tokens=getattr(usage, "total_cached_tokens", 0) or 0,
             total_tokens=getattr(usage, "total_tokens", 0) or 0,
+            redacted_tags=redacted_tags,
         )
+
+    def generate_stream(
+        self,
+        prompt: str,
+        *,
+        system_instruction: str = "",
+        provider: ProviderName | None = None,
+        model: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 1536,
+        disable_thinking: bool = True,
+    ) -> Iterator[str]:
+        """真流式 Token 生成器（同时支持本地 Ollama/vLLM 与 Gemini Interactions API SSE 流式输出）。"""
+        active_provider: ProviderName = provider or self.settings.default_llm_provider
+
+        if active_provider == "local":
+            active_model = model or self.settings.local_llm_model
+            messages: list[dict[str, str]] = []
+            if system_instruction:
+                messages.append({"role": "system", "content": system_instruction})
+            user_text = f"/no_think\n{prompt}" if (disable_thinking and "qwen3" in active_model.lower()) else prompt
+            messages.append({"role": "user", "content": user_text})
+
+            stream_kwargs: dict[str, Any] = {
+                "model": active_model,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "stream": True,
+                "timeout": self.settings.llm_timeout_sec,
+            }
+            if disable_thinking:
+                stream_kwargs["extra_body"] = {"think": False}
+            stream = self._get_local_client().chat.completions.create(**stream_kwargs)
+            # 流式过滤思考模型可能吐出的 <think>...</think> 标签内容
+            in_think = False
+            for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta.content or ""
+                if not delta:
+                    continue
+                if "<think>" in delta:
+                    in_think = True
+                    delta = delta.split("<think>", 1)[0]
+                if in_think:
+                    if "</think>" in delta:
+                        in_think = False
+                        delta = delta.split("</think>", 1)[1]
+                    else:
+                        continue
+                if delta:
+                    yield delta
+            return
+
+        # 云端 Gemini Interactions API 流式输出（同样先做敏感信息脱敏）
+        safe_prompt, _ = redact_sensitive_info(prompt)
+        active_model = model or self.settings.gemini_model
+        kwargs: dict[str, Any] = {
+            "model": active_model,
+            "input": safe_prompt,
+            "store": False,
+            "stream": True,
+            "generation_config": {
+                "temperature": temperature,
+                "max_output_tokens": max_tokens,
+            },
+        }
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
+
+        for event in self._get_gemini_client().interactions.create(**kwargs):
+            if getattr(event, "event_type", "") == "step.delta":
+                delta_obj = getattr(event, "delta", None)
+                if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
+                    txt = getattr(delta_obj, "text", "") or ""
+                    if txt:
+                        yield txt
 
     def evaluate_binary_criteria(
         self,

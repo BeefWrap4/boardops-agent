@@ -137,5 +137,40 @@
 - `uv run --extra dev --extra rerank --extra agent pytest -v`：**19 passed**
 - `uv run --extra dev --extra rerank --extra agent ruff check src tests eval`：**All checks passed**
 
+---
+
+## 里程碑 5：生产级工程硬化（P0 + P1 社招高频面经全覆盖，v1.0 封板 · 2026-11-30）
+
+对照 2025–2026 年大模型应用 / RAG / Agent 社招高频“生产就绪拷打”面经，定向补齐 5 大工程能力并全部实测验证：
+
+### 1. 新增生产级能力
+1. **真 SSE 双流式输出**（`POST /rag/v2/query/stream` & `POST /agent/diagnose/stream`）：
+   - RAG 逐 Token 推送（先推引用切片再推流式正文）；
+   - LangGraph Agent 通过原生 `.stream(stream_mode="updates")` 逐节点实时推送耗时与摘要，Stitch 控制台 5 节点进度条实时点亮。
+2. **硬件实体“双重门控”语义缓存**（`src/boardops/ops/semantic_cache.py`）：
+   - **关键实测发现**：用本机 `bge-m3` 实测，同一寄存器 `0x184` 换种问法的余弦相似度为 **`0.9216`**，而**不同寄存器 `0x182 vs 0x184` 的同句式相似度竟然高达 `0.9762`**！证明纯向量单阈值缓存绝对无法在硬件场景安全工作；
+   - 因此落地**双重门控**：`cosine >= 0.88` 且 `hardware_entity_signature`（芯片型号 + 归一化十六进制地址 + R 编号 + 下划线位域名）严格一致，并排查修复了 Windows 本地 Qdrant `delete_collection` SQLite 残留问题（提供 `clear()` 清空点集）。
+3. **SQLite 持久化 Trace 审计 + 多轮长短期记忆裁剪**（`src/boardops/ops/trace_store.py`）：
+   - 所有 RAG / Agent / 追问请求自动落盘 `.local_data/boardops.db`（支持 `GET /ops/traces` 与 `GET /ops/traces/{trace_id}` 事后回溯 Bad Case）；
+   - `POST /agent/followup` 始终保留初始诊断背景锚点（`system_context`），对历史对话按字符预算滑动窗口裁剪防止上下文爆炸。
+4. **熔断降级、并发背压与安全合规护栏**（`src/boardops/llm/client.py`、`src/boardops/ops/guardrails.py`）：
+   - `LLMGateway` 增加超时控制与主备模型自动 Failover（`qwen3:30b-a3b` 异常自动切本机 `qwen3.5:9b`）+ `BoundedSemaphore` 并发背压保护；
+   - 输入端拦截中英文 Prompt Injection 攻击；路由至云端 Gemini 前自动正则脱敏内网 IP、MAC、单板 SN 和 API 密钥。
+
+### 2. 分层并发压测与缓存实测结果（`eval/reports/concurrency_bench.json`，本机 RTX 5090 D）
+
+| 压测层级 | 并发 / 条件 | 吞吐 (QPS) | P95 延迟 | 工程结论 |
+| :--- | :--- | :---: | :---: | :--- |
+| **确定性硬件工具**（告警去噪+位域解码） | 16 并发（240 请求） | **16,877.28** | **0.06 ms** | 纯 CPU 确定性层完全不是瓶颈 |
+| **V2a 混合检索**（Qdrant+BM25+RRF） | 1 / 4 / 8 并发 | 34 → **148.12 → 165.82** | **19.0 / 34.7 / 76.1 ms** | 千级切片百 QPS 稳态响应 |
+| **硬件实体门控语义缓存** | 命中 vs 冷查询（5106 ms） | — | **24.32 ms（提速 210x）** | `0x182` 高相似（**0.9762**）**100% 拦截零误命中** |
+| **SSE 真流式（Qwen3-30B）** | 稳态冷查询 | — | TTFT **4.02 s** vs 整句 **5.11 s** | 降低 21.2% 等待感知（非思考模型降幅更大） |
+| **本机 Ollama 单卡 GPU 排队** | 1 并发 → 4 并发 | 3.79 → **4.87** | **318.8 ms → 818.3 ms** | 延迟飙升 **2.57x** 吞吐仅增 28%，量化验证生产必切 **vLLM Continuous Batching** |
+
+### 3. v1.0 封板全量回归验证
+- `uv run --extra dev --extra rerank --extra agent pytest -v`：**24 passed in 2.18s**
+- `uv run --extra dev --extra rerank --extra agent ruff check src tests eval`：**All checks passed**
+
+
 
 

@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     local_llm_base_url: str = "http://127.0.0.1:11434/v1"
     local_llm_api_key: str = "ollama"
     local_llm_model: str = "qwen3:30b-a3b"
+    local_fallback_model: str = "qwen3.5:9b"  # 主模型超时或异常时的自动降级备用模型
+    llm_timeout_sec: float = 90.0
+    max_concurrent_llm_requests: int = 4      # 并发信号量背压保护上限
     ollama_base_url: str = "http://127.0.0.1:11434"  # Ollama 原生接口地址（用于 /api/embed 向量化）
     local_embed_model: str = "bge-m3"
     local_reranker_path: Path = Path(r"E:\AI_Models\Rerankers\BAAI\bge-reranker-v2-m3")
@@ -44,6 +47,7 @@ class Settings(BaseSettings):
     qdrant_collection_v2: str = "hardware_datasheets_v2"
     bm25_index_path: Path = Path("./.local_data/bm25_v2.json")
     datasheets_dir: Path = Path("./data/datasheets")
+    trace_db_path: Path = Path("./.local_data/boardops.db")
     database_url: str = "sqlite:///./.local_data/boardops.db"
 
 

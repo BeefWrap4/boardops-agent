@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from boardops.agent.graph import BoardDiagnosisAgent
 from boardops.agent.state import DiagnosisReport
 from boardops.config import get_settings
 from boardops.llm.client import LLMGateway, LLMResponse, ProviderName
+from boardops.ops.guardrails import GuardrailCheckResult, run_input_guardrail
+from boardops.ops.trace_store import TraceAndMemoryStore, TraceRecord
 from boardops.rag.baseline import BaselineRAG, IngestReport, RagAnswer, create_qdrant_client
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.rag.multimodal import (
@@ -37,19 +40,22 @@ from boardops.tools.register_tools import (
 app = FastAPI(
     title="BoardOps-Agent API",
     version="1.0.0",
-    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（V2 混合检索 + LangGraph Agent + 多模态分析）",
+    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（V2 混合检索 + LangGraph SSE Agent + 安全护栏 + Trace 审计）",
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 UI_INDEX_PATH = PROJECT_ROOT / "ui" / "index.html"
 REPORTS_DIR = PROJECT_ROOT / "eval" / "reports"
 
-# 启动时在内存中加载内置仿真场景；V1/V2 RAG 与诊断 Agent 共享 Qdrant 客户端，避免本地磁盘模式文件锁冲突
+# 启动时在内存中加载内置仿真场景；V1/V2 RAG 与诊断 Agent 共享 Qdrant 客户端与 SQLite Trace 存储
 SCENARIOS = build_builtin_scenarios()
 _QDRANT_SINGLETON: tuple[object, str] | None = None
 _RAG_V1_ENGINE: BaselineRAG | None = None
 _RAG_V2_ENGINE: HybridRAGv2 | None = None
 _DIAGNOSIS_AGENT: BoardDiagnosisAgent | None = None
+_TRACE_STORE: TraceAndMemoryStore | None = None
+# 并发背压信号量：防止突发大量推理请求直接打爆本地 GPU 显存队列
+_LLM_SEMAPHORE = threading.BoundedSemaphore(get_settings().max_concurrent_llm_requests)
 
 
 def _get_shared_qdrant():
@@ -86,6 +92,19 @@ def get_diagnosis_agent() -> BoardDiagnosisAgent:
             rag_engine=get_rag_v2_engine(),
         )
     return _DIAGNOSIS_AGENT
+
+
+def get_trace_store() -> TraceAndMemoryStore:
+    """获取进程内单例 SQLite Trace 审计与多轮会话记忆存储。"""
+    global _TRACE_STORE
+    if _TRACE_STORE is None:
+        _TRACE_STORE = TraceAndMemoryStore(get_settings().trace_db_path)
+    return _TRACE_STORE
+
+
+def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
+    """编码标准 Server-Sent Events (SSE) 帧。"""
+    return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 class RegisterParseRequest(BaseModel):
@@ -241,7 +260,8 @@ class RagV2QueryRequest(BaseModel):
 
     question: str
     top_k: int = 5
-    use_reranker: bool = True
+    use_reranker: bool = False
+    use_cache: bool = True
     provider: ProviderName | None = None
     model: str | None = None
 
@@ -261,42 +281,228 @@ def rag_v2_ingest(req: RagV2IngestRequest) -> IngestReport:
 
 @app.post("/rag/v2/query", response_model=RagAnswer)
 def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
-    """基于 V2 混合 RAG（Dense + BM25 + RRF + BGE-Reranker-v2-m3 + 父上下文）生成带页码溯源的回答。"""
-    try:
-        return get_rag_v2_engine().query(
-            req.question,
-            top_k=req.top_k,
-            use_reranker=req.use_reranker,
-            provider=req.provider,
-            model=req.model,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"RAG V2 query failed: {exc}") from exc
+    """基于 V2 混合 RAG（安全护栏 + 硬件防误命中语义缓存 + Dense/BM25 RRF + 父上下文）生成带页码溯源的回答。"""
+    guard = run_input_guardrail(req.question)
+    if guard.blocked:
+        raise HTTPException(status_code=400, detail=guard.reason)
+
+    with _LLM_SEMAPHORE:
+        try:
+            ans = get_rag_v2_engine().query(
+                req.question,
+                top_k=req.top_k,
+                use_reranker=req.use_reranker,
+                use_cache=req.use_cache,
+                provider=req.provider,
+                model=req.model,
+            )
+            ans.trace_id = get_trace_store().save_trace(
+                endpoint="/rag/v2/query",
+                provider=ans.provider,
+                model=ans.model,
+                latency_ms=ans.retrieve_ms + ans.generate_ms,
+                total_tokens=ans.total_tokens,
+                cache_hit=ans.cache_hit,
+                input_summary=req.question,
+                output_summary=ans.answer,
+                detail={"citations": [f"{c.source_file} P.{c.page}" for c in ans.citations]},
+            )
+            return ans
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"RAG V2 query failed: {exc}") from exc
+
+
+@app.post("/rag/v2/query/stream")
+def rag_v2_query_stream(req: RagV2QueryRequest) -> StreamingResponse:
+    """SSE 真流式 V2 RAG 问答接口：逐 Token 推送显著降低首字延迟 (TTFT)，命中语义缓存可毫秒级返回。"""
+    guard = run_input_guardrail(req.question)
+    if guard.blocked:
+        raise HTTPException(status_code=400, detail=guard.reason)
+
+    def _event_gen():
+        with _LLM_SEMAPHORE:
+            for item in get_rag_v2_engine().query_stream(
+                req.question,
+                top_k=req.top_k,
+                use_reranker=req.use_reranker,
+                use_cache=req.use_cache,
+                provider=req.provider,
+                model=req.model,
+            ):
+                ev = item["event"]
+                if ev == "done":
+                    tid = get_trace_store().save_trace(
+                        endpoint="/rag/v2/query/stream",
+                        provider=str(item.get("provider", "local")),
+                        model=str(item.get("model", "")),
+                        latency_ms=float(item.get("retrieve_ms", 0))
+                        + float(item.get("generate_ms", 0)),
+                        cache_hit=bool(item.get("cache_hit", False)),
+                        input_summary=req.question,
+                        output_summary=str(item.get("answer", "")),
+                        detail={"ttft_ms": item.get("ttft_ms", 0)},
+                    )
+                    item["trace_id"] = tid
+                yield _format_sse(ev, item)
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class AgentDiagnoseRequest(BaseModel):
     """LangGraph 单板告警诊断 Agent 请求体。"""
 
     scenario_id: str
+    session_id: str | None = None
     provider: ProviderName | None = None
     model: str | None = None
     max_retries: int = 1
 
 
+class AgentFollowupRequest(BaseModel):
+    """基于多轮会话记忆的故障追问请求体。"""
+
+    session_id: str
+    question: str
+    provider: ProviderName | None = None
+    model: str | None = None
+
+
+def _persist_diagnosis_trace_and_memory(
+    report: DiagnosisReport,
+    session_id: str | None,
+) -> str:
+    store = get_trace_store()
+    trace_id = store.save_trace(
+        endpoint="/agent/diagnose",
+        provider=report.provider,
+        model=report.model,
+        latency_ms=report.total_latency_ms,
+        verified=report.verified,
+        retry_count=report.retry_count,
+        input_summary=f"{report.scenario_id}: {report.scenario_title}",
+        output_summary=f"{report.diagnosis.root_device}/{report.diagnosis.root_category} - {report.diagnosis.root_cause_summary}",
+        detail=report.model_dump(mode="json"),
+    )
+    if session_id:
+        anchor = (
+            f"场景={report.scenario_id}({report.scenario_title}) | "
+            f"根因={report.diagnosis.root_device}/{report.diagnosis.root_category} | "
+            f"结论={report.diagnosis.root_cause_summary} | "
+            f"异常寄存器={json.dumps([r.get('anomalies', []) for r in report.decoded_registers], ensure_ascii=False)}"
+        )
+        store.append_turn(session_id, "system_context", anchor)
+    return trace_id
+
+
 @app.post("/agent/diagnose", response_model=DiagnosisReport)
 def agent_diagnose(req: AgentDiagnoseRequest) -> DiagnosisReport:
-    """触发 LangGraph 状态机执行端到端告警诊断：去噪 -> 寄存器解码 -> 故障树 -> 手册 RAG -> LLM 推理 -> Verifier 防幻觉核验。"""
+    """触发 LangGraph 状态机执行端到端告警诊断，自动写入 SQLite Trace 并初始化多轮会话记忆锚点。"""
     if req.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
-    try:
-        return get_diagnosis_agent().diagnose(
-            req.scenario_id,
-            provider=req.provider,
-            model=req.model,
-            max_retries=req.max_retries,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Agent diagnosis failed: {exc}") from exc
+    with _LLM_SEMAPHORE:
+        try:
+            report = get_diagnosis_agent().diagnose(
+                req.scenario_id,
+                provider=req.provider,
+                model=req.model,
+                max_retries=req.max_retries,
+            )
+            _persist_diagnosis_trace_and_memory(report, req.session_id or req.scenario_id)
+            return report
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Agent diagnosis failed: {exc}") from exc
+
+
+@app.post("/agent/diagnose/stream")
+def agent_diagnose_stream(req: AgentDiagnoseRequest) -> StreamingResponse:
+    """SSE 实时推送 LangGraph 诊断状态机每个节点的完成进度与耗时，解决长耗时 Agent 干等体验问题。"""
+    if req.scenario_id not in SCENARIOS:
+        raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
+
+    def _event_gen():
+        with _LLM_SEMAPHORE:
+            for item in get_diagnosis_agent().diagnose_stream(
+                req.scenario_id,
+                provider=req.provider,
+                model=req.model,
+                max_retries=req.max_retries,
+            ):
+                ev = item["event"]
+                if ev == "done":
+                    report = DiagnosisReport.model_validate(item["report"])
+                    tid = _persist_diagnosis_trace_and_memory(
+                        report, req.session_id or req.scenario_id
+                    )
+                    item["trace_id"] = tid
+                yield _format_sse(ev, item)
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/agent/followup")
+def agent_followup(req: AgentFollowupRequest) -> dict[str, Any]:
+    """基于 SQLite 长短期记忆与滑动窗口裁剪的多轮故障排查追问接口。"""
+    guard = run_input_guardrail(req.question)
+    if guard.blocked:
+        raise HTTPException(status_code=400, detail=guard.reason)
+    with _LLM_SEMAPHORE:
+        try:
+            res = get_diagnosis_agent().followup(
+                req.session_id,
+                req.question,
+                get_trace_store(),
+                provider=req.provider,
+                model=req.model,
+            )
+            res["trace_id"] = get_trace_store().save_trace(
+                endpoint="/agent/followup",
+                provider=res["provider"],
+                model=res["model"],
+                latency_ms=res["latency_ms"],
+                input_summary=f"[{req.session_id}] {req.question}",
+                output_summary=res["answer"],
+                detail=res,
+            )
+            return res
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Followup failed: {exc}") from exc
+
+
+# ==================== 生产可观测性（Trace 审计）与安全护栏调试接口 ====================
+
+
+@app.get("/ops/traces", response_model=list[TraceRecord])
+def list_ops_traces(limit: int = 20) -> list[TraceRecord]:
+    """查询 SQLite 持久化的最近请求审计 Trace 列表。"""
+    return get_trace_store().list_recent_traces(limit=min(max(1, limit), 100))
+
+
+@app.get("/ops/traces/{trace_id}", response_model=TraceRecord)
+def get_ops_trace_detail(trace_id: str) -> TraceRecord:
+    """按 trace_id 回溯完整推理与核验明细（线上 Bad Case 排查入口）。"""
+    rec = get_trace_store().get_trace(trace_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found.")
+    return rec
+
+
+class GuardrailTestRequest(BaseModel):
+    text: str
+    redact_for_cloud: bool = True
+
+
+@app.post("/ops/guardrail/check", response_model=GuardrailCheckResult)
+def check_guardrail(req: GuardrailTestRequest) -> GuardrailCheckResult:
+    """在线测试提示词注入检测与上云前敏感 IP/MAC/SN/密钥自动脱敏。"""
+    return run_input_guardrail(req.text, redact_for_cloud=req.redact_for_cloud)
 
 
 # ==================== 第 4 周：Stitch 前端控制台、多模态图纸分析与评测看板接口 ====================
@@ -317,6 +523,7 @@ def get_eval_reports() -> dict[str, Any]:
         "rag_ablation": REPORTS_DIR / "rag_v1_vs_v2_report.json",
         "agent_v3": REPORTS_DIR / "agent_v3_report.json",
         "architecture_comparison": REPORTS_DIR / "architecture_comparison.json",
+        "concurrency_bench": REPORTS_DIR / "concurrency_bench.json",
     }
     payload: dict[str, Any] = {}
     for key, path in files.items():

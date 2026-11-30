@@ -32,7 +32,7 @@ uv sync --extra dev
 # 2. 复制环境变量模板
 Copy-Item .env.example .env
 
-# 3. 跑通全部 19 项单元测试（寄存器位域、告警去噪、V1/V2 RAG、LangGraph Verifier、多模态与 UI）
+# 3. 跑通全部 24 项单元测试（寄存器位域、告警去噪、V1/V2 RAG、LangGraph Verifier、语义缓存、安全护栏、Trace/记忆、多模态与 UI）
 uv run --extra dev --extra rerank --extra agent pytest -v
 
 # 4. 启动 BoardOps-Agent 一体化服务（避开 Windows 8000 保留端口，使用 8008）
@@ -67,12 +67,22 @@ uv run --extra agent python -m boardops.tools.mcp_server
 
 *(填入 `.env` 的 `GEMINI_API_KEY` 后运行 `uv run python eval/compare_architectures.py --tracks all` 即可一键生成 Cloud Gemini RAG 与 Gemini Long-Context PDF 直出对照列。)*
 
+### 分层并发压测与生产级护栏实测（`eval/reports/concurrency_bench.json`，RTX 5090 D）
+
+| 压测层级 | 关键条件 | 实测指标 |
+| :--- | :--- | :--- |
+| **确定性硬件工具层** | 16 并发 | **16,877 QPS** · P95 **0.06 ms** |
+| **V2a 混合检索层** | 4 / 8 并发 | **148–166 QPS** · P95 **34.7–76.1 ms** |
+| **硬件实体双重门控语义缓存** | 同义命中 vs `0x182`/`0x184`（相似度 `0.9762`） | 命中 **24.3 ms（提速 210x）** · 异寄存器 **100% 拦截零误命中** |
+| **Ollama 单卡 GPU 排队拐点** | 1 并发 → 4 并发 | P95 **319 ms → 818 ms**（延迟 2.57x，吞吐仅 +28%，量化验证生产切 vLLM） |
+
 详细实验分析见 [docs/experiment_log.md](docs/experiment_log.md)。
 
-## 4 周演进路线（全部达成）
+## 演进路线（v1.0 全部封板）
 
 - [x] **Day 1 骨架**：统一双后端模型网关、寄存器位域解析工具、级联告警模拟器与去噪聚合、FastAPI + pytest
 - [x] **Week 1**：公开芯片手册 PDF（204 页）+ 20 题真值评测集 + V1 Baseline RAG 基线跑通
 - [x] **Week 2**：结构化 Markdown 表格解析与断词修复 + 父子分块 + 硬件 BM25/Dense 自适应 RRF + BGE Reranker 消融对比
 - [x] **Week 3**：10 组单板级联故障场景 + 标准 MCP 2.x 工具服务端 + LangGraph 状态机诊断 Agent + 4 项确定性 Verifier 自修复闭环
 - [x] **Week 4**：Google Stitch 设计并落地的 4 视图工业硬件控制台 + 多模态图纸/波形分析 + 端到端生成/拒答与三路架构对照评测
+- [x] **v1.0 生产硬化**：SSE 双流式输出 + 硬件实体防误命中语义缓存 + SQLite Trace 审计与多轮记忆裁剪 + 主备降级/安全脱敏护栏 + 分层并发压测

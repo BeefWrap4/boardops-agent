@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,6 +26,7 @@ from rank_bm25 import BM25Okapi
 
 from boardops.config import Settings, get_settings
 from boardops.llm.client import LLMGateway, ProviderName
+from boardops.ops.semantic_cache import HardwareSemanticCache
 from boardops.rag.baseline import (
     RAG_SYSTEM_PROMPT,
     IngestReport,
@@ -335,6 +337,7 @@ class HybridRAGv2:
             self.settings.local_reranker_path
         )
         self.llm = llm_gateway or LLMGateway(self.settings)
+        self.semantic_cache = HardwareSemanticCache(self.qdrant)
         self.collection = self.settings.qdrant_collection_v2
 
     def close(self) -> None:
@@ -491,21 +494,8 @@ class HybridRAGv2:
             for doc, score in final_pairs
         ]
 
-    def query(
-        self,
-        question: str,
-        *,
-        top_k: int = 5,
-        use_reranker: bool = True,
-        provider: ProviderName | None = None,
-        model: str | None = None,
-    ) -> RagAnswer:
-        """执行完整 V2 RAG 问答：子块精确检索 + 父页去重上下文送入大模型生成。"""
-        t0 = time.perf_counter()
-        hits = self.retrieve(question, top_k=top_k, use_reranker=use_reranker)
-        retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-
-        # Parent-Child 去重拼装：若多条命中子块来自同一页，只送一次完整父页上下文，既完整又省 Token
+    def _build_rag_prompt(self, question: str, hits: list[HybridRetrievedChunk]) -> str:
+        """Parent-Child 去重拼装完整父页上下文，避免同一页重复送入浪费 Token。"""
         seen_pages: set[tuple[str, int]] = set()
         context_blocks: list[str] = []
         for idx, h in enumerate(hits, start=1):
@@ -517,16 +507,55 @@ class HybridRAGv2:
                 f"--- 参考页 {idx} [{h.source_file} P.{h.page}] (章节: {h.section_title} | 相关性: {h.score}) ---\n"
                 f"{h.parent_text}"
             )
-
-        user_prompt = (
+        return (
             "以下是混合检索与精排后命中的芯片手册完整参考页内容：\n\n"
             + "\n\n".join(context_blocks)
             + f"\n\n用户问题：{question}\n请严格按规则作答："
         )
+
+    def query(
+        self,
+        question: str,
+        *,
+        top_k: int = 5,
+        use_reranker: bool = True,
+        use_cache: bool = True,
+        provider: ProviderName | None = None,
+        model: str | None = None,
+    ) -> RagAnswer:
+        """执行完整 V2 RAG 问答：硬件双重门控语义缓存 -> 子块混合检索 -> 父页去重生成。"""
+        active_provider: ProviderName = provider or self.settings.default_llm_provider
+        t0 = time.perf_counter()
+
+        # 1. 硬件防误命中语义缓存查询（相似度 >= 0.94 且寄存器实体指纹完全一致才命中）
+        query_vec: list[float] | None = None
+        if use_cache:
+            expanded = expand_hardware_query(question)
+            query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
+            cached, sim = self.semantic_cache.lookup(
+                question,
+                query_vec,
+                provider=active_provider,
+                use_reranker=use_reranker,
+            )
+            if cached is not None:
+                ans = RagAnswer.model_validate(cached)
+                ans.question = question
+                ans.retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                ans.generate_ms = 0.0
+                ans.total_tokens = 0
+                ans.cache_hit = True
+                ans.cache_similarity = sim
+                return ans
+
+        hits = self.retrieve(question, top_k=top_k, use_reranker=use_reranker)
+        retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        user_prompt = self._build_rag_prompt(question, hits)
+
         llm_resp = self.llm.generate(
             user_prompt,
             system_instruction=RAG_SYSTEM_PROMPT,
-            provider=provider,
+            provider=active_provider,
             model=model,
             temperature=0.1,
             max_tokens=1536,
@@ -541,7 +570,7 @@ class HybridRAGv2:
             )
             for h in hits
         ]
-        return RagAnswer(
+        result = RagAnswer(
             question=question,
             answer=llm_resp.text,
             provider=llm_resp.provider,
@@ -551,4 +580,138 @@ class HybridRAGv2:
             generate_ms=llm_resp.latency_ms,
             total_tokens=llm_resp.total_tokens,
             citations=citations,
+            cache_hit=False,
         )
+        if use_cache and query_vec is not None:
+            self.semantic_cache.store(
+                question,
+                query_vec,
+                result.model_dump(mode="json"),
+                provider=active_provider,
+                use_reranker=use_reranker,
+            )
+        return result
+
+    def query_stream(
+        self,
+        question: str,
+        *,
+        top_k: int = 5,
+        use_reranker: bool = False,
+        use_cache: bool = True,
+        provider: ProviderName | None = None,
+        model: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """SSE 流式 RAG 问答生成器：先推命中切片 -> 逐 Token 推回答（极低 TTFT）-> 推汇总统计并写缓存。"""
+        active_provider: ProviderName = provider or self.settings.default_llm_provider
+        active_model = model or (
+            self.settings.local_llm_model
+            if active_provider == "local"
+            else self.settings.gemini_model
+        )
+        t0 = time.perf_counter()
+
+        query_vec: list[float] | None = None
+        if use_cache:
+            expanded = expand_hardware_query(question)
+            query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
+            cached, sim = self.semantic_cache.lookup(
+                question,
+                query_vec,
+                provider=active_provider,
+                use_reranker=use_reranker,
+            )
+            if cached is not None:
+                ans = RagAnswer.model_validate(cached)
+                hit_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                yield {
+                    "event": "citations",
+                    "citations": [c.model_dump(mode="json") for c in ans.citations],
+                    "retrieve_ms": hit_ms,
+                    "cache_hit": True,
+                    "cache_similarity": sim,
+                }
+                yield {"event": "token", "delta": ans.answer}
+                yield {
+                    "event": "done",
+                    "provider": ans.provider,
+                    "model": ans.model,
+                    "retrieve_ms": hit_ms,
+                    "ttft_ms": hit_ms,
+                    "generate_ms": 0.0,
+                    "cache_hit": True,
+                    "cache_similarity": sim,
+                    "answer": ans.answer,
+                }
+                return
+
+        hits = self.retrieve(question, top_k=top_k, use_reranker=use_reranker)
+        retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        citations = [
+            RetrievedChunk(
+                source_file=h.source_file,
+                page=h.page,
+                score=h.score,
+                text=h.child_text,
+            )
+            for h in hits
+        ]
+        yield {
+            "event": "citations",
+            "citations": [c.model_dump(mode="json") for c in citations],
+            "retrieve_ms": retrieve_ms,
+            "cache_hit": False,
+            "cache_similarity": 0.0,
+        }
+
+        user_prompt = self._build_rag_prompt(question, hits)
+        t_gen = time.perf_counter()
+        ttft_ms = 0.0
+        parts: list[str] = []
+        for delta in self.llm.generate_stream(
+            user_prompt,
+            system_instruction=RAG_SYSTEM_PROMPT,
+            provider=active_provider,
+            model=active_model,
+            temperature=0.1,
+            max_tokens=1536,
+            disable_thinking=True,
+        ):
+            if not parts:
+                ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            parts.append(delta)
+            yield {"event": "token", "delta": delta}
+
+        full_answer = "".join(parts).strip()
+        gen_ms = round((time.perf_counter() - t_gen) * 1000.0, 2)
+        if use_cache and query_vec is not None and full_answer:
+            cache_obj = RagAnswer(
+                question=question,
+                answer=full_answer,
+                provider=active_provider,
+                model=active_model,
+                qdrant_mode=self.qdrant_mode,
+                retrieve_ms=retrieve_ms,
+                generate_ms=gen_ms,
+                total_tokens=0,
+                citations=citations,
+            )
+            self.semantic_cache.store(
+                question,
+                query_vec,
+                cache_obj.model_dump(mode="json"),
+                provider=active_provider,
+                use_reranker=use_reranker,
+            )
+
+        yield {
+            "event": "done",
+            "provider": active_provider,
+            "model": active_model,
+            "retrieve_ms": retrieve_ms,
+            "ttft_ms": ttft_ms or round((time.perf_counter() - t0) * 1000.0, 2),
+            "generate_ms": gen_ms,
+            "cache_hit": False,
+            "cache_similarity": 0.0,
+            "answer": full_answer,
+        }
