@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import statistics
 import time
@@ -157,10 +158,18 @@ def run_probe_for_model(gw: LLMGateway, model: str) -> dict[str, Any]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="无脚手架纯模型 SFT/DPO 净增益探针")
+    parser.add_argument("--models", nargs="+", default=["qwen3:8b", "boardops-qwen3-8b:v1"])
+    parser.add_argument("--merge-existing", action="store_true", help="保留已有报告中的其他模型行")
+    args = parser.parse_args()
+
     gw = LLMGateway(get_settings())
-    rows = []
-    for m in ["qwen3:8b", "boardops-qwen3-8b:v1"]:
-        print(f">>> Raw SFT Gain Probe: {m}...", flush=True)
+    rows: list[dict[str, Any]] = []
+    if args.merge_existing and OUT_PATH.exists():
+        prev = json.loads(OUT_PATH.read_text(encoding="utf-8")).get("results", [])
+        rows = [r for r in prev if r.get("model") not in set(args.models)]
+    for m in args.models:
+        print(f">>> Raw SFT/DPO Gain Probe: {m}...", flush=True)
         r = run_probe_for_model(gw, m)
         print("   ", r, flush=True)
         rows.append(r)

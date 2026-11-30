@@ -23,6 +23,18 @@
       "trap_count": 20,
       "trap_refusal_pct": 100.0,
       "trap_avg_ms": 262.9
+    },
+    {
+      "model": "boardops-qwen3-8b:v2-dpo",
+      "raw_diag_count": 15,
+      "strict_json_schema_pct": 100.0,
+      "raw_root_device_top1_pct": 100.0,
+      "raw_root_category_top1_pct": 100.0,
+      "raw_diag_avg_ms": 1951.0,
+      "raw_diag_p95_ms": 2510.3,
+      "trap_count": 20,
+      "trap_refusal_pct": 100.0,
+      "trap_avg_ms": 224.9
     }
   ]
 }

@@ -1,8 +1,19 @@
-# BoardOps-Agent v2.0
+# BoardOps-Agent v2.1
 
-面向企业级硬件单板与嵌入式系统（**7 大子系统**：电源时序/PMBus、双环路时钟 PLL & RF、FPGA、千兆以太网 PHY、12.5G SerDes Retimer、I2C 多路复用、电流/温度传感）的**多源私有化知识库 RAG + 专有 QLoRA 微调小模型 + LangGraph 告警根因诊断平台**。
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Google%20Cloud%20Run-4285F4?logo=googlecloud&logoColor=white)](https://boardops-agent-996595544232.us-central1.run.app)
+[![GitHub Release](https://img.shields.io/badge/Release-v2.1.0-0f766e)](https://github.com/BeefWrap4/boardops-agent)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-> **架构定位**：主干 100% 支持本地 RTX 5090 D + Docker Qdrant 私有化部署（满足工业/通信/政企数据不出域要求），提供微调落地的 8B 专有模型 **`boardops-qwen3-8b:v1`**（5 GB 显存越级跑赢 30B）；同时通过统一网关集成 Google AI Ultra 权益（`Gemini 4` Interactions API 多模态读图、`gemini-decision-1` 无偏校准裁判、Colab Blackwell 96 GB 云端 QLoRA 蒸馏微调与真实 Linux `vLLM` 高并发压测）。
+面向企业级硬件单板与嵌入式系统（**7 大子系统**：电源时序/PMBus、双环路时钟 PLL & RF、FPGA、千兆以太网 PHY、12.5G SerDes Retimer、I2C 多路复用、电流/温度传感）的**多源私有化知识库 RAG + `SFT → DPO` 两阶段微调小模型 + LangGraph 告警根因诊断平台**。
+
+- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero）**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（实时体验 SSE 状态机诊断、2,680 切片 V2.1 检索、多模态时序图分析与全量评测看板）
+- **架构定位**：主干 100% 支持本地 RTX 5090 D + Docker Qdrant 私有化部署（满足工业/通信/政企数据不出域要求），提供两阶段后训练落地的 8B 专有模型 **`boardops-qwen3-8b:v2-dpo`**（5 GB 显存越级反超 30B MoE：`ZeroRetry 93.33%` vs `53.33%`、`P95 提速 3.84x`、无脚手架纯模型 `100%/100%`）；同时集成云端 Gemini 4 多模态读图、`gemini-decision-1` 无偏校准裁判与真实 Linux `vLLM` 高并发压测。
+
+### 实机控制台预览（Stitch 工业诊断台 · `boardops-qwen3-8b:v2-dpo`）
+
+| 实时 SSE 告警根因诊断与 Verifier 闭环 | v2.1 全栈消融看板（120Q RAG + SFT/DPO 曲线 + vLLM） |
+| :---: | :---: |
+| ![BoardOps Agent Console](docs/screenshots/01_agent_diagnose_console.png) | ![BoardOps v2.1 Ablation Dashboard](docs/screenshots/02_v21_ablation_dashboard.png) |
 
 ---
 
@@ -73,20 +84,22 @@ uv run --extra agent uvicorn boardops.api.main:app --reload --port 8008
 | **V2.0 多源基线** (v2 16文件) | 7 格式统一解析 + 表格防断词 + BM25/Dense RRF | `93.0%` (93/100) | `94.0%` | `0.7987` | `94.3%` | `92.0%` | `100.0%` | `90.58 ms` |
 | **V2.1 多源增强** (v2 16文件) | **+ 芯片实体对齐与文档意图软路由 RRF + SHA-256 增量同步 (`0.31s`, `1,835x`)** | **`98.0%` (+5.0pp)** | **`98.0%`** | **`0.9183` (+0.1196)** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`78.56 ms`** |
 
-### 2. 专有小模型 QLoRA 蒸馏微调与五方 30 场景 Hold-out + 防遗忘对比（本地 RTX 5090 D）
+### 2. 专有小模型 `SFT → True π_ref DPO` 两阶段后训练与六方 30 场景 Hold-out + 防遗忘对比（本地 RTX 5090 D）
 
-- **4 重确定性清洗零泄露数据集**：`1,175` 蒸馏候选 → 拦截 `4` 条十六进制幻觉 + `3` 条引用违规 + `bge-m3` 语义剔除 `93` 条测试集潜在泄露 (`sim >= 0.85`) + `227` 条内部重复 → 最终 **`848` 条**（`764 train / 84 val`，含 `100` 条通用防遗忘回放）；
-- **Blackwell 96 GB QLoRA SFT**（`Qwen/Qwen3-8B`, `r=16, alpha=32`, `train_on_responses_only`, 3 epochs）：`Train Loss 1.3567 → 0.3487`，`Val Loss 0.7768 → 最优 0.6448 (Step 100 自动回滚)`，训练耗时 `439.6s`，峰值显存 `58.08 GB`。
+- **4 重确定性清洗零泄露数据集**：`1,175` 蒸馏候选 → 拦截 `4` 条十六进制幻觉 + `3` 条引用违规 + `bge-m3` 语义剔除 `93` 条测试集潜在泄露 (`sim >= 0.85`) + `227` 条内部重复 → 最终 **`848` 条 SFT**（`764 train / 84 val`，含 `100` 条防遗忘回放）+ **`344` 对零泄露 Verifier 偏好对**（`311 train / 33 val`，0 泄露）；
+- **Stage 1 QLoRA SFT**（`Qwen/Qwen3-8B`, `r=16, alpha=32`, `train_on_responses_only`）：`Train Loss 1.3567 → 0.3487`，`Val Loss 0.7768 → 最优 0.6448 (Step 100)`；
+- **Stage 2 True $\pi_{\text{ref}}$ DPO**（NVIDIA A100-80GB，合并最优 SFT 权重为严格参考模型 $\pi_{\text{ref}}$ 后挂载新 DPO LoRA，`beta=0.1, lr=5e-6, 2 epochs`）：`DPO Loss 0.6874 → 0.3192`，`Best Val Loss 0.3497`，**验证集偏好准确率 `100.0%`**、`Val Reward Margin +1.0985`。
 
 | 模型（30 组 Hold-out 故障场景） | 显存体积 | Device / Cat Top-1 | **零重试一次通过** | **最终 Verifier** | 防瞎编拒答 | Avg / **P95 耗时** | 20 题防遗忘 (`gemini-decision-1`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`qwen3:8b` (Base 8B)** | 5.0 GB | `100% / 100%` | `83.33%` | `100.0%` | `100%` | `2.21 s / 4.14 s` | `0.5780` |
 | **`qwen3.5:9b` (GDN 9B)** | 6.6 GB | `100% / 100%` | `6.67%` (思考截断) | `6.67%` | `100%` | `34.76 s / 37.17 s` | `0.3098` (截断) |
 | **`qwen3:30b-a3b` (MoE 30B)** | 18.0 GB | `100% / 100%` | `53.33%` | `96.67%` | `100%` | `10.85 s / 22.03 s` | `0.3098` (截断) |
-| **`boardops-qwen3-8b:v1` (QLoRA 8B)** | **5.0 GB** | **`100% / 100%`** | **`83.33%` (+30pp vs 30B)** | **`100.0%`** | **`100%`** | **`3.01 s / 6.27 s` (`3.51x` vs 30B)** | **`0.5523` (保留 `95.6%`)** |
+| **`boardops-qwen3-8b:v1` (QLoRA SFT)** | 5.0 GB | `100% / 100%` | `83.33%` (+30pp vs 30B) | `100.0%` | `100%` | `3.01 s / 6.27 s` (`3.51x`) | `0.5523` (保留 `95.6%`) |
+| **`boardops-qwen3-8b:v2-dpo` (SFT→DPO)** | **5.0 GB** | **`100% / 100%`** | **`93.33%` (+10pp vs SFT / +40pp vs 30B)** | **`100.0%`** | **`100%`** | **`2.74 s / 5.74 s` (`3.84x` vs 30B)** | **`0.5648` (保留 `97.7%`)** |
 | **`gemini-4-hydrogen` (Cloud)** | Cloud | `100% / 100%` | `100.0%` | `100.0%` | `100%` | `6.14 s / 11.44 s` | `0.9676` |
 
-> **无脚手架纯模型 SFT 净增益**（`eval/reports/raw_sft_gain_probe.json`，剥离 `fault_tree_hint` 与 Verifier 重试）：`boardops-qwen3-8b:v1` 对比未微调 `qwen3:8b` 实现 **Root Device Top-1 `93.3% → 100.0% (+6.7pp)`**、**Root Category Top-1 `80.0% → 93.3% (+13.3pp)`**，20 题 Hold-out 陷阱拒答率保持 **`100.0%`**。
+> **无脚手架纯模型三阶净增益**（`eval/reports/raw_sft_gain_probe.json`，剥离 `fault_tree_hint` 与 Verifier 重试）：`qwen3:8b (Base) → v1 (SFT) → v2-dpo (SFT+DPO)` 实现 **Root Device Top-1 `93.3% → 100.0% → 100.0%`**、**Root Category Top-1 `80.0% → 93.3% → 100.0% (+20.0pp)`**，20 题 Hold-out 陷阱拒答率全程保持 **`100.0%`**。
 
 ### 3. 生产级 Linux `vLLM` 高并发压测 + GPU Reranker FP16（Blackwell 96 GB · `boardops_qwen3_8b_merged_bf16`）
 
@@ -105,8 +118,9 @@ uv run --extra agent uvicorn boardops.api.main:app --reload --port 8008
 
 ---
 
-## 演进路线（`v2.0.0` 企业级全栈闭环）
+## 演进路线（`v2.1.0` 企业级全栈 + `SFT → DPO` + 公网 Demo 闭环）
 
 - [x] **v1.0**：204 页 TI 手册 V1→V2a/V2b 混合检索消融 + 10 场景 LangGraph Agent & MCP 2.x & Verifier + Stitch 4 视图工业控制台 + SSE 流式 + 硬件实体门控缓存 + SQLite Trace/多轮记忆 + 安全护栏
 - [x] **v1.1**：Docker 双容器全栈编排 + Gemini 4 Tier 1 三路架构对照（Token 省 `44.7x`）+ `gemini-decision-1` 无偏校准裁判 + 多模态时序图 PK
-- [x] **v2.0.0**：7 大硬件子系统 × 9 颗 TI 器件 (798p PDF) + 7 类企业文档 + SHA-256 增量索引（`0.31s`）+ 120 题多源消融（V2.1 Recall@5 **`98.0%`**, MRR **`0.9183`**）+ 30 组 Hold-out 故障场景 + 4 重清洗 848 条零泄露 QLoRA 蒸馏微调（Blackwell 96 GB）+ 真实 Linux `vLLM` 压测（Prefix Cache `29.7x` TTFT / `1,619 tok/s` / Guided JSON `100%`）+ GPU Reranker (`5.69 ms`, `905.6x`) + 本地 RTX 5090 D 五方对比与 20 题防遗忘验证
+- [x] **v2.0.0**：7 大硬件子系统 × 9 颗 TI 器件 (798p PDF) + 7 类企业文档 + SHA-256 增量索引（`0.31s`）+ 120 题多源消融（V2.1 Recall@5 **`98.0%`**, MRR **`0.9183`**）+ 30 组 Hold-out 故障场景 + 4 重清洗 848 条零泄露 QLoRA 蒸馏微调 + 真实 Linux `vLLM` 压测（Prefix Cache `29.7x` TTFT / `1,619 tok/s` / Guided JSON `100%`）+ GPU Reranker (`5.69 ms`, `905.6x`)
+- [x] **v2.1.0**：344 对零泄露 Verifier 偏好对 + True $\pi_{\text{ref}}$ DPO 两阶段后训练（`ZeroRetry 83.33% → 93.33%`、无脚手架纯模型 `100% / 100%`、防遗忘反升至 `97.7%`、P95 提速 `3.84x` vs 30B）+ Google Cloud Run Serverless 公网在线 Demo 上线 + GitHub 全量开源与实机截图交付

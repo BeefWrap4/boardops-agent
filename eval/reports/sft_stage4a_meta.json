@@ -1,0 +1,9 @@
+{
+  "sft_runtime_sec": 512.3,
+  "sft_eval_losses": [
+    0.6815,
+    0.6582
+  ],
+  "sft_final_eval_loss": 0.6582,
+  "sft_peak_vram_gb": 56.29
+}

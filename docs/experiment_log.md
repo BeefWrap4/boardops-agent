@@ -341,6 +341,39 @@
 - 更新 `src/boardops/rag/hybrid_v2.py`、`src/boardops/api/main.py`（新增 `POST /rag/v2/sync`、`doc_types/subsystems/chip_models` 过滤与全部 v2.0 报告/Loss 曲线端点）及 Stitch 控制台 `ui/index.html`（模型选择器集成 `boardops-qwen3-8b:v1`、多源格式过滤、v2.0 全栈评测看板）；
 - 重建并验证双容器 `docker compose up -d --build boardops-api`；全量 `ruff` 零告警、`pytest` 全部通过，正式打 Tag **`v2.0.0`**。
 
+---
+
+## 里程碑 11：v2.1 True $\pi_{\text{ref}}$ DPO 两阶段后训练闭环、无脚手架 100% 探针与 Cloud Run 公网演示上线（`v2.1.0` · 2026-12-01）
+
+针对里程碑 10 深度误差分析暴露出的核心工程冲突——**纯 QLoRA SFT 模型凭参数记忆主动吐出真实 TI 手册页码（`P.107/P.32/P.27`），因本轮 RAG 未召回该页而被确定性 Verifier Rule 3 拦截重试（`ZeroRetry = 83.33%`）**——完成从数据构造、严格参考模型对齐训练到本地六方实测与公网部署的全量闭环升级。
+
+### 1. 零泄露 Verifier 偏好对构造与 True $\pi_{\text{ref}}$ 两阶段架构
+- **零泄露 DPO 数据集**（`scripts/build_dpo_dataset.py` → `data/finetune/dpo_dataset_report.json`）：100% 仅从已清洗的 `boardops_sft_v1_train/val` 派生，与 30 组 Hold-out 故障场景及 120 题冻结 RAG 评测集严格零泄露（`holdout_leakage_count = 0`），产出 **`344` 对偏好样本（`311 train / 33 val`）**。每条 Chosen 均通过全部 4 项 Verifier 确定性规则，每条 Rejected 均确定性触发真实高迷惑度违例（`rule3_parametric_citation: 97`、`rule3_empty_hits_datasheet_ref: 43`、`rag_citation_drift: 92`、`rag_refusal_hallucination: 51`、`rule1/2/4: 61`）；
+- **规避 PEFT `disable_adapter()` 退化陷阱**：若直接在 SFT PEFT LoRA 上跑 `DPOTrainer(ref_model=None)`，参考策略会误退回未微调的原始 Base 模型。我们在云端 **NVIDIA A100-SXM4-80GB** 采用独立子进程两阶段管线（`notebooks/04_colab_sft_dpo_v21_runner.ipynb`）：
+  1. **Stage 4A**：运行 100 步最优 QLoRA SFT（`512.3s`, `Val Loss = 0.6582`, Peak VRAM `56.29 GB`）并合并导出 `sft_merged_bf16`；
+  2. **Stage 4B**：独立子进程加载 `sft_merged_bf16` 作为**真正参考模型 $\pi_{\text{ref}}$**，挂载全新 DPO LoRA（`r=16, alpha=32, beta=0.1, lr=5e-6, 2 epochs, 78 steps`），训练 `1,003.3s`（Peak VRAM `55.53 GB`），`Train DPO Loss` 由 **`0.6874 → 0.3192`**、`Best Val DPO Loss = 0.3497`、**验证集偏好准确率 `100.0%`**、`Best Val Reward Margin = +1.0985`（`Train Final Margin = +1.2015`），同步导出 `boardops-qwen3-8b-v2-dpo.Q4_K_M.gguf`（4.68 GB）与双面板曲线 `eval/reports/dpo_training_curve.png`。
+
+### 2. 本地 RTX 5090 D 六方 30 场景 Hold-out + 20 题防遗忘 + 无脚手架纯模型探针终极对比
+
+| 模型（本地 RTX 5090 D / 云端） | 显存体积 | Device / Cat Top-1 | **零重试一次通过 (`ZeroRetry`)** | **最终 Verifier** | 防瞎编拒答 | Avg / **P95 耗时** | 20 题通用防遗忘 (`gemini-decision-1`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`qwen3:8b` (Base 8B)** | 5.0 GB | `100% / 100%` | `83.33%` (25/30) | `100.0%` | `100%` | `2.21 s / 4.14 s` | `0.5780` (`100%` 基准) |
+| **`qwen3.5:9b` (GDN 9B)** | 6.6 GB | `100% / 100%` | `6.67%` (思考截断) | `6.67%` | `100%` | `34.76 s / 37.17 s` | `0.3098` (截断) |
+| **`qwen3:30b-a3b` (MoE 30B)** | 18.0 GB | `100% / 100%` | `53.33%` (16/30) | `96.67%` | `100%` | `10.85 s / 22.03 s` | `0.3098` (截断) |
+| **`boardops-qwen3-8b:v1` (QLoRA SFT)** | 5.0 GB | `100% / 100%` | `83.33%` (25/30) | `100.0%` | `100%` | `3.01 s / 6.27 s` | `0.5523` (保留 `95.6%`) |
+| **`boardops-qwen3-8b:v2-dpo` (SFT→DPO)** | **5.0 GB** | **`100% / 100%`** | **`93.33%` (28/30, `+10pp` vs SFT / `+40pp` vs 30B)** | **`100.0%`** | **`100%`** | **`2.74 s / 5.74 s` (`3.84x` vs 30B)** | **`0.5648` (保留 `97.7%`, 反超 SFT)** |
+| **`gemini-4-hydrogen` (Cloud Tier 1)** | Cloud | `100% / 100%` | `100.0%` (30/30) | `100.0%` | `100%` | `6.14 s / 11.44 s` | `0.9676` |
+
+- **无脚手架纯模型三阶演进**（`eval/reports/raw_sft_gain_probe.json`，剥离故障树与重试）：
+  - `qwen3:8b`（Base）：`Device 93.3% (14/15)` / `Category 80.0% (12/15)` / `20 题陷阱拒答 100%`
+  - `boardops-qwen3-8b:v1`（SFT）：`Device 100.0% (15/15)` / `Category 93.3% (14/15)` / `20 题陷阱拒答 100%`
+  - **`boardops-qwen3-8b:v2-dpo`（SFT → DPO）**：**`Device 100.0% (15/15)` / `Category 100.0% (15/15, +20.0pp vs Base)` / `严格 JSON 100%` / `20 题陷阱拒答 100%` / `P95 2.51s`**！
+
+### 3. GitHub 公开开源与 Google Cloud Run Serverless 托管演示上线
+- 开源公开仓库：[https://github.com/BeefWrap4/boardops-agent](https://github.com/BeefWrap4/boardops-agent)（全量密钥扫描 0 泄露，附 Stitch 实机控制台截图与全部可复现 JSON/PNG 报告）；
+- 公网可体验 Demo（Google Cloud Run `us-central1`, Scale-to-Zero）：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)——支持无外部向量库/GPU 依赖的 `DEMO_MODE`（内置 `682 KB` gzip 压缩 2,680 切片硬件 BM25+V2.1 软路由索引 + 4 张预渲染 TI 图表 PNG + `40 req/hr/IP` 滑动窗口限流保护）。
+
+
 
 
 
