@@ -102,6 +102,20 @@ def render_pdf_page_png_bytes(pdf_path: Path, page_num: int, *, dpi: int = 150) 
         return pix.tobytes("png")
 
 
+def load_preset_png_bytes(
+    preset: DatasheetDiagramPreset,
+    settings: Settings | None = None,
+    *,
+    dpi: int = 140,
+) -> bytes:
+    """优先读取预渲染的静态 PNG（适配 Cloud Run 无原始大 PDF 镜像），缺失时回退实时渲染 PDF。"""
+    cfg = settings or get_settings()
+    cached_png = cfg.preset_images_dir / f"{preset.preset_id}.png"
+    if cached_png.exists():
+        return cached_png.read_bytes()
+    return render_pdf_page_png_bytes(cfg.datasheets_dir / preset.pdf_file, preset.page, dpi=dpi)
+
+
 class MultimodalHardwareAnalyzer:
     """多模态硬件图表/波形分析器（同时支持 Gemini Interactions API 与本地 Ollama 视觉模型）。"""
 
@@ -224,8 +238,7 @@ class MultimodalHardwareAnalyzer:
         if preset is None:
             known = [p.preset_id for p in DATASHEET_DIAGRAM_PRESETS]
             raise ValueError(f"未知图表预设 '{preset_id}'，可选: {known}")
-        pdf_path = self.settings.datasheets_dir / preset.pdf_file
-        png_bytes = render_pdf_page_png_bytes(pdf_path, preset.page, dpi=150)
+        png_bytes = load_preset_png_bytes(preset, self.settings, dpi=150)
         res = self.analyze_image_bytes(
             png_bytes,
             mime_type="image/png",

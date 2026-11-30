@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import re
@@ -311,17 +312,28 @@ class HardwareBM25Index:
         self.save()
 
     def load(self) -> None:
-        """从磁盘加载已保存的 BM25 语料索引（毫秒级加载）。"""
-        if self.index_path is None or not self.index_path.exists():
-            raise RuntimeError(
-                f"BM25 索引文件不存在: {self.index_path}，请先执行 V2 入库。"
-            )
-        self._docs = json.loads(self.index_path.read_text(encoding="utf-8"))
+        """从磁盘加载已保存的 BM25 语料索引（支持 .json 与 Cloud Run 预打包 .json.gz）。"""
+        target = self.index_path
+        if target is None or not target.exists():
+            gz_fallback = Path("./data/demo_bm25_v2.json.gz")
+            if gz_fallback.exists():
+                target = gz_fallback
+            else:
+                raise RuntimeError(
+                    f"BM25 索引文件不存在: {self.index_path}，请先执行 V2 入库。"
+                )
+        if target.suffix == ".gz":
+            with gzip.open(target, "rt", encoding="utf-8") as fh:
+                self._docs = json.load(fh)
+        else:
+            self._docs = json.loads(target.read_text(encoding="utf-8"))
         self._rebuild_runtime()
 
     def load_if_exists(self) -> None:
         """增量同步前加载已有索引；若尚未建库则初始化为空列表。"""
-        if self.index_path is not None and self.index_path.exists():
+        if (self.index_path is not None and self.index_path.exists()) or Path(
+            "./data/demo_bm25_v2.json.gz"
+        ).exists():
             self.load()
         else:
             self._docs = []
@@ -732,11 +744,6 @@ class HybridRAGv2:
         chip_models: list[str] | None = None,
     ) -> list[HybridRetrievedChunk]:
         """执行 V2 混合检索：中英术语扩展 -> 元数据过滤 + Dense/BM25 双路召回 -> 自适应 RRF -> 可选精排。"""
-        if not self.qdrant.collection_exists(self.collection):
-            raise RuntimeError(
-                f"V2 向量集合 '{self.collection}' 尚未初始化，请先执行 V2 入库。"
-            )
-
         # 1. 中英硬件术语扩展
         expanded_query = expand_hardware_query(question)
 
@@ -750,20 +757,37 @@ class HybridRAGv2:
             must_conds.append(FieldCondition(key="chip_models", match=MatchAny(any=chip_models)))
         q_filter = Filter(must=must_conds) if must_conds else None
 
-        # 2. 路径 A：Qdrant 稠密向量召回 Top-recall_k
-        q_vec = self.embedder.embed_batch([expanded_query], batch_size=1)[0]
-        dense_resp = self.qdrant.query_points(
-            collection_name=self.collection,
-            query=q_vec,
-            query_filter=q_filter,
-            limit=recall_k,
-        )
+        # 2. 路径 A：Qdrant 稠密向量召回（Cloud Run 无 GPU/Ollama 演示模式下无缝降级至预打包硬件 BM25+V2.1 软路由）
         dense_ids: list[str] = []
         payload_cache: dict[str, dict[str, Any]] = {}
-        for hit in dense_resp.points:
-            cid = str(hit.id)
-            dense_ids.append(cid)
-            payload_cache[cid] = dict(hit.payload or {})
+        dense_available = False
+        if not self.settings.demo_mode:
+            try:
+                if self.qdrant.collection_exists(self.collection):
+                    q_vec = self.embedder.embed_batch([expanded_query], batch_size=1)[0]
+                    dense_resp = self.qdrant.query_points(
+                        collection_name=self.collection,
+                        query=q_vec,
+                        query_filter=q_filter,
+                        limit=recall_k,
+                    )
+                    for hit in dense_resp.points:
+                        cid = str(hit.id)
+                        dense_ids.append(cid)
+                        payload_cache[cid] = dict(hit.payload or {})
+                    dense_available = True
+            except Exception:  # noqa: BLE001
+                dense_available = False
+
+        if (
+            not dense_available
+            and not self.settings.demo_mode
+            and not (self.bm25.index_path and self.bm25.index_path.exists())
+            and not self.settings.demo_bm25_gzip_path.exists()
+        ):
+            raise RuntimeError(
+                f"V2 向量集合 '{self.collection}' 尚未初始化，请先执行 V2 入库。"
+            )
 
         # 3. 路径 B：硬件词法 BM25 稀疏召回 Top-recall_k（同步施加元数据过滤）
         bm25_hits = self.bm25.search(
@@ -854,26 +878,29 @@ class HybridRAGv2:
         effective_cache = use_cache and not has_filters
         t0 = time.perf_counter()
 
-        # 1. 硬件防误命中语义缓存查询（相似度 >= 0.94 且寄存器实体指纹完全一致才命中）
+        # 1. 硬件防误命中语义缓存查询（相似度 >= 0.94 且寄存器实体指纹完全一致才命中；Cloud Run 无本地 Embedder 时静默旁路）
         query_vec: list[float] | None = None
-        if effective_cache:
-            expanded = expand_hardware_query(question)
-            query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
-            cached, sim = self.semantic_cache.lookup(
-                question,
-                query_vec,
-                provider=active_provider,
-                use_reranker=use_reranker,
-            )
-            if cached is not None:
-                ans = RagAnswer.model_validate(cached)
-                ans.question = question
-                ans.retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                ans.generate_ms = 0.0
-                ans.total_tokens = 0
-                ans.cache_hit = True
-                ans.cache_similarity = sim
-                return ans
+        if effective_cache and not self.settings.demo_mode:
+            try:
+                expanded = expand_hardware_query(question)
+                query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
+                cached, sim = self.semantic_cache.lookup(
+                    question,
+                    query_vec,
+                    provider=active_provider,
+                    use_reranker=use_reranker,
+                )
+                if cached is not None:
+                    ans = RagAnswer.model_validate(cached)
+                    ans.question = question
+                    ans.retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    ans.generate_ms = 0.0
+                    ans.total_tokens = 0
+                    ans.cache_hit = True
+                    ans.cache_similarity = sim
+                    return ans
+            except Exception:  # noqa: BLE001
+                query_vec = None
 
         hits = self.retrieve(
             question,
@@ -951,38 +978,41 @@ class HybridRAGv2:
         t0 = time.perf_counter()
 
         query_vec: list[float] | None = None
-        if effective_cache:
-            expanded = expand_hardware_query(question)
-            query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
-            cached, sim = self.semantic_cache.lookup(
-                question,
-                query_vec,
-                provider=active_provider,
-                use_reranker=use_reranker,
-            )
-            if cached is not None:
-                ans = RagAnswer.model_validate(cached)
-                hit_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                yield {
-                    "event": "citations",
-                    "citations": [c.model_dump(mode="json") for c in ans.citations],
-                    "retrieve_ms": hit_ms,
-                    "cache_hit": True,
-                    "cache_similarity": sim,
-                }
-                yield {"event": "token", "delta": ans.answer}
-                yield {
-                    "event": "done",
-                    "provider": ans.provider,
-                    "model": ans.model,
-                    "retrieve_ms": hit_ms,
-                    "ttft_ms": hit_ms,
-                    "generate_ms": 0.0,
-                    "cache_hit": True,
-                    "cache_similarity": sim,
-                    "answer": ans.answer,
-                }
-                return
+        if effective_cache and not self.settings.demo_mode:
+            try:
+                expanded = expand_hardware_query(question)
+                query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
+                cached, sim = self.semantic_cache.lookup(
+                    question,
+                    query_vec,
+                    provider=active_provider,
+                    use_reranker=use_reranker,
+                )
+                if cached is not None:
+                    ans = RagAnswer.model_validate(cached)
+                    hit_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    yield {
+                        "event": "citations",
+                        "citations": [c.model_dump(mode="json") for c in ans.citations],
+                        "retrieve_ms": hit_ms,
+                        "cache_hit": True,
+                        "cache_similarity": sim,
+                    }
+                    yield {"event": "token", "delta": ans.answer}
+                    yield {
+                        "event": "done",
+                        "provider": ans.provider,
+                        "model": ans.model,
+                        "retrieve_ms": hit_ms,
+                        "ttft_ms": hit_ms,
+                        "generate_ms": 0.0,
+                        "cache_hit": True,
+                        "cache_similarity": sim,
+                        "answer": ans.answer,
+                    }
+                    return
+            except Exception:  # noqa: BLE001
+                query_vec = None
 
         hits = self.retrieve(
             question,

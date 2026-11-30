@@ -97,8 +97,9 @@
         <span>检测中...</span>
       </span>
       <select id="local-model-select" title="本地 RTX 5090D 模型选择" class="px-2 py-1 rounded bg-surface-container-low border border-outline-variant/40 mono text-[11px] text-primary focus:outline-none">
-        <option value="boardops-qwen3-8b:v1">boardops-qwen3-8b:v1 (QLoRA)</option>
-        <option value="qwen3:30b-a3b" selected>qwen3:30b-a3b (MoE 30B)</option>
+        <option value="boardops-qwen3-8b:v2-dpo" selected>boardops-qwen3-8b:v2-dpo (SFT+DPO)</option>
+        <option value="boardops-qwen3-8b:v1">boardops-qwen3-8b:v1 (QLoRA SFT)</option>
+        <option value="qwen3:30b-a3b">qwen3:30b-a3b (MoE 30B)</option>
         <option value="qwen3.5:9b">qwen3.5:9b (GDN 9B)</option>
         <option value="qwen3:8b">qwen3:8b (Base 8B)</option>
       </select>
@@ -425,7 +426,20 @@
       try {
         const h = await (await fetch("/health")).json();
         const badge = document.getElementById("badge-runtime");
-        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span><span>RTX 5090D · ${escapeHtml(h.local_model)} | Gemini: ${h.gemini_configured ? "READY" : "LOCAL-ONLY"}</span>`;
+        if (h.demo_mode) {
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span><span>Cloud Run Live Demo · Gemini 4 + V2.1 2,680-Chunk RAG</span>`;
+          setProvider("gemini");
+          const localBtn = document.getElementById("btn-provider-local");
+          const localSel = document.getElementById("local-model-select");
+          if (localBtn) {
+            localBtn.disabled = true;
+            localBtn.classList.add("opacity-40", "cursor-not-allowed");
+            localBtn.title = "云端 Serverless 演示模式默认路由 Gemini 4；本地 RTX 5090D 私有化模式见 GitHub Docker Compose";
+          }
+          if (localSel) localSel.classList.add("hidden");
+        } else {
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span><span>RTX 5090D · ${escapeHtml(h.local_model)} | Gemini: ${h.gemini_configured ? "READY" : "LOCAL-ONLY"}</span>`;
+        }
       } catch (e) {
         document.getElementById("badge-runtime").textContent = "后端离线";
       }
@@ -898,36 +912,46 @@
         rag120Box.innerHTML = `<div class="text-xs text-outline">等待 rag_v2_enterprise_120q.json...</div>`;
       }
 
-      // 0B. v2.0 QLoRA 专有微调 + 五方模型 30 场景对比 + 防遗忘
+      // 0B. v2.1 两阶段后训练（QLoRA SFT -> DPO 偏好对齐）+ 六方 30 场景对比 + 防遗忘
       const ftBox = document.getElementById("eval-v2-finetune-section");
       const ql = reports.qlora_metrics;
+      const dp = reports.dpo_metrics;
+      const dq = reports.dpo_dataset_quality;
       const fa = reports.finetune_ablation;
       const sq = reports.sft_dataset_quality;
       const rsg = reports.raw_sft_gain?.results || [];
-      if (ql || fa || sq) {
+      if (ql || dp || fa || sq) {
         const rawBase = rsg.find((x) => x.model === "qwen3:8b");
-        const rawFt = rsg.find((x) => x.model === "boardops-qwen3-8b:v1");
+        const rawFt = rsg.find((x) => x.model === "boardops-qwen3-8b:v2-dpo") || rsg.find((x) => x.model === "boardops-qwen3-8b:v1");
+        const hasCurves = reports.has_qlora_loss_curve || reports.has_dpo_curve;
         ftBox.innerHTML = `
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-secondary">v2.0 专有小模型 QLoRA 微调（Qwen3-8B）与五方 30 场景 Hold-out + 20 题防遗忘实测</h3>
+            <h3 class="text-sm font-semibold text-secondary">v2.1 专有小模型 SFT → DPO 两阶段后训练（Qwen3-8B）与 30 场景 Hold-out + 20 题防遗忘实测</h3>
             <div class="flex flex-wrap gap-1.5 mono text-xs">
-              ${ql ? `<span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">${escapeHtml(ql.gpu)} · Train ${ql.initial_train_loss}→${ql.final_train_loss} · Best Val ${ql.best_eval_loss}</span>` : ""}
+              ${ql ? `<span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">SFT (${escapeHtml(ql.gpu)}) · Train ${ql.initial_train_loss}→${ql.final_train_loss} · Best Val ${ql.best_eval_loss}</span>` : ""}
+              ${dp ? `<span class="px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">DPO (${dp.dpo_train_pairs + dp.dpo_val_pairs} 对) · Loss ${dp.initial_dpo_loss}→${dp.final_dpo_loss} · Eval Acc ${(dp.best_eval_rewards_accuracy * 100).toFixed(1)}% · Margin +${dp.best_eval_rewards_margin}</span>` : ""}
               ${rawBase && rawFt ? `<span class="px-2 py-0.5 rounded bg-primary/15 text-primary">无脚手架纯模型增量: Device ${rawBase.raw_root_device_top1_pct}%→${rawFt.raw_root_device_top1_pct}% · Cat ${rawBase.raw_root_category_top1_pct}%→${rawFt.raw_root_category_top1_pct}%</span>` : ""}
             </div>
           </div>
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-            ${reports.has_qlora_loss_curve ? `<div class="lg:col-span-5 bg-surface-container-lowest rounded border border-outline-variant/30 p-2 flex flex-col gap-1">
-              <div class="mono text-[11px] text-outline">QLoRA Train / Eval Loss 真实收敛曲线 (${sq ? `${sq.final_clean_samples} 零泄露样本` : "SFT"})</div>
-              <img src="/eval/reports/qlora_loss_curve.png" alt="QLoRA Loss Curve" class="w-full rounded border border-outline-variant/20" />
+            ${hasCurves ? `<div class="lg:col-span-5 flex flex-col gap-2">
+              ${reports.has_qlora_loss_curve ? `<div class="bg-surface-container-lowest rounded border border-outline-variant/30 p-2 flex flex-col gap-1">
+                <div class="mono text-[11px] text-outline">Stage 1: QLoRA SFT Train / Eval Loss (${sq ? `${sq.final_clean_total} 零泄露样本` : "SFT"})</div>
+                <img src="/eval/reports/qlora_loss_curve.png" alt="QLoRA Loss Curve" class="w-full rounded border border-outline-variant/20" />
+              </div>` : ""}
+              ${reports.has_dpo_curve ? `<div class="bg-surface-container-lowest rounded border border-outline-variant/30 p-2 flex flex-col gap-1">
+                <div class="mono text-[11px] text-outline">Stage 2: True π_ref DPO Loss & Reward Margin (${dq ? `${dq.train_pairs + dq.val_pairs} 零泄露偏好对` : "DPO"})</div>
+                <img src="/eval/reports/dpo_training_curve.png" alt="DPO Alignment Curve" class="w-full rounded border border-outline-variant/20" />
+              </div>` : ""}
             </div>` : ""}
-            <div class="${reports.has_qlora_loss_curve ? "lg:col-span-7" : "lg:col-span-12"} overflow-x-auto">
+            <div class="${hasCurves ? "lg:col-span-7" : "lg:col-span-12"} overflow-x-auto">
               ${fa && fa.models?.length ? `<table class="w-full text-left mono text-[11px]">
                 <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
                   <tr><th class="p-2">模型</th><th class="p-2">Device Top-1</th><th class="p-2">Cat Top-1</th><th class="p-2">零重试一次通过</th><th class="p-2">最终 Verifier</th><th class="p-2">防瞎编拒答</th><th class="p-2">P95 耗时</th><th class="p-2">20题防遗忘</th></tr>
                 </thead>
                 <tbody>
                   ${fa.models.map((m) => `
-                    <tr class="border-b border-outline-variant/15 ${m.model.includes("boardops") ? "bg-secondary/10 font-semibold" : ""}">
+                    <tr class="border-b border-outline-variant/15 ${m.model.includes("v2-dpo") ? "bg-tertiary/15 font-bold" : (m.model.includes("boardops") ? "bg-secondary/10 font-semibold" : "")}">
                       <td class="p-2 text-primary">${escapeHtml(m.model)}</td>
                       <td class="p-2 text-secondary">${m.root_device_top1_pct}%</td>
                       <td class="p-2">${m.root_category_top1_pct}%</td>
@@ -938,11 +962,11 @@
                       <td class="p-2">${m.general_forgetting?.avg_decision_accuracy_prob ?? "—"}</td>
                     </tr>`).join("")}
                 </tbody>
-              </table>` : `<div class="text-xs text-outline p-2">五方微调对比评测运行中/待生成 finetune_ablation_report.json...</div>`}
+              </table>` : `<div class="text-xs text-outline p-2">微调对比评测运行中/待生成 finetune_ablation_report.json...</div>`}
             </div>
           </div>`;
       } else {
-        ftBox.innerHTML = `<div class="text-xs text-outline">等待 Stage 4/6 QLoRA 微调与五方对比报告...</div>`;
+        ftBox.innerHTML = `<div class="text-xs text-outline">等待 Stage 4/6 QLoRA 微调与多方对比报告...</div>`;
       }
 
       // 0C. v2.0 真实 Linux vLLM 并发压测 + GPU Reranker FP16

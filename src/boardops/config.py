@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     trace_db_path: Path = Path("./.local_data/boardops.db")
     database_url: str = "sqlite:///./.local_data/boardops.db"
 
+    # 云端只读/托管演示模式（Google Cloud Run Serverless：无 Ollama/Qdrant 时无缝降级至预打包 2,680 块硬件 BM25+V2.1 软路由 + 预渲染图表 + IP 限流）
+    demo_mode: bool = False
+    demo_bm25_gzip_path: Path = Path("./data/demo_bm25_v2.json.gz")
+    preset_images_dir: Path = Path("./data/preset_images")
+    demo_rate_limit_per_hour: int = 40
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import threading
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -23,7 +25,7 @@ from boardops.rag.multimodal import (
     DATASHEET_DIAGRAM_PRESETS,
     MultimodalAnalysisResult,
     MultimodalHardwareAnalyzer,
-    render_pdf_page_png_bytes,
+    load_preset_png_bytes,
 )
 from boardops.simulator.board_sim import (
     AlarmStormSummary,
@@ -56,6 +58,29 @@ _DIAGNOSIS_AGENT: BoardDiagnosisAgent | None = None
 _TRACE_STORE: TraceAndMemoryStore | None = None
 # 并发背压信号量：防止突发大量推理请求直接打爆本地 GPU 显存队列
 _LLM_SEMAPHORE = threading.BoundedSemaphore(get_settings().max_concurrent_llm_requests)
+_DEMO_RATE_LOCK = threading.Lock()
+_DEMO_IP_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _enforce_demo_rate_limit(request: Request) -> None:
+    """Cloud Run 公开演示模式按来源 IP 施加滑动窗口限流，防止公网刷爆云端 LLM 配额。"""
+    settings = get_settings()
+    if not settings.demo_mode:
+        return
+    xff = request.headers.get("x-forwarded-for", "")
+    client_ip = xff.split(",")[0].strip() if xff else (request.client.host if request.client else "unknown")
+    now = time.time()
+    cutoff = now - 3600.0
+    with _DEMO_RATE_LOCK:
+        bucket = _DEMO_IP_BUCKETS[client_ip]
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= settings.demo_rate_limit_per_hour:
+            raise HTTPException(
+                status_code=429,
+                detail=f"公开演示环境限流：每小时最多 {settings.demo_rate_limit_per_hour} 次实时大模型推理（确定性解码器与评测看板不限次）。",
+            )
+        bucket.append(now)
 
 
 def _get_shared_qdrant():
@@ -140,6 +165,7 @@ def health() -> dict[str, str | bool]:
         "default_provider": settings.default_llm_provider,
         "local_model": settings.local_llm_model,
         "gemini_configured": bool(settings.gemini_api_key),
+        "demo_mode": settings.demo_mode,
     }
 
 
@@ -292,8 +318,9 @@ def rag_v2_sync(force_recreate: bool = False) -> dict[str, Any]:
 
 
 @app.post("/rag/v2/query", response_model=RagAnswer)
-def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
+def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
     """基于 V2.1 多源混合 RAG（安全护栏 + 硬件防误命中语义缓存 + 元数据过滤 + RRF + 父上下文）生成带页码溯源的回答。"""
+    _enforce_demo_rate_limit(request)
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
@@ -328,8 +355,9 @@ def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
 
 
 @app.post("/rag/v2/query/stream")
-def rag_v2_query_stream(req: RagV2QueryRequest) -> StreamingResponse:
+def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingResponse:
     """SSE 真流式 V2.1 RAG 问答接口：逐 Token 推送显著降低首字延迟 (TTFT)，命中语义缓存可毫秒级返回。"""
+    _enforce_demo_rate_limit(request)
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
@@ -417,8 +445,9 @@ def _persist_diagnosis_trace_and_memory(
 
 
 @app.post("/agent/diagnose", response_model=DiagnosisReport)
-def agent_diagnose(req: AgentDiagnoseRequest) -> DiagnosisReport:
+def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisReport:
     """触发 LangGraph 状态机执行端到端告警诊断，自动写入 SQLite Trace 并初始化多轮会话记忆锚点。"""
+    _enforce_demo_rate_limit(request)
     if req.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
     with _LLM_SEMAPHORE:
@@ -436,8 +465,9 @@ def agent_diagnose(req: AgentDiagnoseRequest) -> DiagnosisReport:
 
 
 @app.post("/agent/diagnose/stream")
-def agent_diagnose_stream(req: AgentDiagnoseRequest) -> StreamingResponse:
+def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> StreamingResponse:
     """SSE 实时推送 LangGraph 诊断状态机每个节点的完成进度与耗时，解决长耗时 Agent 干等体验问题。"""
+    _enforce_demo_rate_limit(request)
     if req.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
 
@@ -466,8 +496,9 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest) -> StreamingResponse:
 
 
 @app.post("/agent/followup")
-def agent_followup(req: AgentFollowupRequest) -> dict[str, Any]:
+def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any]:
     """基于 SQLite 长短期记忆与滑动窗口裁剪的多轮故障排查追问接口。"""
+    _enforce_demo_rate_limit(request)
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
@@ -546,7 +577,9 @@ def get_eval_reports() -> dict[str, Any]:
         "concurrency_bench": REPORTS_DIR / "concurrency_bench.json",
         "gemini_ultra": REPORTS_DIR / "gemini_ultra_eval.json",
         "sft_dataset_quality": Path("data/finetune/dataset_quality_report.json"),
+        "dpo_dataset_quality": Path("data/finetune/dpo_dataset_report.json"),
         "qlora_metrics": REPORTS_DIR / "qlora_training_metrics.json",
+        "dpo_metrics": REPORTS_DIR / "dpo_training_metrics.json",
         "vllm_benchmark": REPORTS_DIR / "vllm_benchmark_report.json",
         "gpu_rerank": REPORTS_DIR / "gpu_rerank_report.json",
         "finetune_ablation": REPORTS_DIR / "finetune_ablation_report.json",
@@ -559,6 +592,7 @@ def get_eval_reports() -> dict[str, Any]:
         else:
             payload[key] = None
     payload["has_qlora_loss_curve"] = (REPORTS_DIR / "qlora_loss_curve.png").exists()
+    payload["has_dpo_curve"] = (REPORTS_DIR / "dpo_training_curve.png").exists()
     return payload
 
 
@@ -571,6 +605,15 @@ def get_qlora_loss_curve() -> FileResponse:
     return FileResponse(img_path, media_type="image/png")
 
 
+@app.get("/eval/reports/dpo_training_curve.png")
+def get_dpo_training_curve() -> FileResponse:
+    """返回 Stage-2 DPO Loss 与 Chosen/Rejected Reward Margin 曲线图 PNG。"""
+    img_path = REPORTS_DIR / "dpo_training_curve.png"
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="dpo_training_curve.png not found.")
+    return FileResponse(img_path, media_type="image/png")
+
+
 @app.get("/multimodal/presets")
 def get_multimodal_presets() -> list[dict[str, Any]]:
     """列出内置的 4 张公开芯片手册经典图表页（时序图、PLL 框图、DLD 状态流程图）。"""
@@ -579,13 +622,12 @@ def get_multimodal_presets() -> list[dict[str, Any]]:
 
 @app.get("/multimodal/presets/{preset_id}/image")
 def get_multimodal_preset_image(preset_id: str) -> Response:
-    """将指定预设的 PDF 图表页实时渲染为 PNG 图片，供前端直观预览。"""
+    """返回预渲染或实时渲染的公开芯片手册图表 PNG 图片，供前端直观预览。"""
     preset = next((p for p in DATASHEET_DIAGRAM_PRESETS if p.preset_id == preset_id), None)
     if preset is None:
         raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found.")
-    pdf_path = get_settings().datasheets_dir / preset.pdf_file
     try:
-        png_bytes = render_pdf_page_png_bytes(pdf_path, preset.page, dpi=140)
+        png_bytes = load_preset_png_bytes(preset, get_settings(), dpi=140)
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(content=png_bytes, media_type="image/png")
@@ -599,8 +641,9 @@ class MultimodalPresetRequest(BaseModel):
 
 
 @app.post("/multimodal/analyze-preset", response_model=MultimodalAnalysisResult)
-def analyze_multimodal_preset(req: MultimodalPresetRequest) -> MultimodalAnalysisResult:
+def analyze_multimodal_preset(req: MultimodalPresetRequest, request: Request) -> MultimodalAnalysisResult:
     """调用多模态模型（Gemini 4 或本地 llava）深度解读内置芯片手册图表页。"""
+    _enforce_demo_rate_limit(request)
     analyzer = MultimodalHardwareAnalyzer()
     try:
         res, _ = analyzer.analyze_datasheet_preset(
@@ -618,12 +661,14 @@ def analyze_multimodal_preset(req: MultimodalPresetRequest) -> MultimodalAnalysi
 
 @app.post("/multimodal/analyze-upload", response_model=MultimodalAnalysisResult)
 async def analyze_multimodal_upload(
+    request: Request,
     file: Annotated[UploadFile, File()],
     question: Annotated[str, Form()] = "请解读该示波器波形/硬件图纸中的关键信号特征、潜在异常和排查建议。",
     provider: Annotated[ProviderName | None, Form()] = None,
     model: Annotated[str | None, Form()] = None,
 ) -> MultimodalAnalysisResult:
     """上传示波器波形截图、逻辑分析仪截图或原理图局部，执行多模态硬件分析。"""
+    _enforce_demo_rate_limit(request)
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="上传文件为空。")
