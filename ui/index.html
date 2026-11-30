@@ -905,7 +905,7 @@
             ${Object.entries(cats).map(([k, v]) => `
               <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/30">
                 <div class="text-outline text-[11px]">${escapeHtml(k)}</div>
-                <div class="text-primary font-bold text-sm mt-0.5">${v.recall_pct}% (${v.hits}/${v.total})</div>
+                <div class="text-primary font-bold text-sm mt-0.5">${v.recall_pct}% (${v.hit ?? v.hits}/${v.total})</div>
               </div>`).join("")}
           </div>`;
       } else {
