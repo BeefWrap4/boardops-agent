@@ -255,6 +255,92 @@
 - 已生成 2 份 Colab A100/H100 一键 Notebook（`notebooks/01_colab_qlora_sft_qwen3_8b.ipynb`、`notebooks/02_colab_vllm_benchmark_and_gpu_rerank.ipynb`）及本地五方对比评测脚本（`eval/run_finetune_ablation.py`）；
 - 全量质量校验：`ruff check src tests eval scripts` 零告警，`pytest -v` **28/28 passed**。
 
+---
+
+## 里程碑 8：Stage 4 云端 Blackwell 96 GB 真实 QLoRA 蒸馏微调与双格式导出（2026-11-30）
+
+### 1. 训练环境与工程排障记录（Colab Pro+ / Google AI Ultra）
+- **云端算力**：Google Colab Pro+ G4 实例 — **NVIDIA RTX PRO 6000 Blackwell Server Edition（97,887 MiB ≈ 96 GB VRAM）** / 176.88 GB RAM / 235.68 GB NVMe；
+- **软件栈**：`Unsloth 2026.11.13` + `Transformers 5.17.0` + `PyTorch 2.14.1+cu130` + `CUDA 13.0` + `Triton 3.8.0`；
+- **实操排障沉淀**：
+  1. **Transformers 5.17 / TRL 2026 API 变更**：`SFTConfig` 移除 `warmup_ratio` 参数导致 `TypeError` → 切换为 `warmup_steps=8`（占 144 总步数的 5.5%），并将 `unsloth` 导入置于 `trl` 之前启用完整 2x 优化（`Padding-free` + 智能显存梯度卸载）；
+  2. **超长截断防 NaN 保护**：`train_on_responses_only` 仅对 `<|im_start|>assistant\n` 之后计算 Loss，自动过滤 11/764 条训练样本与 1/84 条验证样本（>4096 token 截断致标签全为 `-100`），保障 144 步训练全程无 NaN、梯度范数平稳；
+  3. **子进程显存彻底隔离与 GGUF 落盘兼容**：独立子进程 `train_qlora.py` 训练完成后进程退出 100% 释放全部 96 GB 显存供 Stage 5 `vLLM` 使用；捕获 Unsloth `save_pretrained_gguf` 写入 `*_gguf` 兄弟目录的行为并自动归位至 `boardops_qwen3_8b_gguf/`。
+
+### 2. QLoRA SFT 真实训练与收敛曲线数据（`eval/reports/qlora_training_metrics.json`）
+
+| 参数 / 指标 | 实测值 | 说明 |
+| :--- | :---: | :--- |
+| **底座模型** | `unsloth/Qwen3-8B` (Dense GQA) | 规避混合注意力架构在 GGUF / Prefix Cache 兼容风险 |
+| **LoRA 配置** | `r=16, alpha=32, dropout=0.0` | 全 7 线性投影层 (`q/k/v/o/gate/up/down_proj`) |
+| **可训练参数量** | **43,646,976 / 8,234,382,336 (`0.5301%`)** | 有效样本：`753 train / 83 val`，`batch=16` (`4×4`)，`144 steps` (`3 epochs`) |
+| **训练纯耗时 / 全流程耗时** | **`439.61 s` (7.33 min)** / **`785.3 s` (13.1 min)** | 全流程含 16 GB BF16 权重合并 + `llama.cpp` `Q4_K_M` GGUF 量化 |
+| **峰值显存 (Peak VRAM)** | **`58.08 GB`** | 充分复用 96 GB 显存跳过多余激活重算提速 |
+| **Train Loss 收敛** | **`1.3567` → `0.3487`** | Step 5→140 稳定收敛，无梯度爆炸 |
+| **Val Loss 收敛与最优回滚** | **`0.7768` → 最优 `0.6448` (Step 100)** | Step 20:`0.7768` → 40:`0.6973` → 60:`0.6705` → 80:`0.6550` → **100:`0.6448`** → 120:`0.6776`（Epoch 3 轻度过拟合被 `load_best_model_at_end=True` 自动回滚拦截） |
+| **双格式导出产物** | `boardops_qwen3_8b_merged_bf16` (16 GB) + `Qwen3-8B.Q4_K_M.gguf` (~5.0 GB) | BF16 供 Stage 5 Linux `vLLM` 压测；`Q4_K_M` GGUF 供本地 RTX 5090 D Ollama 部署 |
+
+---
+
+## 里程碑 9：Stage 5 生产级 Linux `vLLM` 高并发压测与 GPU Reranker FP16 实测（2026-11-30）
+
+在 Stage 4 子进程退出 100% 释放全部 96 GB 显存后，在同一 **NVIDIA RTX PRO 6000 Blackwell Server Edition (96 GB)** 上直接拉起合并后的 **`boardops_qwen3_8b_merged_bf16`** 执行真实 Linux `vLLM` 生产压测（共享系统前缀 `5,998` 字符 ≈ 2K tokens，覆盖 `1 / 4 / 8 / 16 / 32` 并发）及 `BAAI/bge-reranker-v2-m3 (FP16)` GPU 重排实测。
+
+### 1. 真实 Linux `vLLM` 三路对比压测结果（`eval/reports/vllm_benchmark_report.json`）
+
+| 并发度 | 无 Prefix Cache (`QPS` / `tok/s`) | 无 Cache `TTFT P95` / `E2E P95` | **+ Automatic Prefix Caching (`QPS` / `tok/s`)** | **+ Prefix Cache `TTFT P95` / `E2E P95`** | **+ Guided JSON (`max_tokens=600`) 合法率 & `TTFT P95`** |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| **`C=1`** | `0.39` / `74.2` | `157.25 ms` / `2.81 s` | **`0.41` / `77.8`** | **`28.99 ms` (-81.6%)** / `2.68 s` | **`100.0%` (`29.69 ms`, +0.7ms 零感知开销)** |
+| **`C=4`** | `1.21` / `227.4` | `498.88 ms` / `3.57 s` | **`1.55` / `284.4`** | **`41.10 ms` (-91.8%)** / `2.75 s` | — |
+| **`C=8`** | `1.89` / `349.9` | `1,165.63 ms` / `5.10 s` | **`2.80` / `513.7`** | **`60.97 ms` (-94.8%)** / `2.89 s` | **`100.0%` (`74.47 ms`, `469.9 tok/s`)** |
+| **`C=16`** | `2.68` / `509.3` | `2,300.79 ms` / `7.63 s` | **`5.14` / `952.4`** | **`105.93 ms` (-95.4%)** / `3.20 s` | **`100.0%` (`102.19 ms`, `851.4 tok/s`)** |
+| **`C=32`** | `3.38` / `622.7` | `4,519.57 ms` / `13.30 s` | **`8.59` (`2.54x`) / `1,619.0 tok/s`** | **`152.05 ms` (-96.6%, 快 `29.7x`)** / **`3.94 s` (`3.38x`)** | — |
+
+### 2. 真实 GPU Reranker 延迟压测（`eval/reports/gpu_rerank_report.json`）
+
+| 精排后端 | 模型与精度 | 候选池大小 | 压测轮数 | Avg 延迟 | P50 延迟 | **P95 延迟** | 对比 CPU 加速比 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **本地 CPU (V2b 基线)** | `BAAI/bge-reranker-v2-m3 (FP32)` | 15 条 | 16 题 | — | — | `5,153.05 ms` | `1.0x` |
+| **云端 GPU (Blackwell)** | **`BAAI/bge-reranker-v2-m3 (FP16)`** | **15 条** | **40 轮** | **`5.62 ms`** | **`5.51 ms`** | **`5.69 ms`** | **`905.6x` 加速** |
+
+### 3. Stage 5 实操排障与生产架构洞察
+1. **共享长前缀的 Prefill 瓶颈消除**：单板诊断/多源 RAG 系统存在大量共享的硬件拓扑与寄存器速查表 System Prompt（~2K tokens）。无 Prefix Caching 时 `C=32` 的 `TTFT P95` 恶化至 **`4.52 s`**；开启 `vLLM` Automatic Prefix Caching 后 Prefill KV 块直接复用，**`TTFT P95` 骤降 96.6% 至 `152 ms`（提速 `29.7x`），总输出吞吐从 `622.7` 飙升至 `1,619.0 tok/s`（`2.54x`）**；
+2. **Guided Decoding FSM 排障实录**：初版 `5A-3` 设 `max_tokens=220` 导致中文 6 字段诊断 JSON 在第 220 token 处触发 `length` 截断（未输出闭合 `}`）；将 `max_tokens` 调整至 `600` 后，在 `C=1/8/16` 下实现 **`100.0%` 严格 JSON Schema 合规率**，且有限状态机（FSM）约束带来的 TTFT 额外开销几乎为零（`C=1`: `28.99 ms → 29.69 ms`，`C=16`: `105.93 ms → 102.19 ms`）；
+3. **补齐本地 CPU Reranker 瓶颈**：将 V2b 的 `5.15s` CPU 精排迁移至 FP16 GPU 后延迟压至 **`5.69 ms`（905.6x 加速）**，使生产环境完全具备全天候在线开启高精度 Reranker 的工程条件。
+
+---
+
+## 里程碑 10：Stage 6 本地 RTX 5090 D 五方 30 场景 Hold-out + 防遗忘 + 无脚手架 SFT 增量评测与 `v2.0.0` 封板（2026-12-01）
+
+将 Stage 4 导出的 **`boardops-qwen3-8b-v1.Q4_K_M.gguf`（4.68 GB）** 通过 Google Drive 备份并迁回本机 `E:\AI_Models\boardops_qwen3_8b_gguf\`，按训练一致的 Qwen3 非思考 ChatML 模板注册为本地 Ollama **`boardops-qwen3-8b:v1`**，并与原版 `qwen3:8b`、`qwen3.5:9b`、`qwen3:30b-a3b` 及云端 `gemini-4-hydrogen` 执行全量五方公平对照。
+
+### 1. 端到端 LangGraph Agent 五方对比实测（`eval/reports/finetune_ablation_report.json`，30 组 Hold-out 故障场景 + 20 题 `gemini-decision-1` 通用防遗忘）
+
+| 模型（本地 RTX 5090 D / 云端） | 参数 / 体积 | Device Top-1 | Category Top-1 | **零重试一次通过 (`ZeroRetry`)** | **最终 Verifier 通过率** | 防瞎编拒答 (`4 陷阱`) | Avg / **P95 耗时** | 20 题通用防遗忘 (`gemini-decision-1`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`qwen3:8b` (Base 8B 未微调)** | 8B / 5.0 GB | `100.0%` | `100.0%` | `83.33%` (25/30) | `100.0%` | `100.0%` | `2.21 s` / `4.14 s` | `0.5780` (`100%` 非空) |
+| **`qwen3.5:9b` (GDN 混合 9B 未微调)** | 9B / 6.6 GB | `100.0%` | `100.0%` | **`6.67%` (2/30)** | **`6.67%`** | `100.0%` | `34.76 s` / **`37.17 s`** | `0.3098` (`0%` 非空，思考截断) |
+| **`qwen3:30b-a3b` (本地 30B MoE)** | 30B / 18.0 GB | `100.0%` | `100.0%` | **`53.33%` (16/30)** | `96.67%` | `100.0%` | `10.85 s` / **`22.03 s`** | `0.3098` (`0%` 非空，思考截断) |
+| **`boardops-qwen3-8b:v1` (QLoRA 8B)** | **8B / 5.0 GB** | **`100.0%`** | **`100.0%`** | **`83.33%` (`+30.0pp` vs 30B)** | **`100.0%` (`+3.33pp` vs 30B)** | **`100.0%`** | **`3.01 s` (`3.61x`) / `6.27 s` (`3.51x`)** | **`0.5523` (保留原 8B `95.6%`)** |
+| **`gemini-4-hydrogen` (云端旗舰对照)** | Cloud Tier 1 | `100.0%` | `100.0%` | **`100.0%` (30/30)** | `100.0%` | `100.0%` | `6.14 s` / `11.44 s` | `0.9676` (`100%` 非空) |
+
+### 2. 无脚手架纯模型 SFT 增量探针（`eval/reports/raw_sft_gain_probe.json`，剥离 `fault_tree_hint` 与 Verifier 重试）
+为排除确定性 LangGraph 脚手架掩盖模型自身能力差异，直接向 `qwen3:8b`（未微调）与 `boardops-qwen3-8b:v1`（QLoRA 微调）输入 15 组覆盖 7 大子系统的原始告警与未解码十六进制快照（零提示、零重试），外加 20 题冻结 Hold-out 跨芯片陷阱拒答测试：
+
+| 纯模型（零故障树提示、零重试） | 严格 8 字段 JSON 合规 | **Raw Root Device Top-1** | **Raw Root Category Top-1** | 20 题 Hold-out 陷阱拒答率 |
+| :--- | :---: | :---: | :---: | :---: |
+| **`qwen3:8b` (Base 8B 未微调)** | `100.0%` | `93.3%` (14/15) | `80.0%` (12/15) | `100.0%` (20/20) |
+| **`boardops-qwen3-8b:v1` (QLoRA 8B)** | **`100.0%`** | **`100.0%` (15/15, `+6.7pp`)** | **`93.3%` (14/15, `+13.3pp`)** | **`100.0%` (20/20)** |
+
+### 3. Stage 6 深度误差分析与核心工程发现（面试高含金量实证）
+1. **小模型越级反超 30B 大模型**：`boardops-qwen3-8b:v1`（5 GB）在完整 Agent 30 组 Hold-out 上以 **`3.6x` 更小显存**与 **`3.51x` 更低 P95 延迟（6.27s vs 22.03s）**，在一次通过率（`83.33%` vs `53.33%`, **`+30.0pp`**）与最终通过率（`100.0%` vs `96.67%`）上全面反超未微调的 `qwen3:30b-a3b`；同时在剥离脚手架的直测探针中较同底座 `qwen3:8b` 取得 **`+6.7pp` 器件定位**与 **`+13.3pp` 故障分类**净增益；
+2. **实测坐实为何放弃 `Qwen3.5-9B` 底座**：`qwen3.5:9b` 在 Ollama OpenAI 协议下强行输出冗长 `<think>` 链条，在 28/30 场景耗尽 `max_tokens=2048` 触发 JSON 截断（`ZeroRetry=6.67%`, `P95=37.17s`）；同样在 `max_tokens=512` 的 20 题通用评测中，`qwen3.5:9b` 与 `qwen3:30b-a3b` 均因思考链耗尽导致正文非空率为 `0%`（得基准底分 `0.3098`），而经非思考 ChatML 模板对齐微调的 `boardops-qwen3-8b:v1` 单题通用问答耗时仅 **`302 ms`**（对比原版 `qwen3:8b` `3,094 ms` 快 **`10.2x`**）且保持了原 8B **`95.6%`** 的通用能力（`0.5523` vs `0.5780`），成功避免灾难性遗忘；
+3. **SFT 参数记忆 vs RAG 严格溯源冲突的真实工程案例**：对 `boardops-qwen3-8b:v1` 在 Agent 中触发重试的 5 个案例做逐条 Trace 审计发现，模型并非胡编乱造，而是**凭 SFT 参数记忆主动写出了 TI 芯片手册真实页码**（`ti_tps546d24a_datasheet.pdf P.107`、`ti_ds125df1610_datasheet.pdf P.32`、`ti_ina226_datasheet.pdf P.27`）；因为本轮 RAG 未召回对应页，确定性 **Verifier Rule 3（`0.19 ms`）** 严格将其判定为“未检索溯源引用”并触发 1 轮自修复转为 100% 检索对齐引用——生动印证了企业级系统中**“领域 SFT 提升推理能力 + 确定性 Verifier 守住审计红线”**协同设计的必要性。
+
+### 4. `v2.0.0` 全栈集成与最终验收
+- 更新 `src/boardops/rag/hybrid_v2.py`、`src/boardops/api/main.py`（新增 `POST /rag/v2/sync`、`doc_types/subsystems/chip_models` 过滤与全部 v2.0 报告/Loss 曲线端点）及 Stitch 控制台 `ui/index.html`（模型选择器集成 `boardops-qwen3-8b:v1`、多源格式过滤、v2.0 全栈评测看板）；
+- 重建并验证双容器 `docker compose up -d --build boardops-api`；全量 `ruff` 零告警、`pytest` 全部通过，正式打 Tag **`v2.0.0`**。
+
 
 
 

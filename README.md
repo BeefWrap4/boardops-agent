@@ -1,106 +1,112 @@
-# BoardOps-Agent
+# BoardOps-Agent v2.0
 
-面向硬件单板与嵌入式系统（FPGA / 锁相环 PLL / MCU）的**私有化芯片手册问答与告警根因诊断平台（RAG + Agent）**。
+面向企业级硬件单板与嵌入式系统（**7 大子系统**：电源时序/PMBus、双环路时钟 PLL & RF、FPGA、千兆以太网 PHY、12.5G SerDes Retimer、I2C 多路复用、电流/温度传感）的**多源私有化知识库 RAG + 专有 QLoRA 微调小模型 + LangGraph 告警根因诊断平台**。
 
-> **架构定位**：主干 100% 支持本地 RTX 5090 D 私有化部署（满足工业/政企/金融数据不出域要求）；同时通过统一模型网关接入 Gemini Interactions API，用于离线多模态图表增强、长上下文对照实验与独立裁判评测（LLM-as-a-Judge）。
+> **架构定位**：主干 100% 支持本地 RTX 5090 D + Docker Qdrant 私有化部署（满足工业/通信/政企数据不出域要求），提供微调落地的 8B 专有模型 **`boardops-qwen3-8b:v1`**（5 GB 显存越级跑赢 30B）；同时通过统一网关集成 Google AI Ultra 权益（`Gemini 4` Interactions API 多模态读图、`gemini-decision-1` 无偏校准裁判、Colab Blackwell 96 GB 云端 QLoRA 蒸馏微调与真实 Linux `vLLM` 高并发压测）。
+
+---
 
 ## 项目结构
 
 ```text
 boardops-agent/
-├── Dockerfile                  # BoardOps API 生产镜像（Python 3.12 + uv + 阿里云源）
-├── docker-compose.yml          # 全栈一键编排：Qdrant 向量库 + BoardOps API（独立子网 10.219.0.0/24）
-├── pyproject.toml              # uv 依赖与工程配置
-├── .env.example                # 本地 Ollama 与云端 Gemini 4 网关配置模板
+├── Dockerfile                                    # BoardOps API 生产镜像（Python 3.12 + uv + 阿里云源）
+├── docker-compose.yml                            # 全栈一键编排：Qdrant (6333) + BoardOps API (8008, 独立子网 10.219.0.0/24)
 ├── data/
-│   ├── datasheets/             # 放置公开英文芯片 PDF（TI LMK04828 + LMX2594，共 204 页）
-│   └── eval_sets/              # 黄金评测集（20 题 RAG + 10 组级联告警诊断）
+│   ├── datasheets/                               # 9 颗 TI 官方公开芯片数据手册（798 页 PDF，零涉密）
+│   ├── knowledge_docs/                           # 7 类企业级研发文档（.xlsx/.csv/.docx/.md/.yaml/.json/.txt）
+│   ├── eval_sets/                                # 120 题多源对抗 RAG 集 + 30 组 Hold-out 故障场景 + 20 题通用防遗忘集
+│   └── finetune/                                 # 4 重清洗零泄露 SFT 语料（848 条：764 train / 84 val）与质量漏斗报告
+├── notebooks/                                    # Colab Pro+ Blackwell/A100 端到端微调 + 真实 Linux vLLM 压测 Notebook
 ├── src/boardops/
-│   ├── config.py               # Pydantic Settings 强类型配置（类比 C 结构体）
-│   ├── llm/client.py           # 统一模型网关：Local (Ollama/vLLM) ↔ Gemini Interactions API
-│   ├── simulator/board_sim.py  # 单板启动与级联告警模拟器 + 告警风暴确定性去噪
-│   ├── tools/register_tools.py # 十六进制寄存器位域精确解析器（防大模型算错位域）
-│   └── api/main.py             # FastAPI 后端服务与 Swagger 文档
-└── tests/                      # pytest 单元测试
+│   ├── rag/                                      # 多格式解析、SHA-256 增量索引、V2.1 芯片实体/意图软路由混合 RAG、多模态读图
+│   ├── tools/                                    # 7 颗真实硅片十六进制位域解码器、7 子系统拓扑故障树、标准 MCP 2.x 服务端
+│   ├── simulator/                                # 30 组单板级联告警仿真（含双根因乱序仲裁 + 4 组证据不足陷阱）+ 确定性去噪
+│   ├── agent/                                    # 6 节点 LangGraph 显式状态机 + 4 项确定性防幻觉 Verifier 自修复闭环
+│   ├── ops/                                      # 硬件实体双重门控语义缓存、SQLite Trace 审计与多轮记忆裁剪、安全护栏
+│   ├── llm/client.py                             # 统一双后端网关：Local (Ollama/vLLM) ↔ Gemini 4 Interactions / Decisions API
+│   └── api/main.py                               # FastAPI + SSE 双流式 + 评测看板 API + 挂载 Stitch 工业控制台
+├── ui/index.html                                 # Google Stitch 工业深色诊断控制台（4 视图 + v2.0 全栈消融看板）
+├── eval/                                         # 全套自动化评测、蒸馏合成、并发压测与五方消融脚本（含真实报告 JSON/PNG）
+└── docs/experiment_log.md                        # 里程碑 1–10 完整工程实操、排障与真实量化评测日志
 ```
+
+---
 
 ## 快速启动
 
 ### 方式一：Docker 全栈一键部署（推荐 · 向量库 + API + Stitch 控制台）
 
 ```powershell
-# 1. 复制环境变量模板（可选填入 GEMINI_API_KEY 启用云端 Gemini 4 多模态与架构对照）
+# 1. 复制环境变量模板（可选填入 GEMINI_API_KEY 启用云端 Gemini 4 多模态与校准裁判）
 Copy-Item .env.example .env
 
 # 2. 一键构建并启动 Docker Qdrant (6333) + BoardOps API (8008，自动连宿主机 Ollama GPU)
 docker compose up -d --build
 
-# 3. 首次启动后向 Docker Qdrant 导入 204 页公开 TI 芯片手册 V2 索引
-uv run --extra agent python eval/run_rag_eval.py --version v2a --ingest
+# 3. 执行 SHA-256 多源知识库增量同步（16 份异构文档 -> 2,680 切片；二次无变更同步仅 0.31s）
+Invoke-RestMethod -Method Post http://127.0.0.1:8008/rag/v2/sync
 
-# 4. 打开浏览器访问 Stitch 工业控制台与 Swagger 文档
-#    - Stitch 工业控制台界面 : http://127.0.0.1:8008/
-#    - FastAPI Swagger 文档  : http://127.0.0.1:8008/docs
+# 4. 访问 Stitch 工业控制台与 Swagger 文档
+#    - Stitch 控制台 : http://127.0.0.1:8008/
+#    - Swagger 文档  : http://127.0.0.1:8008/docs
 ```
 
-### 方式二：本地开发与测试（`uv`）
+### 方式二：本地开发与全量测试（`uv`）
 
 ```powershell
-# 1. 安装依赖（缓存已隔离在 D:\Caches\uv）
 uv sync --extra dev --extra rerank --extra agent
-
-# 2. 跑通全部 24 项单元测试（寄存器位域、告警去噪、V1/V2 RAG、LangGraph Verifier、语义缓存、安全护栏、Trace/记忆、多模态与 UI）
+uv run --extra dev --extra rerank --extra agent ruff check src tests eval scripts
 uv run --extra dev --extra rerank --extra agent pytest -v
-
-# 3. 启动开发热重载服务（避开 Windows 8000 保留端口，使用 8008）
 uv run --extra agent uvicorn boardops.api.main:app --reload --port 8008
-
-# 4. （可选）启动标准 MCP 2.x 工具服务端（供外部 Agent / IDE 客户端接入）
-uv run --extra agent python -m boardops.tools.mcp_server
 ```
 
-## 实测评测演进（TI LMK04828 + LMX2594，共 204 页）
+---
 
-| 版本 | 核心方案 | Page Recall@5 | 精确寄存器召回 | MRR | Retrieve P95 |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **V1 Baseline** | PyMuPDF 固定切块 + `bge-m3` 纯向量 | 81.25% (13/16) | 66.7% (6/9) | 0.7708 | 40.19 ms |
-| **V2a 混合检索** | Markdown 表格断词修复 + 父子分块 + 硬件 BM25 + 自适应 RRF | **100.00% (16/16)** | **100.0% (9/9)** | **0.9375** | **39.38 ms** |
-| **V2b + Reranker** | V2a + 本地 `bge-reranker-v2-m3` (CPU 消融对照) | 100.00% (16/16) | 100.0% (9/9) | 0.9187 | 5153.05 ms |
+## 核心实测成绩单（全部为真实机器跑出，可复现）
 
-### LangGraph 单板告警诊断 Agent 实测（10 组级联故障场景，本地 `qwen3:30b-a3b` + V2a RAG）
+### 1. 企业级多源异构知识库 RAG 消融（16 文件 / 2,680 切片 · 120 题多源对抗评测）
 
-| 版本 | Root Device Top-1 | Root Category Top-1 | Verifier 防幻觉通过率 | 证据不足转人工 | P95 耗时 |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **V3.0 初版** | 80.0% (8/10) | 100.0% (10/10) | 90.0% (9/10) | 100% (1/1) | 57.02 s |
-| **V3.1 调优版** | **100.0% (10/10)** | **100.0% (10/10)** | **100.0% (10/10，自修复=5)** | **100% (1/1)** | **13.37 s** |
+| 版本 | 语料与策略 | Page Recall@5 | Doc Hit@5 | **MRR** | 精确寄存器 (35题) | 时序数值 (25题) | ECN/SOP/复盘 (20题) | Retrieve P95 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **V1 Baseline** (v1 204p) | PyMuPDF 滑窗 + 纯向量 | `81.25%` | `100.0%` | `0.7708` | `66.7%` | — | — | `40.19 ms` |
+| **V2.0 多源基线** (v2 16文件) | 7 格式统一解析 + 表格防断词 + BM25/Dense RRF | `93.0%` (93/100) | `94.0%` | `0.7987` | `94.3%` | `92.0%` | `100.0%` | `90.58 ms` |
+| **V2.1 多源增强** (v2 16文件) | **+ 芯片实体对齐与文档意图软路由 RRF + SHA-256 增量同步 (`0.31s`, `1,835x`)** | **`98.0%` (+5.0pp)** | **`98.0%`** | **`0.9183` (+0.1196)** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`78.56 ms`** |
 
-### 三路端到端架构选型实测（`eval/reports/architecture_comparison.json` + `gemini-decision-1` 校准裁判）
+### 2. 专有小模型 QLoRA 蒸馏微调与五方 30 场景 Hold-out + 防遗忘对比（本地 RTX 5090 D）
 
-| 架构路线 | 数据隐私 | 关键词命中率 | 页码引用规范率 | 无答案拒答率 | Avg 耗时 | Avg Token | `gemini-decision-1` (`P(引用)/P(清晰)`) |
+- **4 重确定性清洗零泄露数据集**：`1,175` 蒸馏候选 → 拦截 `4` 条十六进制幻觉 + `3` 条引用违规 + `bge-m3` 语义剔除 `93` 条测试集潜在泄露 (`sim >= 0.85`) + `227` 条内部重复 → 最终 **`848` 条**（`764 train / 84 val`，含 `100` 条通用防遗忘回放）；
+- **Blackwell 96 GB QLoRA SFT**（`Qwen/Qwen3-8B`, `r=16, alpha=32`, `train_on_responses_only`, 3 epochs）：`Train Loss 1.3567 → 0.3487`，`Val Loss 0.7768 → 最优 0.6448 (Step 100 自动回滚)`，训练耗时 `439.6s`，峰值显存 `58.08 GB`。
+
+| 模型（30 组 Hold-out 故障场景） | 显存体积 | Device / Cat Top-1 | **零重试一次通过** | **最终 Verifier** | 防瞎编拒答 | Avg / **P95 耗时** | 20 题防遗忘 (`gemini-decision-1`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Local V2a RAG (`qwen3:30b-a3b`)** | **100% 本地不出域** | `83.3%` | **`100.0%`** | **`100.0%`** | `6.84 s` | **`3,946`** | `0.932 / 0.934` |
-| **Cloud Gemini 4 RAG (`gemini-4-hydrogen`)** | 仅发 5 个脱敏父页 | **`86.7%`** | **`100.0%`** | **`100.0%`** | **`4.88 s`** | **`3,604`** | **`0.951 / 0.957`** |
-| **Gemini 4 Long-Context (整本 PDF 直出)** | 整本公开 PDF 上云 | `81.7%` | `100.0%` | `100.0%` | `18.37 s` | **`161,004`** | `0.937 / 0.963` |
+| **`qwen3:8b` (Base 8B)** | 5.0 GB | `100% / 100%` | `83.33%` | `100.0%` | `100%` | `2.21 s / 4.14 s` | `0.5780` |
+| **`qwen3.5:9b` (GDN 9B)** | 6.6 GB | `100% / 100%` | `6.67%` (思考截断) | `6.67%` | `100%` | `34.76 s / 37.17 s` | `0.3098` (截断) |
+| **`qwen3:30b-a3b` (MoE 30B)** | 18.0 GB | `100% / 100%` | `53.33%` | `96.67%` | `100%` | `10.85 s / 22.03 s` | `0.3098` (截断) |
+| **`boardops-qwen3-8b:v1` (QLoRA 8B)** | **5.0 GB** | **`100% / 100%`** | **`83.33%` (+30pp vs 30B)** | **`100.0%`** | **`100%`** | **`3.01 s / 6.27 s` (`3.51x` vs 30B)** | **`0.5523` (保留 `95.6%`)** |
+| **`gemini-4-hydrogen` (Cloud)** | Cloud | `100% / 100%` | `100.0%` | `100.0%` | `100%` | `6.14 s / 11.44 s` | `0.9676` |
 
-> **关键量化结论**：同一 `gemini-4-hydrogen` 模型下，**RAG 比整本 PDF Long-Context 省 Token `44.7x`、平均提速 `3.76x`（P95 `4.72x`）、关键词命中反超 `+5.0pp`**；在 TI LMK04828 P.25 SPI 时序图多模态 PK 中，本地 `llava:latest`（27.5s）陷入复读失败，而 **`gemini-4-hydrogen`（15.1s，`thinking_level="medium"`）** 零文本提示精准读出全部 `ns` 级建立/保持时间、5 ns 回读裕量与 `>= 30 V/us` 压摆率/相噪约束。
+> **无脚手架纯模型 SFT 净增益**（`eval/reports/raw_sft_gain_probe.json`，剥离 `fault_tree_hint` 与 Verifier 重试）：`boardops-qwen3-8b:v1` 对比未微调 `qwen3:8b` 实现 **Root Device Top-1 `93.3% → 100.0% (+6.7pp)`**、**Root Category Top-1 `80.0% → 93.3% (+13.3pp)`**，20 题 Hold-out 陷阱拒答率保持 **`100.0%`**。
 
-### Docker 全栈分层并发压测与生产级护栏实测（`eval/reports/concurrency_bench.json`，Docker Qdrant + RTX 5090 D）
+### 3. 生产级 Linux `vLLM` 高并发压测 + GPU Reranker FP16（Blackwell 96 GB · `boardops_qwen3_8b_merged_bf16`）
 
-| 压测层级 | 关键条件 | 实测指标 |
-| :--- | :--- | :--- |
-| **确定性硬件工具层** | 16 并发 | **16,301 QPS** · P95 **0.07 ms** |
-| **V2a 混合检索层（Docker Qdrant）** | 4 / 8 并发 | **98.8–147.6 QPS** · P95 **41.8–78.6 ms** |
-| **硬件实体双重门控语义缓存** | 同义命中 (`sim=0.9216`) vs `0x182`/`0x184` (`sim=0.9762`) | 命中 **44.9 ms（提速 125.1x）** · 异寄存器 **100% 拦截零误命中** |
-| **Ollama 单卡 GPU 排队拐点** | 1 并发 → 4 并发 | P95 **344.7 ms → 818.1 ms**（延迟 2.37x，吞吐仅 +36%，量化验证生产切 vLLM） |
+| 并发度 | 无 Cache (`QPS` / `tok/s`) | 无 Cache `TTFT P95` | **+ Prefix Caching (`QPS` / `tok/s`)** | **+ Prefix Caching `TTFT P95`** | **+ Guided JSON (`max_tokens=600`)** |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| **`C=1`** | `0.39` / `74.2` | `157.25 ms` | **`0.41` / `77.8`** | **`28.99 ms` (-81.6%)** | **`100.0%` 合法 (`29.69 ms`)** |
+| **`C=8`** | `1.89` / `349.9` | `1,165.63 ms` | **`2.80` / `513.7`** | **`60.97 ms` (-94.8%)** | **`100.0%` 合法 (`74.47 ms`)** |
+| **`C=16`** | `2.68` / `509.3` | `2,300.79 ms` | **`5.14` / `952.4`** | **`105.93 ms` (-95.4%)** | **`100.0%` 合法 (`102.19 ms`)** |
+| **`C=32`** | `3.38` / `622.7` | `4,519.57 ms` | **`8.59` (`2.54x`) / `1,619.0 tok/s`** | **`152.05 ms` (-96.6%, `29.7x`)** | — |
 
-详细实验分析见 [docs/experiment_log.md](docs/experiment_log.md)。
+- **GPU Reranker (`BAAI/bge-reranker-v2-m3 FP16`)**：15 候选重排 **P95 仅 `5.69 ms`**（对比本机 CPU `5,153.05 ms` 提速 **`905.6x`**）；
+- **硬件实体双重门控语义缓存**：同寄存器改写命中 **`44.9 ms` (`125.1x`)**，异寄存器同句式（`0x182` vs `0x184`, `sim=0.9762`）**`100%` 拦截零误命中**；
+- **RAG vs Long-Context & 多模态读图**：同一 `gemini-4-hydrogen` 下 RAG 比整本 PDF 直出省 Token **`44.7x`**、平均快 **`3.76x`**、精度高 **`+5.0pp`**；TI LMK04828 P.25 SPI 时序图读图 `gemini-4-hydrogen`（`15.1s`）精准提取全部 `ns` 级参数，全面碾压本地 7B `llava`（`27.5s` 复读退化）。
 
-## 演进路线（v1.1 全栈容器化 + Gemini 4 实测闭环）
+完整 10 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)。
 
-- [x] **Day 1 骨架**：统一双后端模型网关、寄存器位域解析工具、级联告警模拟器与去噪聚合、FastAPI + pytest
-- [x] **Week 1**：公开芯片手册 PDF（204 页）+ 20 题真值评测集 + V1 Baseline RAG 基线跑通
-- [x] **Week 2**：结构化 Markdown 表格解析与断词修复 + 父子分块 + 硬件 BM25/Dense 自适应 RRF + BGE Reranker 消融对比
-- [x] **Week 3**：10 组单板级联故障场景 + 标准 MCP 2.x 工具服务端 + LangGraph 状态机诊断 Agent + 4 项确定性 Verifier 自修复闭环
-- [x] **Week 4**：Google Stitch 设计并落地的 4 视图工业硬件控制台 + 多模态图纸/波形分析 + 三路架构对照框架
-- [x] **v1.0 生产硬化**：SSE 双流式输出 + 硬件实体防误命中语义缓存 + SQLite Trace 审计与多轮记忆裁剪 + 主备降级/安全脱敏护栏 + 分层并发压测
-- [x] **v1.1 Docker 全栈 & Gemini 4 实测**：`Dockerfile` + `docker-compose.yml` 双容器联调 + 三路架构真云端对照（Token 降 44.7x）+ `gemini-decision-1` 校准裁判 + `llava` vs `gemini-4-hydrogen` 时序图多模态 PK
+---
+
+## 演进路线（`v2.0.0` 企业级全栈闭环）
+
+- [x] **v1.0**：204 页 TI 手册 V1→V2a/V2b 混合检索消融 + 10 场景 LangGraph Agent & MCP 2.x & Verifier + Stitch 4 视图工业控制台 + SSE 流式 + 硬件实体门控缓存 + SQLite Trace/多轮记忆 + 安全护栏
+- [x] **v1.1**：Docker 双容器全栈编排 + Gemini 4 Tier 1 三路架构对照（Token 省 `44.7x`）+ `gemini-decision-1` 无偏校准裁判 + 多模态时序图 PK
+- [x] **v2.0.0**：7 大硬件子系统 × 9 颗 TI 器件 (798p PDF) + 7 类企业文档 + SHA-256 增量索引（`0.31s`）+ 120 题多源消融（V2.1 Recall@5 **`98.0%`**, MRR **`0.9183`**）+ 30 组 Hold-out 故障场景 + 4 重清洗 848 条零泄露 QLoRA 蒸馏微调（Blackwell 96 GB）+ 真实 Linux `vLLM` 压测（Prefix Cache `29.7x` TTFT / `1,619 tok/s` / Guided JSON `100%`）+ GPU Reranker (`5.69 ms`, `905.6x`) + 本地 RTX 5090 D 五方对比与 20 题防遗忘验证

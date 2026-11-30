@@ -1,0 +1,11 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "model": "BAAI/bge-reranker-v2-m3 (FP16)",
+  "candidate_pool_size": 15,
+  "runs": 40,
+  "avg_ms": 5.62,
+  "p50_ms": 5.51,
+  "p95_ms": 5.69,
+  "cpu_baseline_p95_ms": 5153.05,
+  "speedup_vs_cpu_x": 905.6
+}

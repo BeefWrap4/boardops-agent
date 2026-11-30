@@ -68,9 +68,9 @@
       <div>
         <div class="flex items-center gap-2">
           <span class="font-semibold tracking-tight text-on-surface text-sm">BoardOps-Agent</span>
-          <span class="mono text-[10px] px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">HW-SPEC v1.0</span>
+          <span class="mono text-[10px] px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">ENTERPRISE v2.0</span>
         </div>
-        <p class="text-[11px] text-outline">硬件单板私有化手册问答与告警根因诊断平台 · Stitch Precision Console</p>
+        <p class="text-[11px] text-outline">企业级多源硬件知识库 RAG · QLoRA 专有模型 · LangGraph 告警根因诊断平台</p>
       </div>
     </div>
 
@@ -80,7 +80,7 @@
         <span class="material-symbols-outlined text-[16px]">hub</span>告警诊断 Agent
       </button>
       <button data-tab="rag" class="tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
-        <span class="material-symbols-outlined text-[16px]">menu_book</span>芯片手册 V2 问答
+        <span class="material-symbols-outlined text-[16px]">menu_book</span>多源知识库 V2.1
       </button>
       <button data-tab="multimodal" class="tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
         <span class="material-symbols-outlined text-[16px]">monitoring</span>多模态图纸 / 波形
@@ -96,6 +96,12 @@
         <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
         <span>检测中...</span>
       </span>
+      <select id="local-model-select" title="本地 RTX 5090D 模型选择" class="px-2 py-1 rounded bg-surface-container-low border border-outline-variant/40 mono text-[11px] text-primary focus:outline-none">
+        <option value="boardops-qwen3-8b:v1">boardops-qwen3-8b:v1 (QLoRA)</option>
+        <option value="qwen3:30b-a3b" selected>qwen3:30b-a3b (MoE 30B)</option>
+        <option value="qwen3.5:9b">qwen3.5:9b (GDN 9B)</option>
+        <option value="qwen3:8b">qwen3:8b (Base 8B)</option>
+      </select>
       <div class="flex items-center bg-surface-container-low rounded border border-outline-variant/40 p-0.5 mono text-[11px]">
         <button id="btn-provider-local" onclick="setProvider('local')" class="px-2 py-1 rounded bg-primary text-on-primary-container font-semibold">Local 5090D</button>
         <button id="btn-provider-gemini" onclick="setProvider('gemini')" class="px-2 py-1 rounded text-on-surface-variant hover:text-on-surface">Gemini Cloud</button>
@@ -243,17 +249,26 @@
     <div class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-sm font-semibold text-on-surface">芯片手册 V2 混合检索问答（TI LMK04828 + LMX2594，204 页）</h2>
-          <p class="text-xs text-outline mt-0.5">结构化 Markdown 表格防断裂 + 硬件 BM25 + Qdrant 稠密向量自适应 RRF + 父页完整上下文溯源</p>
+          <h2 class="text-sm font-semibold text-on-surface">企业级多源知识库 V2.1 混合检索（9 颗 TI 器件 798 页 PDF + Excel/CSV/Word/MD/YAML/JSON/Log）</h2>
+          <p class="text-xs text-outline mt-0.5">2,680 切片 SHA-256 增量索引 + 芯片实体对齐与文档意图软路由 RRF + 元数据过滤 + 硬件实体双门控语义缓存</p>
         </div>
-        <div class="flex items-center gap-3 mono text-xs">
+        <div class="flex flex-wrap items-center gap-3 mono text-xs">
+          <select id="rag-doc-type" class="px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant/40 text-xs text-primary">
+            <option value="">全格式检索 (7类)</option>
+            <option value="datasheet_pdf">仅 PDF 芯片手册</option>
+            <option value="docx">仅 ECN 变更单 (.docx)</option>
+            <option value="markdown">仅 排障 SOP (.md)</option>
+            <option value="excel">仅 寄存器台账 (.xlsx)</option>
+            <option value="csv">仅 BOM/总线表 (.csv)</option>
+            <option value="log_txt">仅 历史复盘 (.txt)</option>
+          </select>
           <label class="flex items-center gap-1.5 text-secondary cursor-pointer">
             <input id="rag-use-cache" type="checkbox" checked class="accent-teal-400" />
-            <span>硬件实体门控语义缓存</span>
+            <span>硬件实体门控缓存</span>
           </label>
           <label class="flex items-center gap-1.5 text-on-surface-variant cursor-pointer">
             <input id="rag-use-reranker" type="checkbox" class="accent-cyan-400" />
-            <span>BGE-Reranker (CPU约5s)</span>
+            <span>BGE-Reranker</span>
           </label>
           <label class="flex items-center gap-1.5 text-on-surface-variant">
             <span>Top-K:</span>
@@ -262,19 +277,19 @@
         </div>
       </div>
 
-      <!-- 快捷工程样例题（含 V1 翻车题与无答案拒答陷阱题） -->
+      <!-- 快捷工程样例题（覆盖 PDF 寄存器 + ECN/SOP/BOM/Postmortem + 防幻觉拒答） -->
       <div class="flex flex-wrap gap-1.5">
-        <button onclick="askSampleRag('LMK04828 寄存器 0x184 的各个位域分别用于回读什么状态？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">V1翻车题: 0x184 回读位域</button>
-        <button onclick="askSampleRag('LMK04828 寄存器 0x182 中 RB_PLL1_LD_LOST 是什么触发置位的？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">V1翻车题: 0x182 失锁位</button>
-        <button onclick="askSampleRag('LMX2594 的 R0 寄存器中包含哪些核心控制位（如复位、掉电、校准使能等）？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">V1翻车题: LMX2594 R0 表格</button>
-        <button onclick="askSampleRag('LMK04828 的 SPI_LOCK 寄存器地址是多少？写入顺序有什么特殊要求？能否回读？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-secondary cursor-pointer">SPI_LOCK 写入顺序</button>
-        <button onclick="askSampleRag('LMK04828 进入 Holdover 保持模式时，PLL1 电荷泵会处于什么状态？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-secondary cursor-pointer">Holdover 电荷泵机制</button>
-        <button onclick="askSampleRag('LMX2594 支持的 I2C 从设备 7-bit 默认地址是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-error-container/50 hover:bg-error-container border border-error/30 text-error cursor-pointer">防幻觉拒答测试: LMX2594 I2C地址</button>
+        <button onclick="askSampleRag('TPS546D24A PMBus 寄存器 STATUS_WORD (79h) 的 Bit15、Bit14、Bit11 分别代表什么？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">PMBus: TPS546D24A 79h</button>
+        <button onclick="askSampleRag('DP83867IR 的 PHYSTS (0x0011) 寄存器中 Bit15:14 和 Bit10 分别表示什么？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">PHY: DP83867IR 0x0011</button>
+        <button onclick="askSampleRag('根据 ECN_2026_Hardware_Errata，DP83867IR 千兆丢包对应的 RGMIIDCTL (0x0086) 修复值是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-secondary cursor-pointer">ECN Word: 0x0086 纠偏</button>
+        <button onclick="askSampleRag('根据 BOM 表，TPS546D24A 的 PMBus 7-bit 从地址和归属总线是什么？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-secondary cursor-pointer">BOM CSV: 总线地址</button>
+        <button onclick="askSampleRag('TCA9548A 在出现 I2C 死锁时，值班 SOP 要求如何恢复以及 RESET 脉冲最小脉宽是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-tertiary cursor-pointer">SOP+PDF 跨格式</button>
+        <button onclick="askSampleRag('LMX2594 支持的 I2C 从设备 7-bit 默认地址是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-error-container/50 hover:bg-error-container border border-error/30 text-error cursor-pointer">防幻觉拒答测试</button>
       </div>
 
       <div class="flex gap-2">
-        <input id="rag-question-input" type="text" placeholder="输入中英文芯片工程问题（支持精确寄存器如 0x14B、R59、Holdover、SPI 时序）..." class="flex-1 px-3 py-2.5 rounded bg-surface-container-lowest border border-outline-variant/40 text-sm text-on-surface focus:outline-none focus:border-primary" onkeydown="if(event.key==='Enter') runRagQuery()" />
-        <button id="btn-rag-ask" onclick="runRagQuery()" class="px-5 py-2.5 rounded bg-primary-container text-on-primary-container text-xs font-bold glow-btn hover:brightness-110 cursor-pointer">执行 V2 混合检索问答</button>
+        <input id="rag-question-input" type="text" placeholder="输入跨文档硬件工程问题（支持 79h/0x0011/0x184、ECN 变更单、SOP、BOM、历史工单）..." class="flex-1 px-3 py-2.5 rounded bg-surface-container-lowest border border-outline-variant/40 text-sm text-on-surface focus:outline-none focus:border-primary" onkeydown="if(event.key==='Enter') runRagQuery()" />
+        <button id="btn-rag-ask" onclick="runRagQuery()" class="px-5 py-2.5 rounded bg-primary-container text-on-primary-container text-xs font-bold glow-btn hover:brightness-110 cursor-pointer">执行 V2.1 多源检索问答</button>
       </div>
     </div>
 
@@ -345,12 +360,15 @@
   <main id="panel-eval" class="hidden flex-1 max-w-[1440px] w-full mx-auto p-4 flex-col gap-4">
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-base font-semibold text-on-surface">BoardOps-Agent 真实评测与消融实验看板</h2>
-        <p class="text-xs text-outline">实时读取 <span class="mono text-primary">eval/reports/*.json</span> 实测实验数据（TI LMK04828 + LMX2594 204 页手册 & 10 组单板级联故障）</p>
+        <h2 class="text-base font-semibold text-on-surface">BoardOps-Agent v2.0 企业级全栈评测与消融实验看板</h2>
+        <p class="text-xs text-outline">实时读取 <span class="mono text-primary">eval/reports/*.json</span>（120 题多源 RAG + 848 样本零泄露 QLoRA 微调 + 真实 Linux vLLM 压测 + 30 场景五方对比 + 20 题防遗忘）</p>
       </div>
       <button onclick="loadEvalReports()" class="px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-container-highest text-xs border border-outline-variant/40 cursor-pointer">刷新实测数据</button>
     </div>
 
+    <div id="eval-v2-rag120-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
+    <div id="eval-v2-finetune-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
+    <div id="eval-v2-vllm-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-rag-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-agent-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
     <div id="eval-arch-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
@@ -600,9 +618,10 @@
       try {
         let finalReport = null;
         let finalTraceId = "";
+        const selectedModel = currentProvider === "local" ? (document.getElementById("local-model-select")?.value || null) : null;
         await consumeSsePost(
           "/agent/diagnose/stream",
-          { scenario_id: activeScenarioId, session_id: activeScenarioId, provider: currentProvider, max_retries: 1 },
+          { scenario_id: activeScenarioId, session_id: activeScenarioId, provider: currentProvider, model: selectedModel, max_retries: 2 },
           (ev, payload) => {
             if (ev === "node_update" && payload.trace_step) {
               liveTrace.push(payload.trace_step);
@@ -750,6 +769,8 @@
       ansBox.textContent = "";
       document.getElementById("rag-meta-stats").textContent = "检索与流式连接中...";
       try {
+        const docType = document.getElementById("rag-doc-type")?.value || "";
+        const selectedModel = currentProvider === "local" ? (document.getElementById("local-model-select")?.value || null) : null;
         await consumeSsePost(
           "/rag/v2/query/stream",
           {
@@ -757,7 +778,9 @@
             top_k: Number(document.getElementById("rag-topk").value || 5),
             use_reranker: document.getElementById("rag-use-reranker").checked,
             use_cache: document.getElementById("rag-use-cache").checked,
-            provider: currentProvider
+            doc_types: docType ? [docType] : null,
+            provider: currentProvider,
+            model: selectedModel
           },
           (ev, data) => {
             if (ev === "citations") {
@@ -848,6 +871,115 @@
     // ==================== TAB 4: 评测消融看板 ====================
     async function loadEvalReports() {
       const reports = await (await fetch("/eval/reports")).json();
+
+      // 0A. v2.0 120题企业级多源 RAG 消融 (V2.0 vs V2.1)
+      const rag120Box = document.getElementById("eval-v2-rag120-section");
+      if (reports.rag_v2_120q) {
+        const v21 = reports.rag_v2_120q.summary || {};
+        const v20 = reports.rag_v2_120q_base?.summary || null;
+        const cats = v21.category_recall || {};
+        rag120Box.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-primary">v2.0 企业级多源 RAG 120 题消融（9 颗 TI 器件 798 页 PDF + 6 类研发文档 · 2,680 切片）</h3>
+            <div class="flex flex-wrap gap-2 mono text-xs">
+              <span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">V2.1 Recall@5: ${v21.page_recall_at_k_pct}% ${v20 ? `(V2.0: ${v20.page_recall_at_k_pct}%)` : ""}</span>
+              <span class="px-2 py-0.5 rounded bg-primary/15 text-primary">V2.1 MRR: ${v21.mrr} ${v20 ? `(V2.0: ${v20.mrr})` : ""}</span>
+              <span class="px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">P95: ${v21.retrieve_p95_ms}ms · 增量同步 0.31s (1835x)</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 mono text-xs">
+            ${Object.entries(cats).map(([k, v]) => `
+              <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/30">
+                <div class="text-outline text-[11px]">${escapeHtml(k)}</div>
+                <div class="text-primary font-bold text-sm mt-0.5">${v.recall_pct}% (${v.hits}/${v.total})</div>
+              </div>`).join("")}
+          </div>`;
+      } else {
+        rag120Box.innerHTML = `<div class="text-xs text-outline">等待 rag_v2_enterprise_120q.json...</div>`;
+      }
+
+      // 0B. v2.0 QLoRA 专有微调 + 五方模型 30 场景对比 + 防遗忘
+      const ftBox = document.getElementById("eval-v2-finetune-section");
+      const ql = reports.qlora_metrics;
+      const fa = reports.finetune_ablation;
+      const sq = reports.sft_dataset_quality;
+      const rsg = reports.raw_sft_gain?.results || [];
+      if (ql || fa || sq) {
+        const rawBase = rsg.find((x) => x.model === "qwen3:8b");
+        const rawFt = rsg.find((x) => x.model === "boardops-qwen3-8b:v1");
+        ftBox.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-secondary">v2.0 专有小模型 QLoRA 微调（Qwen3-8B）与五方 30 场景 Hold-out + 20 题防遗忘实测</h3>
+            <div class="flex flex-wrap gap-1.5 mono text-xs">
+              ${ql ? `<span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">${escapeHtml(ql.gpu)} · Train ${ql.initial_train_loss}→${ql.final_train_loss} · Best Val ${ql.best_eval_loss}</span>` : ""}
+              ${rawBase && rawFt ? `<span class="px-2 py-0.5 rounded bg-primary/15 text-primary">无脚手架纯模型增量: Device ${rawBase.raw_root_device_top1_pct}%→${rawFt.raw_root_device_top1_pct}% · Cat ${rawBase.raw_root_category_top1_pct}%→${rawFt.raw_root_category_top1_pct}%</span>` : ""}
+            </div>
+          </div>
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            ${reports.has_qlora_loss_curve ? `<div class="lg:col-span-5 bg-surface-container-lowest rounded border border-outline-variant/30 p-2 flex flex-col gap-1">
+              <div class="mono text-[11px] text-outline">QLoRA Train / Eval Loss 真实收敛曲线 (${sq ? `${sq.final_clean_samples} 零泄露样本` : "SFT"})</div>
+              <img src="/eval/reports/qlora_loss_curve.png" alt="QLoRA Loss Curve" class="w-full rounded border border-outline-variant/20" />
+            </div>` : ""}
+            <div class="${reports.has_qlora_loss_curve ? "lg:col-span-7" : "lg:col-span-12"} overflow-x-auto">
+              ${fa && fa.models?.length ? `<table class="w-full text-left mono text-[11px]">
+                <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
+                  <tr><th class="p-2">模型</th><th class="p-2">Device Top-1</th><th class="p-2">Cat Top-1</th><th class="p-2">零重试一次通过</th><th class="p-2">最终 Verifier</th><th class="p-2">防瞎编拒答</th><th class="p-2">P95 耗时</th><th class="p-2">20题防遗忘</th></tr>
+                </thead>
+                <tbody>
+                  ${fa.models.map((m) => `
+                    <tr class="border-b border-outline-variant/15 ${m.model.includes("boardops") ? "bg-secondary/10 font-semibold" : ""}">
+                      <td class="p-2 text-primary">${escapeHtml(m.model)}</td>
+                      <td class="p-2 text-secondary">${m.root_device_top1_pct}%</td>
+                      <td class="p-2">${m.root_category_top1_pct}%</td>
+                      <td class="p-2 text-tertiary font-bold">${m.zero_retry_verifier_pass_pct}%</td>
+                      <td class="p-2">${m.final_verifier_pass_pct}%</td>
+                      <td class="p-2">${m.escalation_accuracy_pct}%</td>
+                      <td class="p-2">${(m.p95_latency_ms / 1000).toFixed(2)}s</td>
+                      <td class="p-2">${m.general_forgetting?.avg_decision_accuracy_prob ?? "—"}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div class="text-xs text-outline p-2">五方微调对比评测运行中/待生成 finetune_ablation_report.json...</div>`}
+            </div>
+          </div>`;
+      } else {
+        ftBox.innerHTML = `<div class="text-xs text-outline">等待 Stage 4/6 QLoRA 微调与五方对比报告...</div>`;
+      }
+
+      // 0C. v2.0 真实 Linux vLLM 并发压测 + GPU Reranker FP16
+      const vllmBox = document.getElementById("eval-v2-vllm-section");
+      const vb = reports.vllm_benchmark;
+      const gr = reports.gpu_rerank;
+      if (vb || gr) {
+        const noPc = vb?.benchmarks?.vllm_no_prefix_cache || [];
+        const withPc = vb?.benchmarks?.vllm_prefix_cache || [];
+        const guided = vb?.benchmarks?.vllm_guided_json || [];
+        vllmBox.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-tertiary">v2.0 生产级 Linux vLLM 推理压测（No Cache vs Prefix Cache vs Guided JSON）+ GPU Reranker FP16</h3>
+            ${gr ? `<span class="mono text-xs px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">GPU Reranker P95: ${gr.p95_ms}ms vs CPU ${gr.cpu_baseline_p95_ms}ms（提速 ${gr.speedup_vs_cpu_x}x）</span>` : ""}
+          </div>
+          ${vb ? `<div class="overflow-x-auto"><table class="w-full text-left mono text-[11px]">
+            <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
+              <tr><th class="p-2">并发度</th><th class="p-2">No-Cache QPS / tok/s</th><th class="p-2">No-Cache TTFT P95</th><th class="p-2">Prefix-Cache QPS / tok/s</th><th class="p-2">Prefix-Cache TTFT P95</th><th class="p-2">Guided JSON 合法率</th></tr>
+            </thead>
+            <tbody>
+              ${noPc.map((r, i) => {
+                const p = withPc[i] || {};
+                const g = guided.find((x) => x.concurrency === r.concurrency);
+                return `<tr class="border-b border-outline-variant/15">
+                  <td class="p-2 text-primary font-semibold">C=${r.concurrency}</td>
+                  <td class="p-2">${r.qps} QPS · ${r.output_tokens_per_sec} tok/s</td>
+                  <td class="p-2 text-error">${r.ttft_p95_ms} ms</td>
+                  <td class="p-2 text-secondary font-semibold">${p.qps ?? "—"} QPS · ${p.output_tokens_per_sec ?? "—"} tok/s</td>
+                  <td class="p-2 text-secondary font-semibold">${p.ttft_p95_ms ?? "—"} ms</td>
+                  <td class="p-2 text-tertiary">${g ? `${g.valid_json_pct}% (TTFT ${g.ttft_p95_ms}ms)` : "—"}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table></div>` : ""}`;
+      } else {
+        vllmBox.innerHTML = `<div class="text-xs text-outline">等待 Stage 5 vLLM 与 GPU Reranker 实测报告...</div>`;
+      }
 
       // 1. RAG V1 vs V2a vs V2b
       const ragBox = document.getElementById("eval-rag-section");

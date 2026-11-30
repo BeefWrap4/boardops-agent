@@ -256,12 +256,15 @@ class RagV2IngestRequest(BaseModel):
 
 
 class RagV2QueryRequest(BaseModel):
-    """V2 混合检索 + 精排问答请求体。"""
+    """V2 混合检索 + 多源过滤 + 精排问答请求体。"""
 
     question: str
     top_k: int = 5
     use_reranker: bool = False
     use_cache: bool = True
+    doc_types: list[str] | None = None
+    subsystems: list[str] | None = None
+    chip_models: list[str] | None = None
     provider: ProviderName | None = None
     model: str | None = None
 
@@ -279,9 +282,18 @@ def rag_v2_ingest(req: RagV2IngestRequest) -> IngestReport:
         raise HTTPException(status_code=500, detail=f"RAG V2 ingest failed: {exc}") from exc
 
 
+@app.post("/rag/v2/sync")
+def rag_v2_sync(force_recreate: bool = False) -> dict[str, Any]:
+    """V2.1 多源异构知识库 SHA-256 增量同步（仅重建新增/修改/删除文件）。"""
+    try:
+        return get_rag_v2_engine().sync_knowledge_directories(force_recreate=force_recreate)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"RAG V2 incremental sync failed: {exc}") from exc
+
+
 @app.post("/rag/v2/query", response_model=RagAnswer)
 def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
-    """基于 V2 混合 RAG（安全护栏 + 硬件防误命中语义缓存 + Dense/BM25 RRF + 父上下文）生成带页码溯源的回答。"""
+    """基于 V2.1 多源混合 RAG（安全护栏 + 硬件防误命中语义缓存 + 元数据过滤 + RRF + 父上下文）生成带页码溯源的回答。"""
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
@@ -293,6 +305,9 @@ def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
                 top_k=req.top_k,
                 use_reranker=req.use_reranker,
                 use_cache=req.use_cache,
+                doc_types=req.doc_types,
+                subsystems=req.subsystems,
+                chip_models=req.chip_models,
                 provider=req.provider,
                 model=req.model,
             )
@@ -314,7 +329,7 @@ def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
 
 @app.post("/rag/v2/query/stream")
 def rag_v2_query_stream(req: RagV2QueryRequest) -> StreamingResponse:
-    """SSE 真流式 V2 RAG 问答接口：逐 Token 推送显著降低首字延迟 (TTFT)，命中语义缓存可毫秒级返回。"""
+    """SSE 真流式 V2.1 RAG 问答接口：逐 Token 推送显著降低首字延迟 (TTFT)，命中语义缓存可毫秒级返回。"""
     guard = run_input_guardrail(req.question)
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
@@ -326,6 +341,9 @@ def rag_v2_query_stream(req: RagV2QueryRequest) -> StreamingResponse:
                 top_k=req.top_k,
                 use_reranker=req.use_reranker,
                 use_cache=req.use_cache,
+                doc_types=req.doc_types,
+                subsystems=req.subsystems,
+                chip_models=req.chip_models,
                 provider=req.provider,
                 model=req.model,
             ):
@@ -518,13 +536,21 @@ def serve_console_ui() -> FileResponse:
 
 @app.get("/eval/reports")
 def get_eval_reports() -> dict[str, Any]:
-    """读取 eval/reports/ 下的真实评测与消融实验 JSON，供评测看板可视化展示。"""
+    """读取 eval/reports/ 下的 v1.x + v2.0 真实评测与消融实验 JSON，供评测看板可视化展示。"""
     files = {
         "rag_ablation": REPORTS_DIR / "rag_v1_vs_v2_report.json",
+        "rag_v2_120q_base": REPORTS_DIR / "rag_v2_enterprise_120q_base.json",
+        "rag_v2_120q": REPORTS_DIR / "rag_v2_enterprise_120q.json",
         "agent_v3": REPORTS_DIR / "agent_v3_report.json",
         "architecture_comparison": REPORTS_DIR / "architecture_comparison.json",
         "concurrency_bench": REPORTS_DIR / "concurrency_bench.json",
         "gemini_ultra": REPORTS_DIR / "gemini_ultra_eval.json",
+        "sft_dataset_quality": Path("data/finetune/dataset_quality_report.json"),
+        "qlora_metrics": REPORTS_DIR / "qlora_training_metrics.json",
+        "vllm_benchmark": REPORTS_DIR / "vllm_benchmark_report.json",
+        "gpu_rerank": REPORTS_DIR / "gpu_rerank_report.json",
+        "finetune_ablation": REPORTS_DIR / "finetune_ablation_report.json",
+        "raw_sft_gain": REPORTS_DIR / "raw_sft_gain_probe.json",
     }
     payload: dict[str, Any] = {}
     for key, path in files.items():
@@ -532,7 +558,17 @@ def get_eval_reports() -> dict[str, Any]:
             payload[key] = json.loads(path.read_text(encoding="utf-8"))
         else:
             payload[key] = None
+    payload["has_qlora_loss_curve"] = (REPORTS_DIR / "qlora_loss_curve.png").exists()
     return payload
+
+
+@app.get("/eval/reports/qlora_loss_curve.png")
+def get_qlora_loss_curve() -> FileResponse:
+    """返回 QLoRA 训练/验证 Loss 曲线图 PNG。"""
+    img_path = REPORTS_DIR / "qlora_loss_curve.png"
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="qlora_loss_curve.png not found.")
+    return FileResponse(img_path, media_type="image/png")
 
 
 @app.get("/multimodal/presets")

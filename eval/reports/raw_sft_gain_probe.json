@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "model": "qwen3:8b",
+      "raw_diag_count": 15,
+      "strict_json_schema_pct": 100.0,
+      "raw_root_device_top1_pct": 93.3,
+      "raw_root_category_top1_pct": 80.0,
+      "raw_diag_avg_ms": 911.5,
+      "raw_diag_p95_ms": 1189.9,
+      "trap_count": 20,
+      "trap_refusal_pct": 100.0,
+      "trap_avg_ms": 93.8
+    },
+    {
+      "model": "boardops-qwen3-8b:v1",
+      "raw_diag_count": 15,
+      "strict_json_schema_pct": 100.0,
+      "raw_root_device_top1_pct": 100.0,
+      "raw_root_category_top1_pct": 93.3,
+      "raw_diag_avg_ms": 1898.7,
+      "raw_diag_p95_ms": 2619.6,
+      "trap_count": 20,
+      "trap_refusal_pct": 100.0,
+      "trap_avg_ms": 262.9
+    }
+  ]
+}

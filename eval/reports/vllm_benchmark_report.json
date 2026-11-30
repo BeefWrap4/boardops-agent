@@ -1,0 +1,159 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "model": "/content/boardops_v2/outputs/boardops_qwen3_8b_merged_bf16",
+  "shared_prefix_chars": 5998,
+  "benchmarks": {
+    "vllm_no_prefix_cache": [
+      {
+        "concurrency": 1,
+        "requests": 16,
+        "qps": 0.39,
+        "output_tokens_per_sec": 74.2,
+        "ttft_p50_ms": 156.02,
+        "ttft_p95_ms": 157.25,
+        "tpot_p95_ms": 12.92,
+        "e2e_p95_ms": 2812.98,
+        "valid_json_pct": 43.8
+      },
+      {
+        "concurrency": 4,
+        "requests": 16,
+        "qps": 1.21,
+        "output_tokens_per_sec": 227.4,
+        "ttft_p50_ms": 171.46,
+        "ttft_p95_ms": 498.88,
+        "tpot_p95_ms": 16.99,
+        "e2e_p95_ms": 3569.02,
+        "valid_json_pct": 56.2
+      },
+      {
+        "concurrency": 8,
+        "requests": 16,
+        "qps": 1.89,
+        "output_tokens_per_sec": 349.9,
+        "ttft_p50_ms": 312.62,
+        "ttft_p95_ms": 1165.63,
+        "tpot_p95_ms": 21.55,
+        "e2e_p95_ms": 5102.14,
+        "valid_json_pct": 56.2
+      },
+      {
+        "concurrency": 16,
+        "requests": 32,
+        "qps": 2.68,
+        "output_tokens_per_sec": 509.3,
+        "ttft_p50_ms": 614.22,
+        "ttft_p95_ms": 2300.79,
+        "tpot_p95_ms": 30.84,
+        "e2e_p95_ms": 7625.11,
+        "valid_json_pct": 46.9
+      },
+      {
+        "concurrency": 32,
+        "requests": 64,
+        "qps": 3.38,
+        "output_tokens_per_sec": 622.7,
+        "ttft_p50_ms": 645.49,
+        "ttft_p95_ms": 4519.57,
+        "tpot_p95_ms": 53.68,
+        "e2e_p95_ms": 13304.7,
+        "valid_json_pct": 54.7
+      }
+    ],
+    "vllm_prefix_cache": [
+      {
+        "concurrency": 1,
+        "requests": 16,
+        "qps": 0.41,
+        "output_tokens_per_sec": 77.8,
+        "ttft_p50_ms": 28.15,
+        "ttft_p95_ms": 28.99,
+        "tpot_p95_ms": 13.04,
+        "e2e_p95_ms": 2676.95,
+        "valid_json_pct": 50.0
+      },
+      {
+        "concurrency": 4,
+        "requests": 16,
+        "qps": 1.55,
+        "output_tokens_per_sec": 284.4,
+        "ttft_p50_ms": 40.04,
+        "ttft_p95_ms": 41.1,
+        "tpot_p95_ms": 13.24,
+        "e2e_p95_ms": 2754.05,
+        "valid_json_pct": 56.2
+      },
+      {
+        "concurrency": 8,
+        "requests": 16,
+        "qps": 2.8,
+        "output_tokens_per_sec": 513.7,
+        "ttft_p50_ms": 45.82,
+        "ttft_p95_ms": 60.97,
+        "tpot_p95_ms": 13.86,
+        "e2e_p95_ms": 2890.91,
+        "valid_json_pct": 50.0
+      },
+      {
+        "concurrency": 16,
+        "requests": 32,
+        "qps": 5.14,
+        "output_tokens_per_sec": 952.4,
+        "ttft_p50_ms": 63.39,
+        "ttft_p95_ms": 105.93,
+        "tpot_p95_ms": 15.29,
+        "e2e_p95_ms": 3200.4,
+        "valid_json_pct": 46.9
+      },
+      {
+        "concurrency": 32,
+        "requests": 64,
+        "qps": 8.59,
+        "output_tokens_per_sec": 1619.0,
+        "ttft_p50_ms": 73.9,
+        "ttft_p95_ms": 152.05,
+        "tpot_p95_ms": 18.42,
+        "e2e_p95_ms": 3939.2,
+        "valid_json_pct": 42.2
+      }
+    ],
+    "vllm_guided_json": [
+      {
+        "concurrency": 1,
+        "requests": 16,
+        "max_tokens": 600,
+        "qps": 0.3,
+        "output_tokens_per_sec": 78.8,
+        "ttft_p50_ms": 28.99,
+        "ttft_p95_ms": 29.69,
+        "tpot_p95_ms": 12.81,
+        "e2e_p95_ms": 3890.01,
+        "valid_json_pct": 100.0
+      },
+      {
+        "concurrency": 8,
+        "requests": 16,
+        "max_tokens": 600,
+        "qps": 1.73,
+        "output_tokens_per_sec": 469.9,
+        "ttft_p50_ms": 44.28,
+        "ttft_p95_ms": 74.47,
+        "tpot_p95_ms": 13.62,
+        "e2e_p95_ms": 4140.27,
+        "valid_json_pct": 100.0
+      },
+      {
+        "concurrency": 16,
+        "requests": 32,
+        "max_tokens": 600,
+        "qps": 3.2,
+        "output_tokens_per_sec": 851.4,
+        "ttft_p50_ms": 55.33,
+        "ttft_p95_ms": 102.19,
+        "tpot_p95_ms": 15.02,
+        "e2e_p95_ms": 4640.2,
+        "valid_json_pct": 100.0
+      }
+    ]
+  }
+}

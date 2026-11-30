@@ -842,16 +842,21 @@ class HybridRAGv2:
         top_k: int = 5,
         use_reranker: bool = True,
         use_cache: bool = True,
+        doc_types: list[str] | None = None,
+        subsystems: list[str] | None = None,
+        chip_models: list[str] | None = None,
         provider: ProviderName | None = None,
         model: str | None = None,
     ) -> RagAnswer:
-        """执行完整 V2 RAG 问答：硬件双重门控语义缓存 -> 子块混合检索 -> 父页去重生成。"""
+        """执行完整 V2 RAG 问答：硬件双重门控语义缓存 -> 多源元数据过滤混合检索 -> 父页去重生成。"""
         active_provider: ProviderName = provider or self.settings.default_llm_provider
+        has_filters = bool(doc_types or subsystems or chip_models)
+        effective_cache = use_cache and not has_filters
         t0 = time.perf_counter()
 
         # 1. 硬件防误命中语义缓存查询（相似度 >= 0.94 且寄存器实体指纹完全一致才命中）
         query_vec: list[float] | None = None
-        if use_cache:
+        if effective_cache:
             expanded = expand_hardware_query(question)
             query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
             cached, sim = self.semantic_cache.lookup(
@@ -870,7 +875,14 @@ class HybridRAGv2:
                 ans.cache_similarity = sim
                 return ans
 
-        hits = self.retrieve(question, top_k=top_k, use_reranker=use_reranker)
+        hits = self.retrieve(
+            question,
+            top_k=top_k,
+            use_reranker=use_reranker,
+            doc_types=doc_types,
+            subsystems=subsystems,
+            chip_models=chip_models,
+        )
         retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         user_prompt = self._build_rag_prompt(question, hits)
 
@@ -921,6 +933,9 @@ class HybridRAGv2:
         top_k: int = 5,
         use_reranker: bool = False,
         use_cache: bool = True,
+        doc_types: list[str] | None = None,
+        subsystems: list[str] | None = None,
+        chip_models: list[str] | None = None,
         provider: ProviderName | None = None,
         model: str | None = None,
     ) -> Iterator[dict[str, Any]]:
@@ -931,10 +946,12 @@ class HybridRAGv2:
             if active_provider == "local"
             else self.settings.gemini_model
         )
+        has_filters = bool(doc_types or subsystems or chip_models)
+        effective_cache = use_cache and not has_filters
         t0 = time.perf_counter()
 
         query_vec: list[float] | None = None
-        if use_cache:
+        if effective_cache:
             expanded = expand_hardware_query(question)
             query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
             cached, sim = self.semantic_cache.lookup(
@@ -967,7 +984,14 @@ class HybridRAGv2:
                 }
                 return
 
-        hits = self.retrieve(question, top_k=top_k, use_reranker=use_reranker)
+        hits = self.retrieve(
+            question,
+            top_k=top_k,
+            use_reranker=use_reranker,
+            doc_types=doc_types,
+            subsystems=subsystems,
+            chip_models=chip_models,
+        )
         retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         citations = [
             RetrievedChunk(

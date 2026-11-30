@@ -170,6 +170,7 @@ def main() -> None:
     parser.add_argument("--include-cloud", action="store_true", help="是否同时评测云端 gemini-4-hydrogen")
     parser.add_argument("--limit", type=int, default=30, help="评测场景数（默认全量 30 组 Hold-out）")
     parser.add_argument("--skip-forgetting", action="store_true", help="跳过 20 题防遗忘测试")
+    parser.add_argument("--merge-from", type=Path, default=None, help="合并已有评测结果 JSON，避免重复跑基线模型")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
 
@@ -187,8 +188,16 @@ def main() -> None:
             targets.append(("gemini", settings.gemini_model))
 
         results: list[dict[str, Any]] = []
+        if args.merge_from and args.merge_from.exists():
+            prev = json.loads(args.merge_from.read_text(encoding="utf-8"))
+            existing_models = {m for _, m in targets}
+            for item in prev.get("models", []):
+                if item.get("model") not in existing_models:
+                    results.append(item)
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
         for prov, mname in targets:
-            print(f"\n>>> 正在评测 [{prov}] {mname}（{len(scenario_ids)} 组 Hold-out 故障场景）...")
+            print(f"\n>>> 正在评测 [{prov}] {mname}（{len(scenario_ids)} 组 Hold-out 故障场景）...", flush=True)
             res = evaluate_model_on_30_scenarios(
                 agent,
                 provider=prov,
@@ -202,15 +211,16 @@ def main() -> None:
             print(
                 f"    Device={res['root_device_top1_pct']}% | Cat={res['root_category_top1_pct']}% | "
                 f"ZeroRetry={res['zero_retry_verifier_pass_pct']}% | Verifier={res['final_verifier_pass_pct']}% | "
-                f"Esc={res['escalation_accuracy_pct']}% | P95={res['p95_latency_ms']}ms"
+                f"Esc={res['escalation_accuracy_pct']}% | P95={res['p95_latency_ms']}ms | "
+                f"Forget={res.get('general_forgetting', {}).get('avg_decision_accuracy_prob')}",
+                flush=True,
+            )
+            args.output.write_text(
+                json.dumps({"scenario_count": len(scenario_ids), "models": results}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
             )
 
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(
-            json.dumps({"scenario_count": len(scenario_ids), "models": results}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        print(f"\n五方微调对比报告已保存至: {args.output}")
+        print(f"\n五方微调对比报告已保存至: {args.output}", flush=True)
     finally:
         qc.close()
 
