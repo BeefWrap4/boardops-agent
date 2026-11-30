@@ -1,0 +1,51 @@
+"""强类型全局配置模块（类似于 C 语言中的全局配置结构体 + 宏定义，自动从 .env 读取）。"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """应用配置类：启动时自动加载项目根目录下的 .env 文件并做类型校验。"""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",  # 忽略 .env 中未在下方声明的多余变量，避免报错
+    )
+
+    # 默认大模型路由：local 表示本地私有化推理，gemini 表示云端 Gemini Interactions API
+    default_llm_provider: Literal["local", "gemini"] = Field(
+        default="local",
+        description="默认模型后端：'local' (Ollama/vLLM) 或 'gemini' (Gemini Interactions API)。",
+    )
+
+    # 本地私有化推理配置（走 OpenAI 兼容协议，Ollama 和 vLLM 均可无缝对接）
+    local_llm_base_url: str = "http://127.0.0.1:11434/v1"
+    local_llm_api_key: str = "ollama"
+    local_llm_model: str = "qwen3:30b-a3b"
+    ollama_base_url: str = "http://127.0.0.1:11434"  # Ollama 原生接口地址（用于 /api/embed 向量化）
+    local_embed_model: str = "bge-m3"
+    local_reranker_path: Path = Path(r"E:\AI_Models\Rerankers\BAAI\bge-reranker-v2-m3")
+
+    # 云端 Gemini API 配置（可选，结合 Google AI Ultra / AI Studio 开发者额度使用）
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_judge_model: str = "gemini-4-neon"
+    gemini_decision_model: str = "gemini-decision-1"
+
+    # 向量库与数据目录配置（优先连 Docker Qdrant；未启动 Docker 时自动降级为 D 盘本地模式）
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_local_path: Path = Path("./.local_data/qdrant_local")
+    qdrant_collection: str = "hardware_datasheets_v1"
+    datasheets_dir: Path = Path("./data/datasheets")
+    database_url: str = "sqlite:///./.local_data/boardops.db"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """单例模式获取配置对象：lru_cache 确保整个进程生命周期内只解析一次 .env。"""
+    return Settings()

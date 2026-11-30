@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.env
+.docker_data/
+.local_data/
+data/datasheets/*.pdf
+data/sim_logs/*.jsonl
+*.egg-info/
+dist/
+build/
