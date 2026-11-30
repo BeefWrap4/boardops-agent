@@ -73,12 +73,26 @@ def lookup_fault_tree(
 
 
 @mcp.tool()
-def search_hardware_datasheet(query: str, top_k: int = 3) -> list[dict[str, Any]]:
-    """调用 V2a 混合 RAG（表格修复 + BM25 + 自适应 RRF）检索芯片手册，返回带页码溯源的片段。"""
-    hits = _get_rag_v2().retrieve(query, top_k=top_k, use_reranker=False)
+def search_hardware_datasheet(
+    query: str,
+    top_k: int = 3,
+    doc_types: list[str] | None = None,
+    subsystems: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """调用 V2a 多源混合 RAG（支持 7 种文档格式与子系统元数据过滤）检索芯片手册与工程文档。"""
+    hits = _get_rag_v2().retrieve(
+        query,
+        top_k=top_k,
+        use_reranker=False,
+        doc_types=doc_types,
+        subsystems=subsystems,
+    )
     return [
         {
             "source_file": h.source_file,
+            "doc_type": h.doc_type,
+            "subsystem": h.subsystem,
+            "source_locator": h.source_locator,
             "page": h.page,
             "section_title": h.section_title,
             "score": h.score,

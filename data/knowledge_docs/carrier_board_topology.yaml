@@ -1,0 +1,65 @@
+board_name: INCR-Carrier-v2
+revision: Rev.B
+power_tree:
+  12V_MAIN_IN:
+    monitor: MON_INA226_12V (U18, I2C 0x40, CH3)
+    children:
+    - 3V3_AUX_BMC
+    - 0V85_FPGA_CORE
+    - 1V0_SERDES_AVCC
+  3V3_AUX_BMC:
+    controller: SEQ_UCD90120A (U8, PMBus 0x34, CH0)
+    loads:
+    - BMC_MCU
+    - MUX_TCA9548A
+    - TEMP_TMP117_FPGA
+    - MON_INA226_12V
+  0V85_FPGA_CORE:
+    controller: VR_TPS546D24A_CORE (U10, PMBus 0x24, CH0)
+    monitor: MON_INA226_CORE (U19, I2C 0x41, CH3)
+    loads:
+    - FPGA_KINTEX7
+    sequence_dependents:
+    - 1V0_SERDES_AVCC
+    - 1V8_FPGA_IO
+  1V0_SERDES_AVCC:
+    controller: VR_TPS546D24A_SERDES (U11, PMBus 0x25, CH0)
+    loads:
+    - RETIMER_DS125DF1610
+    - FPGA_KINTEX7_GTX
+  3V3_CLK_PLL:
+    controller: SEQ_UCD90120A_EN5
+    loads:
+    - PLL_LMK04828
+    - SYNTH_LMX2594
+  2V5_ETH_PHY:
+    controller: SEQ_UCD90120A_EN6
+    loads:
+    - PHY_DP83867IR
+clock_tree:
+  CLKin0_10MHz_Backplane:
+    sink: PLL_LMK04828 (U5)
+  CLKin1_122M88_LocalXO:
+    sink: PLL_LMK04828 (U5)
+  PLL_LMK04828 (U5):
+    outputs:
+    - FPGA_KINTEX7 (SYSREF + DeviceClk)
+    - SYNTH_LMX2594 (U6, 100MHz Ref)
+    - RETIMER_DS125DF1610 (U16, 156.25MHz Ref)
+i2c_mux_tree:
+  root: MUX_TCA9548A (U12, I2C0 0x70, active-low RESET)
+  channels:
+    CH0_PMBus:
+    - SEQ_UCD90120A (0x34)
+    - VR_TPS546D24A_CORE (0x24)
+    - VR_TPS546D24A_SERDES (0x25)
+    CH1_SerDes:
+    - RETIMER_DS125DF1610 (0x18)
+    CH2_Temp:
+    - TEMP_TMP117_FPGA (0x48)
+    - TEMP_TMP117_OPTICAL (0x49)
+    CH3_Current:
+    - MON_INA226_12V (0x40)
+    - MON_INA226_CORE (0x41)
+    CH4_Ambient:
+    - TEMP_TMP117_OUTLET (0x4A)

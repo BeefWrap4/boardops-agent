@@ -214,6 +214,48 @@
 
 > **架构设计闭环**：纯文本手册问答与敏感告警诊断走 **100% 本地 RTX 5090 D + Docker Qdrant** 保证零出域与低成本；对非涉密公开器件的高密度小字时序图/波形图，可按需路由至 **Gemini 4 多模态后端** 补齐 7B 本地视觉模型的精度短板，并用 **`gemini-decision-1`（Decisions API）** 作为离线无偏校准裁判防止“自评偏差”。
 
+---
+
+## 里程碑 7：v2.0 企业级多源异构知识库、120 题消融与零泄露 SFT 蒸馏管线（v2.0.0-rc1 · 2026-11-30）
+
+### 1. 企业级多源语料扩展（7 大单板子系统 × 7 种研发文档格式 + SHA-256 增量索引）
+1. **器件与语料扩容近 4 倍**：
+   - 新增 7 颗 TI 官方公开芯片数据手册（全部校验 `%PDF` 头）：`UCD90120A`（59p 12路电源时序）、`TPS546D24A`（179p 40A PMBus 电源）、`DP83867IR`（138p 千兆以太网 PHY）、`DS125DF1610`（85p 12.5G SerDes Retimer）、`TCA9548A`（42p 8通道 I2C 开关）、`INA226`（41p 电流/功率监控）、`TMP117`（50p 温度传感器），合并原有 `LMK04828` + `LMX2594`，总计 **9 颗真实器件 · 798 页 PDF**；
+   - 新增 6 类企业级非 PDF 研发资料（`data/knowledge_docs/`）：多 Sheet 工程台账 `.xlsx`、BOM/总线地址表 `.csv`、正式硬件工程变更单 `.docx`、值班排障 SOP `.md`、硬件拓扑 `.yaml` + 门限配置 `.json`、以及 15 例历史脱敏工单复盘 `.txt`。
+2. **统一解析、SHA-256 增量同步与元数据过滤**（`multi_format_parser.py`、`index_manifest.py`、`hybrid_v2.py`）：
+   - 16 份文件首次全量写入 Docker Qdrant：**`2,680` 切片**（`datasheet_pdf: 2640, log_txt: 15, markdown: 6, docx: 6, excel: 6, yaml: 3, csv: 2, json: 2`），耗时 `568.91 s`；
+   - 二次 SHA-256 增量同步校验：**`added=0, modified=0, skipped=16, deleted=0`，耗时仅 `0.31 s`**（相比全量重建提速 **`1,835x`**，零多余向量化开销）；
+   - 新增 `doc_types` / `subsystems` / `chip_models` 元数据联合过滤，并在分词器与实体提取器中打通 TI `79h`/`7Ah`/`06h` 后缀写法与 `0x79` 双向归一化。
+
+### 2. 120 题多源对抗 RAG 检索消融（V2.0 → V2.1，2,680 切片 Docker Qdrant）
+构造并自动核验 **120 题多源对抗评测集**（`data/eval_sets/rag_qa_v2.jsonl`，100 道可答题 + 20 道跨芯片/虚假寄存器拒答陷阱），实测暴露多源企业知识库的两类真实干扰（85 页 PDF 切片体量压倒 2 块 BOM CSV、中文 SOP 抢排英文原手册、跨芯片词法混淆）并引入 **V2.1 芯片实体对齐 + 文档意图软路由 RRF**：
+
+| 版本 | 语料规模 | Page Recall@5 | Doc Hit@5 | **MRR** | `exact_register` | `numeric_timing` | `ecn_sop_postmortem` | `cross_format` | Retrieve P95 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **V2.0 (多源混合基线)** | 16 文件 / 2,680 块 | `93.0%` (93/100) | `94.0%` | `0.7987` | `94.3%` (33/35) | `92.0%` (23/25) | `100.0%` (20/20) | `76.9%` (10/13) | `90.58 ms` |
+| **V2.1 (+芯片实体与文档意图软路由)** | 16 文件 / 2,680 块 | **`98.0%` (98/100, +5.0pp)** | **`98.0%`** | **`0.9183` (+0.1196)** | **`100.0%` (35/35)** | **`100.0%` (25/25)** | **`100.0%` (20/20)** | **`84.6%` (11/13)** | **`78.56 ms`** |
+
+### 3. 7 芯片确定性工具 + 30 组 Hold-out 故障诊断场景扩展
+- `register_tools.py` 扩展至 **7 个真实硅片位域解码 Schema**（新增 `TPS546D24A 79h`、`DP83867IR 0x0011`、`DS125DF1610 0x01`、`INA226 06h`、`TMP117 01h`），并同步更新 `fault_tree.py`（7 大子系统、22 类标准故障枚举）与 `mcp_server.py`；
+- `board_sim_v2.py` 新增 20 组企业级 Hold-out 故障场景（含双根因并发乱序时间戳仲裁 + 4 组证据不足/矛盾告警转人工陷阱），总计 **30 组 Hold-out 场景**确定性路由验证 **30/30 (100%)** 通过。
+
+### 4. 4 重确定性清洗零泄露 SFT 蒸馏数据集实测漏斗（`data/finetune/dataset_quality_report.json`）
+结合确定性位域/故障树真值 + `gemini-4-hydrogen` 教师蒸馏合成原始 **1,175 条**候选样本（外加 20 题独立防遗忘测试集 `general_forgetting_eval_20q.jsonl`），经 4 重确定性门禁清洗：
+
+| 清洗阶段 / 门禁 | 拦截剔除数 | 拦截原因与工程价值 |
+| :--- | :---: | :--- |
+| **原始蒸馏候选** | 1,175 条进入 | 覆盖 4 大能力：JSON 故障诊断 + 多源 RAG 溯源/拒答 + 位域追问 + 通用防遗忘回放 |
+| **Gate 1–2（Schema & 十六进制防幻觉）** | **剔除 4 条** | 真实捕获教师模型在 Pillar A 中编造的未出现十六进制数值，防止“教坏学生模型” |
+| **Gate 3（页码溯源 & 拒答规范）** | **剔除 3 条** | 拦截缺少精确 `[file P.N]` 引用或拒答不规范的样本 |
+| **Gate 4（`bge-m3` 零泄露语义去重 vs 150 条冻结测试集）** | **剔除 93 条泄露 + 227 条近重复** | 强制清理与 120 题 RAG + 30 组 Hold-out 场景余弦 `>= 0.85` 的潜在泄露样本及 `>= 0.96` 内部重复 |
+| **最终零泄露精品集** | **848 条 (`764 train` / `84 val`)** | `A_diagnosis_json: 215`, `B_rag_grounded_qa: 275`, `B_rag_refusal_negative: 86`, `C_register_followup: 172`, `D_general_replay: 100` |
+
+### 5. 底座模型调研与 Colab Ultra Linux A100/H100 交付物
+- 联网调研 2026 生态后选定标准 Dense GQA 架构 **`Qwen/Qwen3-8B`** 为微调底座（规避 `Qwen3.5-9B` 3:1 GDN 混合注意力状态在 GGUF 量化与 `vLLM` Prefix Caching 上的兼容风险，同时将本机 `qwen3.5:9b` 纳入五方未微调对照基准）；
+- 已生成 2 份 Colab A100/H100 一键 Notebook（`notebooks/01_colab_qlora_sft_qwen3_8b.ipynb`、`notebooks/02_colab_vllm_benchmark_and_gpu_rerank.ipynb`）及本地五方对比评测脚本（`eval/run_finetune_ablation.py`）；
+- 全量质量校验：`ruff check src tests eval scripts` 零告警，`pytest -v` **28/28 passed**。
+
+
 
 
 

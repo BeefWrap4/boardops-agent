@@ -1,0 +1,16 @@
+RefDes,Chip_Model,Subsystem,Control_Bus,Bus_Address_Hex,TCA9548A_Channel,Power_Rail,Role_Description
+U1,FPGA_KINTEX7,fpga,JTAG/QSPI,N/A,N/A,0V85_FPGA_CORE,Main carrier board logic & high-speed GTX transceiver
+U2,BMC_MCU,bmc,I2C0/SPI0,Master,Master,3V3_AUX_BMC,Board Management Controller (PMBus/I2C master & WDT)
+U5,LMK04828,clock,SPI0_CS0,24-bit SPI,N/A,3V3_CLK_PLL,Primary JESD204B dual-loop jitter cleaner & SYSREF generator
+U6,LMX2594,clock,SPI0_CS1,24-bit SPI,N/A,3V3_CLK_PLL,15GHz wideband RF local oscillator synthesizer
+U8,UCD90120A,power,PMBus0,0x34,CH0,3V3_AUX_BMC,12-rail power supply sequencer & blackbox fault logger
+U10,TPS546D24A,power,PMBus0,0x24,CH0,12V_MAIN_IN,40A 0.85V FPGA Core synchronous buck converter (Phased)
+U11,TPS546D24A,power,PMBus0,0x25,CH0,12V_MAIN_IN,40A 1.00V SerDes AVCC synchronous buck converter
+U12,TCA9548A,i2c_sensor,I2C0,0x70,Root Mux,3V3_AUX_BMC,8-channel bidirectional I2C switch with active-low RESET
+U15,DP83867IR,network,MDIO0,PHY_ADDR=0x01,N/A,2V5_ETH_PHY,Industrial 10/100/1000Mbps RGMII Ethernet PHY (Management Port)
+U16,DS125DF1610,serdes,I2C0,0x18,CH1,1V0_SERDES_AVCC,16-channel 12.5Gbps SerDes Retimer for SFP+/Backplane lanes
+U18,INA226,i2c_sensor,I2C0,0x40,CH3,3V3_AUX_BMC,12V_MAIN_IN 16-bit current/voltage/power monitor (2mOhm shunt)
+U19,INA226,i2c_sensor,I2C0,0x41,CH3,3V3_AUX_BMC,0V85_FPGA_CORE secondary current monitor (1mOhm shunt)
+U20,TMP117,i2c_sensor,I2C0,0x48,CH2,3V3_AUX_BMC,FPGA hotspot high-accuracy (+/-0.1C) digital temp sensor
+U21,TMP117,i2c_sensor,I2C0,0x49,CH2,3V3_AUX_BMC,Optical cage / SerDes Retimer intake temp sensor
+U22,TMP117,i2c_sensor,I2C0,0x4A,CH4,3V3_AUX_BMC,Board ambient outlet temp sensor

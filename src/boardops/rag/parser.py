@@ -27,6 +27,7 @@ BOILERPLATE_PATTERNS = (
 # 匹配表格窄列中被 <br> 拆断的大写寄存器/位域标识符，例如 RAMP<br>_EN、RESE<br>T、VCO_<br>PHAS<br>E
 BROKEN_REG_TOKEN_RE = re.compile(r"([A-Z0-9_]{2,})<br>([A-Z0-9_]{1,})")
 HEX_ADDR_RE = re.compile(r"\b0x[0-9A-Fa-f]{2,4}\b")
+HEX_SUFFIX_RE = re.compile(r"\b([0-9A-Fa-f]{2,4})h\b")
 REG_INDEX_RE = re.compile(r"\bR\d{1,3}(?:\[\d+(?::\d+)?\])?\b")
 UNDERSCORE_SYM_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b")
 HEADING_RE = re.compile(r"^#{1,4}\s+(.+)$")
@@ -54,6 +55,11 @@ class StructuredChunk(BaseModel):
     has_table: bool
     child_text: str
     parent_text: str
+    # v2.0 企业级多源异构文档元数据（保持默认值兼容既有代码与测试）
+    doc_type: str = "datasheet_pdf"
+    subsystem: str = "general"
+    chip_models: list[str] = Field(default_factory=list)
+    source_locator: str = ""
 
 
 def clean_hardware_markdown(raw_md: str) -> str:
@@ -100,6 +106,12 @@ def extract_hardware_entities(text: str, *, limit: int = 24) -> list[str]:
         _add(m)
         if norm_hex.lower() != m.lower():
             _add(norm_hex)
+
+    # 识别 TI PMBus/I2C 手册常见的后缀 h 十六进制地址（如 79h / 7Ah / 06h -> 同时产出 0x79）
+    for hx in HEX_SUFFIX_RE.findall(text):
+        val = int(hx, 16)
+        _add(f"{hx}h")
+        _add(f"0x{val:X}")
 
     for m in REG_INDEX_RE.findall(text):
         _add(m)

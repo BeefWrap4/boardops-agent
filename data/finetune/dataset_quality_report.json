@@ -1,0 +1,45 @@
+{
+  "generated_at": "2026-11-30T14:44:16.384326+00:00",
+  "teacher_model": "gemini-4-hydrogen",
+  "holdout_guard_count": 150,
+  "holdout_similarity_threshold": 0.85,
+  "intra_dedup_threshold": 0.96,
+  "pillar_stats": {
+    "pillar_a": {
+      "raw": 520,
+      "gate1_schema_fail": 0,
+      "gate2_hex_fail": 4,
+      "gate3_cite_fail": 0,
+      "api_err": 0,
+      "kept": 516
+    },
+    "pillar_b": {
+      "raw_pos_target": 285,
+      "raw_neg_target": 96,
+      "gate3_fail": 3,
+      "kept": 378
+    },
+    "pillar_c": {
+      "raw_target": 174,
+      "gate2_hex_fail": 0,
+      "kept": 174
+    },
+    "pillar_d_replay_raw": 100
+  },
+  "gate4_dedup_stats": {
+    "holdout_leaks_dropped": 93,
+    "intra_dups_dropped": 227
+  },
+  "final_clean_total": 848,
+  "train_count": 764,
+  "val_count": 84,
+  "forgetting_eval_count": 20,
+  "final_by_pillar": {
+    "D_general_replay": 100,
+    "B_rag_grounded_qa": 275,
+    "C_register_followup": 172,
+    "A_diagnosis_json": 215,
+    "B_rag_refusal_negative": 86
+  },
+  "elapsed_sec": 644.49
+}

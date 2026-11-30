@@ -212,18 +212,21 @@ class LLMGateway:
             "generation_config": gen_cfg,
         }
         if json_mode:
-            kwargs["response_mime_type"] = "application/json"
+            # Gemini Interactions v1 要求 response_mime_type 与 response_format 成对提供；
+            # 通用 JSON 模式通过指令强化 + 下游 Pydantic 强校验保证稳定性与兼容性
+            kwargs["input"] = f"{safe_prompt}\n\n请仅输出单个严格合法的 JSON 对象，不要附加额外解释。"
         if system_instruction:
             kwargs["system_instruction"] = system_instruction
         if cached_content:
             kwargs["cached_content"] = cached_content
 
         # 针对免费/高峰期偶发 503/429 抖动做有限次指数退避重试
+        gemini_client = self._get_gemini_client()
         interaction = None
         last_exc: Exception | None = None
         for attempt in range(3):
             try:
-                interaction = self._get_gemini_client().interactions.create(**kwargs)
+                interaction = gemini_client.interactions.create(**kwargs)
                 break
             except _interactions_errors.APIStatusError as exc:
                 if getattr(exc, "status_code", 0) in (429, 503) and attempt < 2:

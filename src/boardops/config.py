@@ -46,7 +46,9 @@ class Settings(BaseSettings):
     qdrant_collection: str = "hardware_datasheets_v1"
     qdrant_collection_v2: str = "hardware_datasheets_v2"
     bm25_index_path: Path = Path("./.local_data/bm25_v2.json")
+    index_manifest_path: Path = Path("./.local_data/index_manifest.json")
     datasheets_dir: Path = Path("./data/datasheets")
+    knowledge_docs_dir: Path = Path("./data/knowledge_docs")
     trace_db_path: Path = Path("./.local_data/boardops.db")
     database_url: str = "sqlite:///./.local_data/boardops.db"
 

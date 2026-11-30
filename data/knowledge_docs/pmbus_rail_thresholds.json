@@ -1,0 +1,60 @@
+{
+  "schema_version": "2.0",
+  "board_rev": "Rev.B",
+  "rails": [
+    {
+      "rail": "0V85_FPGA_CORE",
+      "controller": "TPS546D24A (U10, 0x24)",
+      "nominal_v": 0.85,
+      "vout_ov_fault_v": 0.935,
+      "vout_uv_fault_v": 0.765,
+      "iout_oc_warn_a": 36.0,
+      "iout_oc_fault_a": 42.0,
+      "ot_fault_c": 125.0
+    },
+    {
+      "rail": "1V0_SERDES_AVCC",
+      "controller": "TPS546D24A (U11, 0x25)",
+      "nominal_v": 1.0,
+      "vout_ov_fault_v": 1.08,
+      "vout_uv_fault_v": 0.92,
+      "iout_oc_warn_a": 14.0,
+      "iout_oc_fault_a": 18.0,
+      "ot_fault_c": 125.0
+    },
+    {
+      "rail": "12V_MAIN_IN",
+      "monitor": "INA226 (U18, 0x40, 2mOhm)",
+      "nominal_v": 12.0,
+      "bus_ov_limit_v": 13.2,
+      "bus_uv_limit_v": 10.8,
+      "power_over_limit_w": 165.0
+    }
+  ],
+  "thermal_sensors": [
+    {
+      "refdes": "U20",
+      "chip": "TMP117",
+      "i2c_addr": "0x48",
+      "channel": "CH2",
+      "thigh_c": 85.0,
+      "tlow_c": 0.0
+    },
+    {
+      "refdes": "U21",
+      "chip": "TMP117",
+      "i2c_addr": "0x49",
+      "channel": "CH2",
+      "thigh_c": 75.0,
+      "tlow_c": 0.0
+    },
+    {
+      "refdes": "U22",
+      "chip": "TMP117",
+      "i2c_addr": "0x4A",
+      "channel": "CH4",
+      "thigh_c": 65.0,
+      "tlow_c": 0.0
+    }
+  ]
+}

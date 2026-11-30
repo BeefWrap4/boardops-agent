@@ -39,7 +39,7 @@ class ScriptedLLM:
 
 def test_ten_builtin_scenarios_and_mcp_tools() -> None:
     scenarios = build_builtin_scenarios()
-    assert len(scenarios) == 10
+    assert len(scenarios) == 30
     assert mcp.name == "boardops-hardware-tools"
 
     alarm_res = query_board_alarms("pll_unlock_cascade")

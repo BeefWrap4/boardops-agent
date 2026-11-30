@@ -1,0 +1,5172 @@
+{
+  "summary": {
+    "version": "V2a_Hybrid_BM25_RRF_NoRerank",
+    "mode": "retrieve",
+    "top_k": 5,
+    "qdrant_mode": "server(http://127.0.0.1:6333)",
+    "answerable_count": 100,
+    "unanswerable_count": 20,
+    "page_recall_at_k_pct": 98.0,
+    "page_hits": 98,
+    "doc_hit_rate_pct": 98.0,
+    "mrr": 0.9183,
+    "retrieve_p95_ms": 78.56,
+    "category_recall": {
+      "concept_zh": {
+        "hit": 4,
+        "total": 4,
+        "recall_pct": 100.0
+      },
+      "cross_format_multi_hop": {
+        "hit": 11,
+        "total": 13,
+        "recall_pct": 84.6
+      },
+      "ecn_errata_sop_postmortem": {
+        "hit": 20,
+        "total": 20,
+        "recall_pct": 100.0
+      },
+      "exact_register": {
+        "hit": 35,
+        "total": 35,
+        "recall_pct": 100.0
+      },
+      "numeric_timing_threshold": {
+        "hit": 25,
+        "total": 25,
+        "recall_pct": 100.0
+      },
+      "sequence": {
+        "hit": 3,
+        "total": 3,
+        "recall_pct": 100.0
+      }
+    }
+  },
+  "details": [
+    {
+      "id": "q01",
+      "category": "concept_zh",
+      "question": "LMK04828 进入 Holdover 保持模式时，PLL1 电荷泵（charge pump）会处于什么状态？怎么使能 Holdover？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          48
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.059
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.059
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 49,
+          "score": 0.0558
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.0558
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 48,
+          "score": 0.0555
+        }
+      ],
+      "retrieve_ms": 259.15,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q02",
+      "category": "sequence",
+      "question": "LMK04828 的 24-bit SPI 寄存器帧格式由哪几个字段组成？CS* 和 SCK 的采样边沿要求是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          56
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.059
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0586
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 4,
+          "score": 0.0562
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.055
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 23,
+          "score": 0.0518
+        }
+      ],
+      "retrieve_ms": 39.37,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q03",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x14B 中 LOS_TIMEOUT 位域（bit 7:6）的 4 个取值分别对应什么超时时间？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          80
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 80,
+          "score": 0.0746
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 81,
+          "score": 0.0722
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0464
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 47,
+          "score": 0.0453
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0426
+        }
+      ],
+      "retrieve_ms": 39.59,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q04",
+      "category": "exact_register",
+      "question": "LMK04828 的 SPI_LOCK 寄存器地址是多少？写入顺序有什么特殊要求？能否回读？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          101
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 101,
+          "score": 0.0739
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0669
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.063
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0623
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.061
+        }
+      ],
+      "retrieve_ms": 52.77,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q05",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x184 的各个位域分别用于回读什么状态？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          100
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0714
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0675
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0536
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 60,
+          "score": 0.0419
+        }
+      ],
+      "retrieve_ms": 76.06,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q06",
+      "category": "exact_register",
+      "question": "在 LMK04828 中，寄存器 0x17D (OPT_REG_2) 对不同型号应写入什么值？需要在哪个寄存器之前写入？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          99
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0746
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0727
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0707
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 98,
+          "score": 0.0685
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 13,
+          "score": 0.0522
+        }
+      ],
+      "retrieve_ms": 75.04,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q07",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x182 中 RB_PLL1_LD_LOST 是什么触发置位的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          99
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 99,
+          "score": 0.0697
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0675
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 4,
+          "score": 0.0659
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 89,
+          "score": 0.064
+        }
+      ],
+      "retrieve_ms": 30.87,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q08",
+      "category": "sequence",
+      "question": "LMK04828 自动输入时钟切换（Automatic Mode）下，CLKin_SEL_MODE 应设为几？切换顺序是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          47
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 46,
+          "score": 0.0585
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 47,
+          "score": 0.0576
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 47,
+          "score": 0.0572
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 75,
+          "score": 0.0559
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 31,
+          "score": 0.0554
+        }
+      ],
+      "retrieve_ms": 33.81,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q09",
+      "category": "exact_register",
+      "question": "LMK04828 寄存器 0x150 的 CLKin_OVERRIDE 位（bit 6）有什么作用？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          83
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 83,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 5,
+          "score": 0.0707
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 77,
+          "score": 0.0636
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 75,
+          "score": 0.0622
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 78,
+          "score": 0.0593
+        }
+      ],
+      "retrieve_ms": 31.1,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q10",
+      "category": "concept_zh",
+      "question": "LMK04828 电源去耦设计中，为什么手册说外部小于 1 nF 的高频去耦电容是不必要的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          114
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 114,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0576
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0562
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 114,
+          "score": 0.0558
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 9,
+          "score": 0.0523
+        }
+      ],
+      "retrieve_ms": 74.16,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q11",
+      "category": "sequence",
+      "question": "LMX2594 的 24-bit 移位寄存器编程格式中，R/W 位、地址位和数据位各占多少 bit？读写极性如何定义？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          40
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 47,
+          "score": 0.0274
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 56,
+          "score": 0.0258
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0237
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 3,
+          "score": 0.0209
+        }
+      ],
+      "retrieve_ms": 61.81,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q12",
+      "category": "concept_zh",
+      "question": "LMX2594 的 VCO calibration status 锁定检测和 Indirect Vtune 锁定检测有什么区别？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          22
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 21,
+          "score": 0.059
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 22,
+          "score": 0.0585
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 51,
+          "score": 0.0581
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 2,
+          "score": 0.0567
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 58,
+          "score": 0.055
+        }
+      ],
+      "retrieve_ms": 51.98,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q13",
+      "category": "exact_register",
+      "question": "LMX2594 寄存器 R59[0] (LD_TYPE) 和 R60 (LD_DLY) 的功能与复位默认值分别是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          51
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 51,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 51,
+          "score": 0.0739
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 3,
+          "score": 0.0702
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 43,
+          "score": 0.0692
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 22,
+          "score": 0.0691
+        }
+      ],
+      "retrieve_ms": 51.8,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q14",
+      "category": "exact_register",
+      "question": "LMX2594 的 R0 寄存器中包含哪些核心控制位（如复位、掉电、校准使能等）？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          46
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 46,
+          "score": 0.0746
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 26,
+          "score": 0.0722
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 22,
+          "score": 0.0698
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0687
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 3,
+          "score": 0.0672
+        }
+      ],
+      "retrieve_ms": 61.3,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q15",
+      "category": "exact_register",
+      "question": "LMX2594 寄存器 R105[1:0] (RAMP1_NEXT_TRIG) 和 R106[4] (RAMP_TRIG_CAL) 分别控制什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          58
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 58,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 45,
+          "score": 0.0727
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 57,
+          "score": 0.0722
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 57,
+          "score": 0.0704
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 3,
+          "score": 0.0696
+        }
+      ],
+      "retrieve_ms": 74.01,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q16",
+      "category": "concept_zh",
+      "question": "如果 LMX2594 对小数杂散（fractional spurs）敏感，手册在电源设计部分建议采取什么措施？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmx2594_datasheet.pdf",
+        "pages": [
+          64
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 64,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 21,
+          "score": 0.05
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 18,
+          "score": 0.0497
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 18,
+          "score": 0.0484
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 59,
+          "score": 0.0482
+        }
+      ],
+      "retrieve_ms": 49.42,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q17",
+      "category": "unanswerable",
+      "question": "LMK04828 内置的 10G 以太网 MAC 控制器的默认硬件 MAC 地址寄存器在哪个偏移地址？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0328
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0323
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 114,
+          "score": 0.0256
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 28,
+          "score": 0.0244
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 5,
+          "score": 0.0243
+        }
+      ],
+      "retrieve_ms": 59.38
+    },
+    {
+      "id": "q18",
+      "category": "unanswerable",
+      "question": "LMX2594 支持的 I2C 从设备 7-bit 默认地址是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 40,
+          "score": 0.0515
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 26,
+          "score": 0.0506
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 5,
+          "score": 0.0282
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 25,
+          "score": 0.0279
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 1,
+          "score": 0.0274
+        }
+      ],
+      "retrieve_ms": 30.44
+    },
+    {
+      "id": "q19",
+      "category": "unanswerable",
+      "question": "LMK04828 最多支持几条 PCIe Gen5 高速差分通道？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 6,
+          "score": 0.0503
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 30,
+          "score": 0.0283
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 6,
+          "score": 0.028
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 50,
+          "score": 0.0279
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 1,
+          "score": 0.0274
+        }
+      ],
+      "retrieve_ms": 41.26
+    },
+    {
+      "id": "q20",
+      "category": "unanswerable",
+      "question": "LMX2594 内部 CAN-FD 控制器的最大仲裁段波特率是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 1,
+          "score": 0.0542
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 1,
+          "score": 0.0523
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 18,
+          "score": 0.0512
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 18,
+          "score": 0.0497
+        },
+        {
+          "file": "ti_lmx2594_datasheet.pdf",
+          "page": 35,
+          "score": 0.0493
+        }
+      ],
+      "retrieve_ms": 29.83
+    },
+    {
+      "id": "q21",
+      "category": "exact_register",
+      "question": "TPS546D24A 的 79h (STATUS_WORD) 寄存器中，Bit 15、Bit 14 和 Bit 11 (PGOOD) 分别表示什么含义？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          107
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 107,
+          "score": 0.0733
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 107,
+          "score": 0.0714
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 99,
+          "score": 0.0634
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 67,
+          "score": 0.0626
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 108,
+          "score": 0.062
+        }
+      ],
+      "retrieve_ms": 31.47,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q22",
+      "category": "exact_register",
+      "question": "在 TPS546D24A 中，如何通过向 STATUS_WORD 写入数值来清除 BUSY 位和 UNKNOWN 位？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          108
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 108,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 67,
+          "score": 0.0675
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 99,
+          "score": 0.066
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 107,
+          "score": 0.0629
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 88,
+          "score": 0.0626
+        }
+      ],
+      "retrieve_ms": 62.95,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q23",
+      "category": "exact_register",
+      "question": "TPS546D24A 的 7Ah (STATUS_VOUT) 寄存器支持哪两种清除故障位的方式？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          109
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 109,
+          "score": 0.0736
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 109,
+          "score": 0.073
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 69,
+          "score": 0.0711
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 84,
+          "score": 0.0629
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 88,
+          "score": 0.0622
+        }
+      ],
+      "retrieve_ms": 47.64,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q24",
+      "category": "exact_register",
+      "question": "TPS546D24A 的 7Bh (STATUS_IOUT) 寄存器位宽是多少？它是否支持 Phased 多相并联？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          59,
+          91,
+          92,
+          110,
+          134
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 110,
+          "score": 0.0746
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 59,
+          "score": 0.0689
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 118,
+          "score": 0.0618
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 92,
+          "score": 0.056
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 110,
+          "score": 0.046
+        }
+      ],
+      "retrieve_ms": 62.42,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q25",
+      "category": "exact_register",
+      "question": "TPS546D24A 的 STATUS_TEMPERATURE 对应哪个 PMBus 命令码？它报告哪类告警？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          37,
+          61,
+          112
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 112,
+          "score": 0.0743
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 94,
+          "score": 0.0717
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 119,
+          "score": 0.0682
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 96,
+          "score": 0.0672
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 37,
+          "score": 0.0651
+        }
+      ],
+      "retrieve_ms": 27.85,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q26",
+      "category": "exact_register",
+      "question": "TPS546D24A 的 VOUT_OV_FAULT_LIMIT 和 VOUT_UV_FAULT_LIMIT 分别对应什么 PMBus 故障保护？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          27,
+          28,
+          36,
+          83,
+          85
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 87,
+          "score": 0.0731
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 87,
+          "score": 0.0711
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 83,
+          "score": 0.0709
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 83,
+          "score": 0.0673
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 27,
+          "score": 0.0653
+        }
+      ],
+      "retrieve_ms": 61.57,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.3333
+    },
+    {
+      "id": "q27",
+      "category": "exact_register",
+      "question": "DP83867IR 的 PHYSTS (0x0011) 寄存器中，Bit 15:14 (SPEED SELECTION) 的 4 种编码分别对应什么速率？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          64
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 65,
+          "score": 0.0739
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 64,
+          "score": 0.0736
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 70,
+          "score": 0.0649
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0573
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 34,
+          "score": 0.0446
+        }
+      ],
+      "retrieve_ms": 69.29,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q28",
+      "category": "exact_register",
+      "question": "DP83867IR 的 PHYSTS (0x0011) 中，Bit 13、Bit 11 和 Bit 10 分别代表什么状态？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          64
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 65,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 64,
+          "score": 0.0731
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 51,
+          "score": 0.0584
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 72,
+          "score": 0.0576
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 34,
+          "score": 0.0446
+        }
+      ],
+      "retrieve_ms": 29.86,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q29",
+      "category": "exact_register",
+      "question": "DP83867IR 寄存器 0x0011 (PHYSTS) 中 Bit 7 (SPEED_OPT_STATUS) 和 Bit 5:2 (WIRE_CROSS) 的作用是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          64
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 64,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 65,
+          "score": 0.0727
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 70,
+          "score": 0.0675
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0577
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 85,
+          "score": 0.0572
+        }
+      ],
+      "retrieve_ms": 54.45,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q30",
+      "category": "exact_register",
+      "question": "DP83867IR 的 RGMIIDCTL (0x0086) 寄存器中，Bit 7:4 (RGMII_TX_DELAY_CTRL) 设为 0111 和 1111 分别对应多少纳秒延时？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          88
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 88,
+          "score": 0.0743
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 126,
+          "score": 0.0727
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 86,
+          "score": 0.0672
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 81,
+          "score": 0.065
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 28,
+          "score": 0.0617
+        }
+      ],
+      "retrieve_ms": 34.29,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q31",
+      "category": "exact_register",
+      "question": "DP83867IR 的 BMSR 寄存器地址是多少？其中 100BASE-TX FULL DUPLEX 位于哪一位？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          36,
+          52,
+          53
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 52,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 77,
+          "score": 0.0571
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 54,
+          "score": 0.0556
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 72,
+          "score": 0.0546
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 62,
+          "score": 0.0534
+        }
+      ],
+      "retrieve_ms": 43.11,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q32",
+      "category": "exact_register",
+      "question": "DP83867IR 的 RGMIICTL 扩展寄存器地址是多少？它用于控制什么功能？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          27,
+          28,
+          81,
+          82
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0424
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 82,
+          "score": 0.0283
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 126,
+          "score": 0.0279
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 27,
+          "score": 0.0275
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 5,
+          "score": 0.0274
+        }
+      ],
+      "retrieve_ms": 30.42,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q33",
+      "category": "exact_register",
+      "question": "DP83867IR 的 FLD_THR_CFG 寄存器地址是多少？它的低 3 位 Bit 2:0 字段名称是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          40,
+          81
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 81,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 106,
+          "score": 0.0653
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 79,
+          "score": 0.0641
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 40,
+          "score": 0.046
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 80,
+          "score": 0.0453
+        }
+      ],
+      "retrieve_ms": 62.85,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q34",
+      "category": "exact_register",
+      "question": "DS125DF1610 通道寄存器 0x01 中，Bit 7 (SIG_DET)、Bit 5 (CDR_LOCK_LOSS_INT) 和 Bit 0 (SIG_DET_LOSS_INT) 的定义分别是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ds125df1610_datasheet.pdf",
+        "pages": [
+          32,
+          42
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 32,
+          "score": 0.0737
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 58,
+          "score": 0.0703
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 23,
+          "score": 0.0667
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 43,
+          "score": 0.0648
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 42,
+          "score": 0.0636
+        }
+      ],
+      "retrieve_ms": 36.58,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q35",
+      "category": "exact_register",
+      "question": "DS125DF1610 通道寄存器 0x00 中，Bit 7 (CLK_CORE_DIS) 和 Bit 3 (RST_CORE) 置 1 时有什么效果？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ds125df1610_datasheet.pdf",
+        "pages": [
+          32
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 32,
+          "score": 0.0746
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 26,
+          "score": 0.038
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 36,
+          "score": 0.0283
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 33,
+          "score": 0.0274
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 58,
+          "score": 0.027
+        }
+      ],
+      "retrieve_ms": 56.33,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q36",
+      "category": "exact_register",
+      "question": "DS125DF1610 中读取眼图水平张开度 (HEO) 和垂直张开度 (VEO) 分别对应哪两个通道寄存器地址？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ds125df1610_datasheet.pdf",
+        "pages": [
+          21,
+          60
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 21,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 39,
+          "score": 0.0562
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 60,
+          "score": 0.0547
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 21,
+          "score": 0.0526
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 57,
+          "score": 0.0515
+        }
+      ],
+      "retrieve_ms": 50.11,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q37",
+      "category": "exact_register",
+      "question": "DS125DF1610 通道寄存器 0x01 中，PRBS_SEQ_DET3 到 PRBS_SEQ_DET0 (Bits 4:1) 分别对应哪四种 PRBS 码型？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ds125df1610_datasheet.pdf",
+        "pages": [
+          32
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 32,
+          "score": 0.0742
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 62,
+          "score": 0.0716
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 42,
+          "score": 0.0715
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 61,
+          "score": 0.0714
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 63,
+          "score": 0.0698
+        }
+      ],
+      "retrieve_ms": 89.37,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q38",
+      "category": "exact_register",
+      "question": "TCA9548A 的 7-bit I2C 从设备地址高 4 位固定为什么？控制寄存器各位 B7-B0 如何控制 8 路通道？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tca9548a_datasheet.pdf",
+        "pages": [
+          12,
+          16,
+          17
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 17,
+          "score": 0.055
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 18,
+          "score": 0.052
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 15,
+          "score": 0.0498
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 17,
+          "score": 0.0494
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0454
+        }
+      ],
+      "retrieve_ms": 33.75,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q39",
+      "category": "exact_register",
+      "question": "TCA9548A 写入控制寄存器选择通道后，通道是在 I2C 时序的哪一个事件之后才真正生效的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tca9548a_datasheet.pdf",
+        "pages": [
+          16,
+          17
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 17,
+          "score": 0.0571
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 16,
+          "score": 0.0526
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 14,
+          "score": 0.0522
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 18,
+          "score": 0.0515
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 14,
+          "score": 0.0487
+        }
+      ],
+      "retrieve_ms": 44.02,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q40",
+      "category": "exact_register",
+      "question": "INA226 的 Mask/Enable 寄存器地址是多少？其中 Bit 13 (BOL)、Bit 12 (BUL)、Bit 11 (POL) 分别是什么告警？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ina226_datasheet.pdf",
+        "pages": [
+          12,
+          26,
+          27,
+          30
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 30,
+          "score": 0.0585
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 26,
+          "score": 0.0577
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 27,
+          "score": 0.0576
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 12,
+          "score": 0.0559
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 13,
+          "score": 0.0537
+        }
+      ],
+      "retrieve_ms": 35.19,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q41",
+      "category": "exact_register",
+      "question": "INA226 Mask/Enable (06h) 寄存器中，Bit 4 (AFF)、Bit 3 (CVRF) 和 Bit 2 (OVF) 的含义及清零条件是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ina226_datasheet.pdf",
+        "pages": [
+          26,
+          27,
+          30
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 27,
+          "score": 0.0679
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 30,
+          "score": 0.0676
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 13,
+          "score": 0.0676
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 11,
+          "score": 0.0622
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 26,
+          "score": 0.0467
+        }
+      ],
+      "retrieve_ms": 55.35,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q42",
+      "category": "exact_register",
+      "question": "INA226 的 Power Register 地址是多少？它的 LSB 与 Current_LSB 之间有什么固定倍数关系？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ina226_datasheet.pdf",
+        "pages": [
+          15,
+          16,
+          26
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 26,
+          "score": 0.058
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0571
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 16,
+          "score": 0.0561
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0554
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0545
+        }
+      ],
+      "retrieve_ms": 32.43,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q43",
+      "category": "exact_register",
+      "question": "INA226 的 Calibration Register 和 Alert Limit Register 分别位于哪个地址？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ina226_datasheet.pdf",
+        "pages": [
+          22,
+          26,
+          28,
+          30
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 12,
+          "score": 0.058
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 28,
+          "score": 0.058
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 13,
+          "score": 0.0568
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 22,
+          "score": 0.0554
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 30,
+          "score": 0.0543
+        }
+      ],
+      "retrieve_ms": 72.87,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q44",
+      "category": "exact_register",
+      "question": "TMP117 的 Configuration Register (01h) 出厂默认复位值是多少？Bit 15、Bit 14、Bit 12 分别是什么标志位？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tmp117_datasheet.pdf",
+        "pages": [
+          27
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 28,
+          "score": 0.0731
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 27,
+          "score": 0.0729
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 27,
+          "score": 0.072
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 27,
+          "score": 0.0697
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 28,
+          "score": 0.0626
+        }
+      ],
+      "retrieve_ms": 49.01,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q45",
+      "category": "exact_register",
+      "question": "TMP117 Configuration Register (01h) 的 Bit 1 (Soft_Reset) 置 1 后软件复位持续多久？回读该位总是返回什么值？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tmp117_datasheet.pdf",
+        "pages": [
+          28
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 28,
+          "score": 0.0751
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 27,
+          "score": 0.0734
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 27,
+          "score": 0.0711
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 27,
+          "score": 0.071
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 25,
+          "score": 0.0631
+        }
+      ],
+      "retrieve_ms": 80.32,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q46",
+      "category": "exact_register",
+      "question": "TMP117 的 THigh Limit 寄存器和 TLow Limit 寄存器分别对应哪个地址？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tmp117_datasheet.pdf",
+        "pages": [
+          25,
+          29,
+          33
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 29,
+          "score": 0.0536
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 25,
+          "score": 0.0516
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 29,
+          "score": 0.0513
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 29,
+          "score": 0.0511
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 29,
+          "score": 0.0474
+        }
+      ],
+      "retrieve_ms": 47.22,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q47",
+      "category": "numeric_timing_threshold",
+      "question": "UCD90120A 最多可以控制多少路电源轨的上电/下电时序？怎样判定一路电源轨已经进入稳压状态？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ucd90120a_datasheet.pdf",
+        "pages": [
+          18
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 19,
+          "score": 0.056
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 18,
+          "score": 0.0551
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 15,
+          "score": 0.0543
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 18,
+          "score": 0.054
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 24,
+          "score": 0.0539
+        }
+      ],
+      "retrieve_ms": 62.79,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q48",
+      "category": "numeric_timing_threshold",
+      "question": "UCD90120A 在发生 Warning 告警和 Fault 故障时，PMBALERT# 引脚和 Flash 日志记录行为有何区别？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ucd90120a_datasheet.pdf",
+        "pages": [
+          25
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 25,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 37,
+          "score": 0.0571
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 23,
+          "score": 0.0568
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 42,
+          "score": 0.0554
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 46,
+          "score": 0.0522
+        }
+      ],
+      "retrieve_ms": 46.75,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q49",
+      "category": "numeric_timing_threshold",
+      "question": "UCD90120A 配置故障重启策略（Restart Up To N Times）时，单路电源轨最多支持尝试重启多少次？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ucd90120a_datasheet.pdf",
+        "pages": [
+          25
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 25,
+          "score": 0.0576
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 18,
+          "score": 0.0562
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 49,
+          "score": 0.0541
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 48,
+          "score": 0.051
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 24,
+          "score": 0.0501
+        }
+      ],
+      "retrieve_ms": 57.35,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q50",
+      "category": "numeric_timing_threshold",
+      "question": "UCD90120A 芯片共提供多少个可配置 GPIO 引脚和多少个额外 PWM/输入引脚？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ucd90120a_datasheet.pdf",
+        "pages": [
+          26
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0585
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 26,
+          "score": 0.0585
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 5,
+          "score": 0.0573
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 11,
+          "score": 0.055
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 31,
+          "score": 0.0546
+        }
+      ],
+      "retrieve_ms": 72.67,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q51",
+      "category": "numeric_timing_threshold",
+      "question": "TPS546D24A 的输入电压范围和单芯片最大连续输出电流是多少？最多支持几相堆叠？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tps546d24a_datasheet.pdf",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0586
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0572
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 14,
+          "score": 0.0279
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0266
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 1,
+          "score": 0.0256
+        }
+      ],
+      "retrieve_ms": 50.16,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q52",
+      "category": "numeric_timing_threshold",
+      "question": "LMK04828 SPI 接口支持的最高 SCLK 时钟频率是多少？回读输出有效延迟 td_V 最大为多少 ns？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_lmk04828_datasheet.pdf",
+        "pages": [
+          25
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0585
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.0465
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0422
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0389
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0292
+        }
+      ],
+      "retrieve_ms": 63.23,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q53",
+      "category": "numeric_timing_threshold",
+      "question": "TMP117 在连续转换模式 (CC Mode) 下，当 CONV[2:0]=000 且 AVG[1:0]=00 与 AVG[1:0]=11 时，转换周期分别是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tmp117_datasheet.pdf",
+        "pages": [
+          12,
+          28
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 15,
+          "score": 0.059
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 28,
+          "score": 0.0573
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 14,
+          "score": 0.055
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 12,
+          "score": 0.0542
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 12,
+          "score": 0.0523
+        }
+      ],
+      "retrieve_ms": 35.52,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q54",
+      "category": "numeric_timing_threshold",
+      "question": "TMP117 的最高测温精度是多少？工作供电电压范围是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tmp117_datasheet.pdf",
+        "pages": [
+          1,
+          5,
+          6,
+          8,
+          33,
+          40
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 11,
+          "score": 0.0562
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0547
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0502
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 22,
+          "score": 0.0497
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0491
+        }
+      ],
+      "retrieve_ms": 65.41,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 0.5
+    },
+    {
+      "id": "q55",
+      "category": "numeric_timing_threshold",
+      "question": "INA226 的最大共模母线电压量程和 ADC 分辨率分别是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ina226_datasheet.pdf",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 1,
+          "score": 0.0581
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 1,
+          "score": 0.058
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 5,
+          "score": 0.057
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 10,
+          "score": 0.0559
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 29,
+          "score": 0.0495
+        }
+      ],
+      "retrieve_ms": 79.71,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q56",
+      "category": "numeric_timing_threshold",
+      "question": "TCA9548A 支持的最高 I2C 时钟频率和供电电压范围是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_tca9548a_datasheet.pdf",
+        "pages": [
+          1,
+          6,
+          7,
+          9,
+          21,
+          22
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0454
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0429
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0391
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 26,
+          "score": 0.0284
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 13,
+          "score": 0.0283
+        }
+      ],
+      "retrieve_ms": 30.9,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q57",
+      "category": "numeric_timing_threshold",
+      "question": "DS125DF1610 支持的高速数据速率范围是多少？通道数量是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_ds125df1610_datasheet.pdf",
+        "pages": [
+          1,
+          5,
+          9,
+          10,
+          11,
+          18
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 1,
+          "score": 0.055
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 70,
+          "score": 0.0522
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 1,
+          "score": 0.0522
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 69,
+          "score": 0.0508
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 73,
+          "score": 0.0283
+        }
+      ],
+      "retrieve_ms": 57.48,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q58",
+      "category": "numeric_timing_threshold",
+      "question": "DP83867IR 支持哪三种以太网速率以及哪些 MAC 接口模式（如 RGMII/SGMII）？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ti_dp83867ir_datasheet.pdf",
+        "pages": [
+          1,
+          21,
+          37,
+          44,
+          114
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 114,
+          "score": 0.058
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 1,
+          "score": 0.0567
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 28,
+          "score": 0.0558
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 21,
+          "score": 0.0514
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 1,
+          "score": 0.0511
+        }
+      ],
+      "retrieve_ms": 53.26,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q59",
+      "category": "numeric_timing_threshold",
+      "question": "根据单板电源门限配置 pmbus_rail_thresholds.json，0V85_FPGA_CORE 的过压故障门限、欠压故障门限和过流故障门限分别是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "pmbus_rail_thresholds.json",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 3,
+          "score": 0.0564
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0333
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 2,
+          "score": 0.0322
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 24,
+          "score": 0.0311
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 31,
+          "score": 0.03
+        }
+      ],
+      "retrieve_ms": 52.63,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q60",
+      "category": "numeric_timing_threshold",
+      "question": "根据 pmbus_rail_thresholds.json，1V0_SERDES_AVCC 的标称电压、过流告警线和过流故障线分别是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "pmbus_rail_thresholds.json",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 3,
+          "score": 0.0568
+        },
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 4,
+          "score": 0.0512
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 92,
+          "score": 0.0328
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 31,
+          "score": 0.032
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 91,
+          "score": 0.0317
+        }
+      ],
+      "retrieve_ms": 68.65,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q61",
+      "category": "numeric_timing_threshold",
+      "question": "根据 pmbus_rail_thresholds.json，12V_MAIN_IN 的功率超限红线（power_over_limit_w）以及母线过压/欠压限制是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "pmbus_rail_thresholds.json",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 3,
+          "score": 0.0568
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 24,
+          "score": 0.0339
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 85,
+          "score": 0.0316
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 83,
+          "score": 0.0316
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 36,
+          "score": 0.0288
+        }
+      ],
+      "retrieve_ms": 39.67,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q62",
+      "category": "numeric_timing_threshold",
+      "question": "根据 pmbus_rail_thresholds.json，三个 TMP117 传感器 U20、U21、U22 的高温告警门限 thigh_c 分别是多少摄氏度？",
+      "unanswerable": false,
+      "expected": {
+        "file": "pmbus_rail_thresholds.json",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 4,
+          "score": 0.0767
+        },
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 3,
+          "score": 0.0519
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 11,
+          "score": 0.0426
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 4,
+          "score": 0.0399
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 5,
+          "score": 0.0236
+        }
+      ],
+      "retrieve_ms": 54.01,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q63",
+      "category": "numeric_timing_threshold",
+      "question": "在单板 Power_Sequencing 台账表中，7 路电源轨从 RAIL_1 到 RAIL_7 的 TON_DELAY_ms 依次是多少毫秒？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 3,
+          "score": 0.0652
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 19,
+          "score": 0.0427
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 24,
+          "score": 0.0409
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 18,
+          "score": 0.0406
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 23,
+          "score": 0.0405
+        }
+      ],
+      "retrieve_ms": 76.1,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q64",
+      "category": "numeric_timing_threshold",
+      "question": "在 Power_Sequencing 台账表中，RAIL_3 (0V85_FPGA_CORE) 的 PG_ON_V 和 PG_OFF_V 门限电压分别是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 3,
+          "score": 0.0652
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0545
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0493
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0427
+        },
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 3,
+          "score": 0.0417
+        }
+      ],
+      "retrieve_ms": 32.7,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q65",
+      "category": "numeric_timing_threshold",
+      "question": "根据 ECN-2026-04，10G/12.5G 背板插损通道上 DS125DF1610 的 EOM 验收红线 HEO 和 VEO 必须达到多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ECN_2026_Hardware_Errata.docx",
+        "pages": [
+          5,
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0697
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0642
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 39,
+          "score": 0.0443
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 40,
+          "score": 0.043
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 38,
+          "score": 0.0429
+        }
+      ],
+      "retrieve_ms": 31.95,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q66",
+      "category": "numeric_timing_threshold",
+      "question": "根据 ECN-2026-01，Rev.B 单板将 LMK04828 的 SPI 时钟从多少降频到了多少？半周期裕量变成多少 ns？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ECN_2026_Hardware_Errata.docx",
+        "pages": [
+          2,
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.0697
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0686
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0446
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0427
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 25,
+          "score": 0.0414
+        }
+      ],
+      "retrieve_ms": 35.04,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q67",
+      "category": "numeric_timing_threshold",
+      "question": "根据 ECN-2026-03，Rev.B 单板将 CH2 的 I2C 上拉电阻改成了多少欧姆？拉低 TCA9548A RESET 脉宽要求至少多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ECN_2026_Hardware_Errata.docx",
+        "pages": [
+          4,
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 4,
+          "score": 0.0697
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0681
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0461
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0443
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 5,
+          "score": 0.0398
+        }
+      ],
+      "retrieve_ms": 56.79,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q68",
+      "category": "numeric_timing_threshold",
+      "question": "根据 ECN-2026-02，DP83867IR 的 RGMIIDCTL (0x0086) 最终固化为什么十六进制值？对应多少 ns 延时？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ECN_2026_Hardware_Errata.docx",
+        "pages": [
+          3,
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.088
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.086
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0561
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 88,
+          "score": 0.0555
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.0525
+        }
+      ],
+      "retrieve_ms": 47.09,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q69",
+      "category": "numeric_timing_threshold",
+      "question": "根据 ECN-2026-04，U10 TPS546D24A 的 IOUT_OC_WARN_LIMIT 和 IOUT_OC_FAULT_LIMIT 分别调整到了多少安培？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ECN_2026_Hardware_Errata.docx",
+        "pages": [
+          5,
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.088
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 92,
+          "score": 0.0562
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 89,
+          "score": 0.054
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 92,
+          "score": 0.0536
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 92,
+          "score": 0.0512
+        }
+      ],
+      "retrieve_ms": 67.77,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q70",
+      "category": "numeric_timing_threshold",
+      "question": "在历史工单 INC-2026-0118 中，TMP117 的内部 EEPROM 写周期典型耗时是多少毫秒？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          12
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 12,
+          "score": 0.0697
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 11,
+          "score": 0.0588
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 19,
+          "score": 0.0406
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 18,
+          "score": 0.0396
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 30,
+          "score": 0.0371
+        }
+      ],
+      "retrieve_ms": 32.93,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q71",
+      "category": "numeric_timing_threshold",
+      "question": "在历史工单 INC-2026-0602 中，TPS546D24A 触发 CML 通讯告警是因为 PMBus 时钟超过了多少？整改后降频到了多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          15
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 15,
+          "score": 0.0697
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.064
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 125,
+          "score": 0.0384
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 133,
+          "score": 0.0377
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 120,
+          "score": 0.0373
+        }
+      ],
+      "retrieve_ms": 76.17,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q72",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "按照 Board_Bringup_and_Oncall_SOP.md，遇到 I2C NACK 风暴和 SDA 恒低死锁时的完整 3 步处置流程是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "Board_Bringup_and_Oncall_SOP.md",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 4,
+          "score": 0.0516
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 5,
+          "score": 0.0508
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0492
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 2,
+          "score": 0.0477
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0458
+        }
+      ],
+      "retrieve_ms": 45.11,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q73",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "按照值班排障 SOP，DS125DF1610 上报 CDR_LOCK_LOSS_INT 时必须遵循怎样的上游根因隔离顺序？",
+      "unanswerable": false,
+      "expected": {
+        "file": "Board_Bringup_and_Oncall_SOP.md",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 3,
+          "score": 0.088
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0604
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 58,
+          "score": 0.0543
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 23,
+          "score": 0.0537
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 8,
+          "score": 0.0529
+        }
+      ],
+      "retrieve_ms": 76.41,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q74",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "按照排障 SOP，读取 TPS546D24A STATUS_WORD 时为什么特别提醒注意 Bit 11 PGOOD 的极性？",
+      "unanswerable": false,
+      "expected": {
+        "file": "Board_Bringup_and_Oncall_SOP.md",
+        "pages": [
+          2
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 2,
+          "score": 0.0789
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0613
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0539
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 67,
+          "score": 0.0529
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 15,
+          "score": 0.0501
+        }
+      ],
+      "retrieve_ms": 44.55,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q75",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "按照排障 SOP，当 DP83867IR 出现 Link Down 且 PHYSTS Bit 7 SPEED_OPT_STATUS=1 时应重点检查什么物理原因？",
+      "unanswerable": false,
+      "expected": {
+        "file": "Board_Bringup_and_Oncall_SOP.md",
+        "pages": [
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.088
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 2,
+          "score": 0.0592
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 3,
+          "score": 0.0581
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0577
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 64,
+          "score": 0.0565
+        }
+      ],
+      "retrieve_ms": 47.68,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q76",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "产线台账 RMA-2025-104 的故障现象、确认根因及关联的 ECN 编号是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0516
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0478
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 4,
+          "score": 0.0455
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 1,
+          "score": 0.0454
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0423
+        }
+      ],
+      "retrieve_ms": 31.88,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q77",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "产线台账 RMA-2025-119 为什么会出现千兆建链但 18% RX CRC 错包？最终如何修复？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          1,
+          2,
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0498
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0339
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0331
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0331
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 28,
+          "score": 0.0309
+        }
+      ],
+      "retrieve_ms": 61.5,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q78",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "产线台账 RMA-2026-008 中，BMC I2C 总线锁死的真正元凶芯片和修复措施是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0501
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0396
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 9,
+          "score": 0.0339
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 4,
+          "score": 0.0336
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 4,
+          "score": 0.0333
+        }
+      ],
+      "retrieve_ms": 33.94,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q79",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "产线台账 RMA-2026-021 中，10G 光口通道在 65C 高温箱失锁，调优 CTLE+DFE 后 VEO 从多少提升到了多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0487
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0344
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 39,
+          "score": 0.0326
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 43,
+          "score": 0.0323
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 57,
+          "score": 0.031
+        }
+      ],
+      "retrieve_ms": 41.4,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q80",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "在 Alarm_Codes 告警码表中，ALM-PWR-001 和 ALM-PWR-003 分别对应哪个器件与什么自动恢复动作？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0516
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0508
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 8,
+          "score": 0.0268
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0227
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0214
+        }
+      ],
+      "retrieve_ms": 54.11,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q81",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "在 Alarm_Codes 告警码表中，ALM-ETH-002 的触发条件和首要检查寄存器是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0516
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0504
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 10,
+          "score": 0.0323
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0315
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 3,
+          "score": 0.0306
+        }
+      ],
+      "retrieve_ms": 34.34,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q82",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-0101 中单板冷启动卡死的根本物理原因是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0516
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0486
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 2,
+          "score": 0.0485
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0481
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 4,
+          "score": 0.0475
+        }
+      ],
+      "retrieve_ms": 49.74,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q83",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-0405 中 LMX2594 频偏 120MHz 且 R110 回读 0b11 的根因是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 4,
+          "score": 0.088
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.0609
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0601
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0572
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 8,
+          "score": 0.0572
+        }
+      ],
+      "retrieve_ms": 62.82,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q84",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-0611 中千兆口降速到 100Mbps 的真正故障点在哪里？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          6
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0516
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0504
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 4,
+          "score": 0.0429
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 11,
+          "score": 0.0414
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 27,
+          "score": 0.0328
+        }
+      ],
+      "retrieve_ms": 33.54,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q85",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-0816 中全部 16 路 Retimer 同时失锁的真正根因是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          8
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 8,
+          "score": 0.0516
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.0496
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0496
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0471
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 4,
+          "score": 0.047
+        }
+      ],
+      "retrieve_ms": 44.31,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q86",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-1012 中 INA226 读到 06h=0x8018 触发告警的根因和改进措施是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          10
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 10,
+          "score": 0.088
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 6,
+          "score": 0.0574
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0568
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 11,
+          "score": 0.0539
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 11,
+          "score": 0.0535
+        }
+      ],
+      "retrieve_ms": 47.0,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q87",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-1109 中 FPGA 热点飙升到 91.4C 触发 TMP117 告警 01h=0xA220，如何彻底解决的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          11
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 11,
+          "score": 0.088
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 12,
+          "score": 0.0842
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0597
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0593
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 2,
+          "score": 0.0591
+        }
+      ],
+      "retrieve_ms": 33.97,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q88",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2026-0225 中为什么向 LMK04828 寄存器 0x100 写入全部失效？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          13
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 13,
+          "score": 0.088
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 8,
+          "score": 0.0828
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0736
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.073
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 12,
+          "score": 0.0578
+        }
+      ],
+      "retrieve_ms": 71.89,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q89",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2026-0410 中 FPGA 回退到 Golden 镜像（0x00A0）后如何整改的？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          14
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 14,
+          "score": 0.0652
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 2,
+          "score": 0.0617
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0614
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 11,
+          "score": 0.0577
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0573
+        }
+      ],
+      "retrieve_ms": 42.93,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q90",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "历史工单 INC-2025-0322 中背板 10MHz 拔出后出现 JESD204B 帧错位，0x184 读回什么值？根因是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "historical_postmortem_cases.txt",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.0652
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 4,
+          "score": 0.0615
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 7,
+          "score": 0.0606
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 2,
+          "score": 0.0577
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0558
+        }
+      ],
+      "retrieve_ms": 49.83,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q91",
+      "category": "ecn_errata_sop_postmortem",
+      "question": "ECN-2026-01 为什么在 PLL 锁定稳态下禁止周期性轮询无关 SPI 寄存器？",
+      "unanswerable": false,
+      "expected": {
+        "file": "ECN_2026_Hardware_Errata.docx",
+        "pages": [
+          2
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.0516
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0504
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0464
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0433
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 4,
+          "score": 0.0431
+        }
+      ],
+      "retrieve_ms": 33.46,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q92",
+      "category": "cross_format_multi_hop",
+      "question": "在单板 BOM 与地址分配表 (carrier_board_bom_and_bus_map.csv) 中，U20 (TMP117) 挂在 TCA9548A 的哪条通道？7-bit 地址是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0761
+        },
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.076
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 5,
+          "score": 0.0681
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 21,
+          "score": 0.0397
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0396
+        }
+      ],
+      "retrieve_ms": 36.64,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q93",
+      "category": "cross_format_multi_hop",
+      "question": "在 BOM 与总线地址表中，U8 (UCD90120A)、U10 (TPS546D24A) 和 U11 (TPS546D24A) 的 PMBus 地址及所属 TCA9548A 通道分别是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0703
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.042
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 39,
+          "score": 0.0395
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 1,
+          "score": 0.039
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 12,
+          "score": 0.0379
+        }
+      ],
+      "retrieve_ms": 36.3,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q94",
+      "category": "cross_format_multi_hop",
+      "question": "单板上的 16 通道 Retimer DS125DF1610 位号是什么？控制总线地址、TCA9548A 通道和供电轨分别是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0749
+        },
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0707
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0417
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 1,
+          "score": 0.0414
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 69,
+          "score": 0.0399
+        }
+      ],
+      "retrieve_ms": 81.67,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q95",
+      "category": "cross_format_multi_hop",
+      "question": "两颗电流监控芯片 INA226 (U18 与 U19) 分别监控哪两条电源轨？采样电阻阻值与 I2C 地址各是多少？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 29,
+          "score": 0.0581
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 1,
+          "score": 0.058
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0514
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 10,
+          "score": 0.0511
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0501
+        }
+      ],
+      "retrieve_ms": 37.04,
+      "doc_hit": false,
+      "page_hit": false,
+      "mrr": 0.0
+    },
+    {
+      "id": "q96",
+      "category": "cross_format_multi_hop",
+      "question": "管理网口 PHY 芯片 DP83867IR 在单板上的位号、MDIO PHY 地址和供电轨分别是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0755
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 3,
+          "score": 0.0737
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 5,
+          "score": 0.0521
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 4,
+          "score": 0.049
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 32,
+          "score": 0.0437
+        }
+      ],
+      "retrieve_ms": 51.88,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q97",
+      "category": "cross_format_multi_hop",
+      "question": "根据单板拓扑文件 carrier_board_topology.yaml，LMK04828 (U5) 的时钟输出分别扇出给哪三颗下游器件及其频率？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_topology.yaml",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 4,
+          "score": 0.0767
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 3,
+          "score": 0.0754
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 5,
+          "score": 0.0546
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.043
+        },
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0423
+        }
+      ],
+      "retrieve_ms": 78.56,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q98",
+      "category": "cross_format_multi_hop",
+      "question": "根据 carrier_board_topology.yaml 的 i2c_mux_tree，TCA9548A 的 CH0 到 CH4 五条通道分别挂载了哪些子系统器件？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_topology.yaml",
+        "pages": [
+          5
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 5,
+          "score": 0.0767
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 3,
+          "score": 0.0749
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 4,
+          "score": 0.0542
+        },
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0439
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 9,
+          "score": 0.0416
+        }
+      ],
+      "retrieve_ms": 33.1,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q99",
+      "category": "cross_format_multi_hop",
+      "question": "根据 carrier_board_topology.yaml，0V85_FPGA_CORE 电源轨由谁控制、由谁做辅助电流监控、以及它的后续上电依赖轨是哪两条？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_topology.yaml",
+        "pages": [
+          3
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 3,
+          "score": 0.0342
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0339
+        },
+        {
+          "file": "ti_ucd90120a_datasheet.pdf",
+          "page": 18,
+          "score": 0.0321
+        },
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0305
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 2,
+          "score": 0.0302
+        }
+      ],
+      "retrieve_ms": 42.02,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q100",
+      "category": "cross_format_multi_hop",
+      "question": "根据 carrier_board_topology.yaml，LMK04828 的 CLKin0 和 CLKin1 分别接入什么频率的参考源？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_topology.yaml",
+        "pages": [
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 76,
+          "score": 0.0543
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 31,
+          "score": 0.0542
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 111,
+          "score": 0.0533
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 100,
+          "score": 0.0531
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 76,
+          "score": 0.0508
+        }
+      ],
+      "retrieve_ms": 57.29,
+      "doc_hit": false,
+      "page_hit": false,
+      "mrr": 0.0
+    },
+    {
+      "id": "q101",
+      "category": "cross_format_multi_hop",
+      "question": "单板上三颗 TMP117 温度传感器 U20、U21、U22 中，哪一颗单独挂在 TCA9548A 的 CH4 通道上？它的地址和用途是什么？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0655
+        },
+        {
+          "file": "pmbus_rail_thresholds.json",
+          "page": 4,
+          "score": 0.0458
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 4,
+          "score": 0.0431
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 5,
+          "score": 0.0409
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0403
+        }
+      ],
+      "retrieve_ms": 36.22,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q102",
+      "category": "cross_format_multi_hop",
+      "question": "单板上的 LMK04828 (U5) 与 LMX2594 (U6) 分别挂在哪个 SPI 片选上？共同使用哪一条供电轨？",
+      "unanswerable": false,
+      "expected": {
+        "file": "carrier_board_bom_and_bus_map.csv",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0767
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 3,
+          "score": 0.0707
+        },
+        {
+          "file": "carrier_board_topology.yaml",
+          "page": 4,
+          "score": 0.0395
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 61,
+          "score": 0.0369
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.035
+        }
+      ],
+      "retrieve_ms": 59.88,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q103",
+      "category": "cross_format_multi_hop",
+      "question": "在 Register_QuickRef 速查表中，LMK04828 的 SPI_LOCK、TPS546D24A 的 STATUS_WORD 和 TMP117 的 CONFIGURATION 的位宽分别是多少 bit？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0548
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 107,
+          "score": 0.0507
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 67,
+          "score": 0.0498
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0491
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 99,
+          "score": 0.048
+        }
+      ],
+      "retrieve_ms": 48.71,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q104",
+      "category": "cross_format_multi_hop",
+      "question": "根据 Alarm_Codes 告警码表，ALM-FPGA-001 触发时首要检查哪两个位域？建议排查哪两个硬件方向？",
+      "unanswerable": false,
+      "expected": {
+        "file": "board_register_and_alarm_matrix.xlsx",
+        "pages": [
+          1
+        ]
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0512
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0512
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 10,
+          "score": 0.0292
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.0268
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 3,
+          "score": 0.0246
+        }
+      ],
+      "retrieve_ms": 34.14,
+      "doc_hit": true,
+      "page_hit": true,
+      "mrr": 1.0
+    },
+    {
+      "id": "q105",
+      "category": "unanswerable",
+      "question": "TMP117 的 RGMII 延时控制寄存器 0x0086 应该配置成什么值？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0432
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0382
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0338
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0328
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0323
+        }
+      ],
+      "retrieve_ms": 50.8
+    },
+    {
+      "id": "q106",
+      "category": "unanswerable",
+      "question": "TPS546D24A 内部的 100G 以太网 MAC 环回测试寄存器地址是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 6,
+          "score": 0.033
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.0322
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 114,
+          "score": 0.0252
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 115,
+          "score": 0.0247
+        },
+        {
+          "file": "ti_dp83867ir_datasheet.pdf",
+          "page": 1,
+          "score": 0.0246
+        }
+      ],
+      "retrieve_ms": 54.46
+    },
+    {
+      "id": "q107",
+      "category": "unanswerable",
+      "question": "TCA9548A 支持的最大 DDR5 内存频率是多少 MT/s？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 13,
+          "score": 0.0515
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 8,
+          "score": 0.0453
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0297
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0292
+        },
+        {
+          "file": "ti_tca9548a_datasheet.pdf",
+          "page": 4,
+          "score": 0.0288
+        }
+      ],
+      "retrieve_ms": 28.51
+    },
+    {
+      "id": "q108",
+      "category": "unanswerable",
+      "question": "INA226 内部集成的蓝牙 BLE 5.3 射频发射功率寄存器地址是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 26,
+          "score": 0.0595
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0567
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 15,
+          "score": 0.0553
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 22,
+          "score": 0.0518
+        },
+        {
+          "file": "ti_ina226_datasheet.pdf",
+          "page": 16,
+          "score": 0.0302
+        }
+      ],
+      "retrieve_ms": 71.15
+    },
+    {
+      "id": "q109",
+      "category": "unanswerable",
+      "question": "DP83867IR 的 PMBus STATUS_WORD (79h) 过流保护门限是多少安培？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 2,
+          "score": 0.0405
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0389
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 1,
+          "score": 0.0348
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 91,
+          "score": 0.031
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 92,
+          "score": 0.0308
+        }
+      ],
+      "retrieve_ms": 76.77
+    },
+    {
+      "id": "q110",
+      "category": "unanswerable",
+      "question": "DS125DF1610 内置的 AES-256 比特流解密密钥 eFUSE 烧录地址是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 15,
+          "score": 0.0302
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 52,
+          "score": 0.0283
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 37,
+          "score": 0.0279
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 68,
+          "score": 0.0274
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 43,
+          "score": 0.027
+        }
+      ],
+      "retrieve_ms": 74.47
+    },
+    {
+      "id": "q111",
+      "category": "unanswerable",
+      "question": "UCD90120A 支持多少路 PCIe Gen6 通道的均衡参数自动调优？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0334
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 14,
+          "score": 0.0262
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 1,
+          "score": 0.0254
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 15,
+          "score": 0.0254
+        },
+        {
+          "file": "ti_ds125df1610_datasheet.pdf",
+          "page": 18,
+          "score": 0.0241
+        }
+      ],
+      "retrieve_ms": 47.22
+    },
+    {
+      "id": "q112",
+      "category": "unanswerable",
+      "question": "ADI AD9528 时钟芯片的寄存器 0x0508 复位默认值是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.0426
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0387
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0357
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.0347
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0336
+        }
+      ],
+      "retrieve_ms": 60.11
+    },
+    {
+      "id": "q113",
+      "category": "unanswerable",
+      "question": "Xilinx Versal ACAP 芯片的 PMC 启动错误码 0x305 代表什么含义？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 4,
+          "score": 0.0396
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0381
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.0349
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0319
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.027
+        }
+      ],
+      "retrieve_ms": 60.78
+    },
+    {
+      "id": "q114",
+      "category": "unanswerable",
+      "question": "ECN-2026-09 中关于单板 Rev.C 更换液冷冷板的具体水压门限是多少 kPa？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 5,
+          "score": 0.0508
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 6,
+          "score": 0.0501
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 1,
+          "score": 0.027
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 2,
+          "score": 0.0254
+        },
+        {
+          "file": "ECN_2026_Hardware_Errata.docx",
+          "page": 3,
+          "score": 0.025
+        }
+      ],
+      "retrieve_ms": 78.75
+    },
+    {
+      "id": "q115",
+      "category": "unanswerable",
+      "question": "产线台账 RMA-2026-099 对应的光模块供应商批次号是什么？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 4,
+          "score": 0.0516
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0242
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 2,
+          "score": 0.0234
+        },
+        {
+          "file": "board_register_and_alarm_matrix.xlsx",
+          "page": 3,
+          "score": 0.0231
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 12,
+          "score": 0.0177
+        }
+      ],
+      "retrieve_ms": 33.38
+    },
+    {
+      "id": "q116",
+      "category": "unanswerable",
+      "question": "单板 BOM 中 U99 (STM32H743) 的 CAN-FD 终端电阻阻值是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0475
+        },
+        {
+          "file": "Board_Bringup_and_Oncall_SOP.md",
+          "page": 1,
+          "score": 0.0336
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 1,
+          "score": 0.0303
+        },
+        {
+          "file": "carrier_board_bom_and_bus_map.csv",
+          "page": 1,
+          "score": 0.0288
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 1,
+          "score": 0.0282
+        }
+      ],
+      "retrieve_ms": 56.63
+    },
+    {
+      "id": "q117",
+      "category": "unanswerable",
+      "question": "历史工单 INC-2026-9999 中机柜 UPS 电池切换失败的根因是什么？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 3,
+          "score": 0.0512
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 2,
+          "score": 0.0492
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 12,
+          "score": 0.0486
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 5,
+          "score": 0.0477
+        },
+        {
+          "file": "historical_postmortem_cases.txt",
+          "page": 14,
+          "score": 0.047
+        }
+      ],
+      "retrieve_ms": 29.34
+    },
+    {
+      "id": "q118",
+      "category": "unanswerable",
+      "question": "TPS546D24A 寄存器 0xFF 的出厂加密校验种子是什么？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 57,
+          "score": 0.0634
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 90,
+          "score": 0.0467
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 55,
+          "score": 0.046
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 89,
+          "score": 0.0453
+        },
+        {
+          "file": "ti_tps546d24a_datasheet.pdf",
+          "page": 54,
+          "score": 0.0446
+        }
+      ],
+      "retrieve_ms": 63.0
+    },
+    {
+      "id": "q119",
+      "category": "unanswerable",
+      "question": "LMK04828 内部集成的 USB 3.2 Type-C PD 协议控制器地址是多少？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 98,
+          "score": 0.0528
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 116,
+          "score": 0.0503
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 40,
+          "score": 0.0302
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 72,
+          "score": 0.0297
+        },
+        {
+          "file": "ti_lmk04828_datasheet.pdf",
+          "page": 115,
+          "score": 0.0292
+        }
+      ],
+      "retrieve_ms": 61.9
+    },
+    {
+      "id": "q120",
+      "category": "unanswerable",
+      "question": "TMP117 的 1000BASE-T 电缆诊断 TDR 寄存器位于哪个地址？",
+      "unanswerable": true,
+      "expected": {
+        "file": "",
+        "pages": []
+      },
+      "retrieved": [
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0283
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 33,
+          "score": 0.0266
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0262
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 9,
+          "score": 0.0258
+        },
+        {
+          "file": "ti_tmp117_datasheet.pdf",
+          "page": 1,
+          "score": 0.0254
+        }
+      ],
+      "retrieve_ms": 30.38
+    }
+  ]
+}

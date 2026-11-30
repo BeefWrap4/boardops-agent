@@ -1,0 +1,29 @@
+[INC-2025-0101] 子系统: power | 器件: UCD90120A (U8) | 现象: 单板冷启动卡死，PMBALERT# 拉低，3V3_CLK_PLL 与 2V5_ETH_PHY 均无输出。根因: RAIL_3 (0V85_FPGA_CORE) 上电 10ms 后电压停在 0.72V 未越过 POWER_GOOD_ON (0.80V)，UCD90120A 触发 TOFF_DELAY 级联关断后续轨。处置: 查出 U10 输出陶瓷电容微裂纹漏电，更换电容后正常。
+
+[INC-2025-0214] 子系统: power | 器件: TPS546D24A (U10, 0x24) | 现象: FPGA 高负载跑满时整板突然复位，STATUS_WORD=0xC850 (VOUT=1, IOUT=1, PGOOD=1, IOUT_OC=1)。根因: 负载瞬态尖峰超过旧门限 35A 触发 IOUT_OC_FAULT 锁存关断。处置: 按 ECN-2026-04 调高 IOUT_OC_FAULT_LIMIT 至 42A 并增加输出端 Bulk 电容。
+
+[INC-2025-0322] 子系统: clock | 器件: LMK04828 (U5) | 现象: 背板 10MHz 参考时钟拔出后，PLL1 失锁但业务短时保持后出现 JESD204B 帧错位。根因: 0x184=0x09 (RB_CLKin0_SEL=1, RB_CLKin0_LOS=1)，器件进入 Holdover 后未启用 CLKin1 自动切换 (CLKin_SEL_MODE 配置为手动)。处置: 启用自动无缝切换至 CLKin1 本地温补晶振。
+
+[INC-2025-0405] 子系统: clock | 器件: LMX2594 (U6) | 现象: 射频本振输出频偏 120MHz，R110 读回 rb_LD_VTUNE=0b11 (Vtune 顶高轨)。根因: 驱动切频后漏写了 R0 的 FCAL_EN=1 触发 VCO 自动校准。处置: 补齐切频后写 R0 FCAL_EN=1 流程，锁定时间 < 100us。
+
+[INC-2025-0519] 子系统: network | 器件: DP83867IR (U15) | 现象: 管理口协商到 1000Mbps Full Duplex (PHYSTS=0xBC02)，但 ping 丢包率 20% 且 MAC 侧大量 FCS CRC 错包。根因: RGMIIDCTL (0x0086) 被误写为 0x0000 导致 RX 时钟采在数据跳变沿。处置: 按 ECN-2026-02 固化 0x0086=0x0077 (2.00ns TX/RX 延时)，丢包归零。
+
+[INC-2025-0611] 子系统: network | 器件: DP83867IR (U15) | 现象: 千兆光转电口频繁 Link Flap，PHYSTS Bit7 SPEED_OPT_STATUS=1，最终降速为 100Mbps。根因: 网线水晶头第 7/8 芯（D 线对）接触不良，PHY 触发 Speed Optimization 降速容错。处置: 更换网线后恢复 1000Mbps。
+
+[INC-2025-0728] 子系统: serdes | 器件: DS125DF1610 (U16, 0x18 CH1) | 现象: 10G 通道 4 周期性上报 CDR_LOCK_LOSS_INT (ChReg 0x01=0xA0)，但上游 LMK04828 锁定稳定。根因: 读取 EOM 发现 HEO=0.22 UI、VEO=85 mV 眼图严重闭合，系背板插损过大且 CTLE 增益不足。处置: 开启自适应 CTLE+DFE 后 VEO 提升至 245 mV。
+
+[INC-2025-0816] 子系统: serdes | 器件: DS125DF1610 (U16) + LMK04828 (U5) | 现象: 全部 16 路 Retimer 同时报 CDR_LOCK_LOSS_INT，且 FPGA GT 收发器失锁。根因: 上游 LMK04828 的 156.25MHz 参考时钟输出关闭（3V3_CLK_PLL 电源瞬跌引起 PLL2 失锁）。处置: 修复 3V3_CLK_PLL 供电后 16 路链路同步恢复。
+
+[INC-2025-0903] 子系统: i2c_sensor | 器件: TCA9548A (U12, 0x70) | 现象: BMC 监控线程同时报 U8/U10/U18/U20 全部 I2C_NACK，总线 SDA 恒低。根因: CH2 上 TMP117 (U20, 0x48) 静电冲击死锁拉低 SDA，经 TCA9548A 传导至主 I2C0。处置: 拉低 TCA9548A RESET 10us 释放主总线，逐通道隔离定位到 CH2。
+
+[INC-2025-1012] 子系统: i2c_sensor | 器件: INA226 (U18, 0x40 CH3) | 现象: 上电瞬间触发 Alert 中断，读 Mask/Enable (06h)=0x8018 (SOL=1, AFF=1, CVRF=1)。根因: 热插拔浪涌使 2mOhm 采样电阻两端电压短暂超过设定门限且启用了 Alert Latch (LEN=1)。处置: 适当放宽转换平均次数 AVG=16 并检查热插拔缓启电容。
+
+[INC-2025-1109] 子系统: i2c_sensor | 器件: TMP117 (U20, 0x48 CH2) | 现象: 系统满载运行 20 分钟后触发高温降频，Config (01h)=0xA220 (HIGH_Alert=1, Data_Ready=1)，实测 FPGA 热点 91.4C。根因: 散热片硅脂涂覆不均导致热阻升高。处置: 重新涂覆导热硅脂后热点降至 68C。
+
+[INC-2026-0118] 子系统: i2c_sensor | 器件: TMP117 (U21, 0x49 CH2) | 现象: 产线烧录 EEPROM 温度偏移量后立刻读取温度返回错误旧值。根因: 未等待 Config (01h) Bit12 EEPROM_Busy 清零（EEPROM 写周期约 7ms）。处置: 驱动增加轮询 EEPROM_Busy==0 后再继续读写。
+
+[INC-2026-0225] 子系统: clock | 器件: LMK04828 (U5) | 现象: 试图解锁并写入寄存器 0x100 时写入完全无效。根因: SPI_LOCK (0x1FFD-0x1FFF) 处于锁定状态，且驱动逆序写入 0x1FFF->0x1FFD。处置: 严格按 0x1FFD -> 0x1FFE -> 0x1FFF 顺序写入解锁序列（且禁止尝试回读）。
+
+[INC-2026-0410] 子系统: fpga | 器件: FPGA_KINTEX7 (U1) | 现象: 单板偶发自动回退到 Golden 镜像，FPGA_STATUS=0x00A0 (CRC_ERROR=1, FALLBACK_ACTIVE=1)。根因: 0V85_FPGA_CORE 纹波过大叠加 QSPI Flash 66MHz 时钟毛刺导致加载比特流校验失败。处置: 降低配置时钟至 33MHz 并整改去耦电容。
+
+[INC-2026-0602] 子系统: power | 器件: TPS546D24A (U11, 0x25) | 现象: 1V0_SERDES_AVCC 正常输出，但 STATUS_WORD 持续报告 Bit 7 BUSY 与 Bit 0 NONE_OF_ABOVE。根因: 上一次 PMBus 写命令速率超过 400kHz 引发通讯告警 CML 锁存。处置: 按手册 P.108 写 0180h 至 STATUS_WORD 或发送 CLEAR_FAULTS 清除，并将 PMBus 降频至 100kHz。

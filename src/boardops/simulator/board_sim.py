@@ -447,7 +447,7 @@ def build_builtin_scenarios() -> dict[str, BoardScenario]:
         ),
     ]
 
-    return {
+    scenarios: dict[str, BoardScenario] = {
         "pll_unlock_cascade": BoardScenario(
             scenario_id="pll_unlock_cascade",
             title="PLL 参考时钟丢失引发 FPGA 启动超时与 SerDes 失锁级联故障",
@@ -561,3 +561,9 @@ def build_builtin_scenarios() -> dict[str, BoardScenario]:
             events=s10_events,
         ),
     }
+
+    # 合并 v2.0 扩展的 20 组企业级多子系统 Hold-out 故障场景（Set B，总计 30 组）
+    from boardops.simulator.board_sim_v2 import build_v2_enterprise_scenarios
+
+    scenarios.update(build_v2_enterprise_scenarios())
+    return scenarios

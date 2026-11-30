@@ -19,9 +19,17 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchAny,
+    MatchValue,
+    PointStruct,
+    VectorParams,
+)
 from rank_bm25 import BM25Okapi
 
 from boardops.config import Settings, get_settings
@@ -34,6 +42,12 @@ from boardops.rag.baseline import (
     RagAnswer,
     RetrievedChunk,
     create_qdrant_client,
+)
+from boardops.rag.index_manifest import IndexManifestStore
+from boardops.rag.multi_format_parser import (
+    KNOWN_CHIPS_SUBSYSTEM,
+    discover_knowledge_files,
+    parse_file_to_chunks,
 )
 from boardops.rag.parser import StructuredChunk, chunk_structured_page, parse_pdf_structured
 
@@ -59,16 +73,91 @@ HARDWARE_BILINGUAL_GLOSSARY: dict[str, str] = {
     "掉电": "POWERDOWN",
     "控制位": "register field bit description",
     "位域": "bit field description register table",
-    "上电": "power-up sequence",
-    "电源": "power supply VCC LDO",
+    "上电": "power-up sequence TON_DELAY POWER_GOOD_ON",
+    "电源": "power supply VCC LDO PMBus VOUT",
+    "电源时序": "sequencing UCD90120A TON_DELAY TOFF_DELAY POWER_GOOD",
+    "过流": "overcurrent IOUT_OC_FAULT STATUS_IOUT shunt",
+    "欠压": "undervoltage VOUT_UV_FAULT BUL STATUS_VOUT",
+    "过压": "overvoltage VOUT_OV_FAULT BOL",
+    "以太网": "Ethernet PHY DP83867IR RGMII MDIO BMSR PHYSTS",
+    "千兆": "1000Mbps 1000BASE-T RGMII",
+    "延时": "delay RGMIIDCTL RGMIICTL 0x0086",
+    "丢包": "CRC FCS RGMII delay error",
+    "眼图": "EOM HEO VEO eye opening monitor 0x27 0x28",
+    "均衡": "CTLE DFE boost equalizer DS125DF1610",
+    "总线死锁": "SDA stuck low I2C RESET TCA9548A NACK",
+    "多路复用": "I2C switch channel TCA9548A Control Register",
+    "温度": "temperature TMP117 THigh TLow HIGH_Alert",
+    "电流": "current shunt INA226 Calibration Mask/Enable",
+    "功率": "power POL INA226 03h",
+    "勘误": "ECN errata rework Rev.B",
+    "变更": "ECN rework hardware change",
+    "共模": "common-mode bus voltage features",
+    "分辨率": "16-bit ADC resolution features",
+    "堆叠": "stackable 4x phased buck",
+    "位号": "RefDes BOM carrier_board_bom",
+    "片选": "SPI0_CS0 SPI0_CS1 Control_Bus",
+    "供电轨": "Power_Rail power_tree",
+    "生效": "stop condition becomes active",
 }
 
+# 多源文档意图软路由关键词表（零延迟启发式软加权，解决大体积 PDF 淹没小体积 BOM 表及中文 SOP 抢排英文手册问题）
+DOC_INTENT_RULES: list[tuple[tuple[str, ...], tuple[str, ...], float]] = [
+    (("bom", "位号", "片选", "地址表", "挂在", "供电轨", "总线地址"), ("csv", "yaml"), 1.65),
+    (("拓扑", "扇出", "i2c_mux_tree", "power_tree", "clock_tree"), ("yaml",), 1.65),
+    (("pmbus_rail_thresholds", "门限配置", "thigh_c", "power_over_limit_w"), ("json",), 1.65),
+    (("ecn", "勘误", "rev.b", "整改"), ("docx",), 1.50),
+    (("sop", "排障", "处置流程", "值班"), ("markdown",), 1.50),
+    (("工单", "inc-", "历史"), ("log_txt",), 1.50),
+    (("rma-", "台账", "告警码表", "速查表", "power_sequencing"), ("excel",), 1.50),
+]
+
+
+def _infer_query_chips(question: str) -> set[str]:
+    """抽取查询中显式点名的芯片型号，用于抑制跨芯片词法干扰（如问 TPS546D24A 时排除 INA226）。"""
+    up = question.upper()
+    found: set[str] = set()
+    for chip in KNOWN_CHIPS_SUBSYSTEM:
+        if chip in up and chip != "FPGA":
+            found.add("DP83867IR" if chip == "DP83867" else chip)
+    return found
+
+
+def _compute_multisource_boost(question: str, doc: dict[str, Any]) -> float:
+    """计算 V2.1 多源异构软路由权重：兼顾芯片实体一致性和文档类型意图，不硬过滤以保留召回安全网。"""
+    low_q = question.lower()
+    doc_type = str(doc.get("doc_type", "datasheet_pdf"))
+    doc_chips = {str(c).upper() for c in (doc.get("chip_models") or [])}
+    q_chips = _infer_query_chips(question)
+
+    mult = 1.0
+
+    # 1. 芯片实体对齐加权：问特定芯片时，同芯片文档提权，不同单芯片手册温和降权
+    if q_chips:
+        if doc_chips & q_chips:
+            mult *= 1.35
+        elif doc_type == "datasheet_pdf" and doc_chips and not (doc_chips & q_chips):
+            mult *= 0.60
+
+    # 2. 文档格式意图软路由：命中明确业务文档关键词则提权对应格式；纯芯片规格问法适度提权原厂 PDF
+    matched_non_pdf_intent = False
+    for keywords, target_types, boost in DOC_INTENT_RULES:
+        if any(kw in low_q for kw in keywords):
+            matched_non_pdf_intent = True
+            if doc_type in target_types:
+                mult *= boost
+    if not matched_non_pdf_intent and q_chips and doc_type == "datasheet_pdf":
+        mult *= 1.28
+
+    return mult
+
 HEX_RE = re.compile(r"0x[0-9a-f]+")
+HEX_SUFFIX_TOKEN_RE = re.compile(r"\b([0-9a-f]{2,4})h\b")
 REG_RE = re.compile(r"\br\d{1,3}(?:\[\d+(?::\d+)?\])?\b")
 ASCII_WORD_RE = re.compile(r"[a-z0-9_]+")
 CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]+")
 QUERY_HAS_EXACT_REG_RE = re.compile(
-    r"(?:0x[0-9A-Fa-f]{2,4}|\bR\d{1,3}\b|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b)"
+    r"(?:0x[0-9A-Fa-f]{2,4}|\b[0-9A-Fa-f]{2,4}h\b|\bR\d{1,3}\b|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b)"
 )
 
 
@@ -107,12 +196,20 @@ def hardware_tokenize(text: str) -> list[str]:
     low = text.lower()
     tokens: list[str] = []
 
-    # 1. 精确十六进制地址（加权写入两次提升稀疏匹配权重）
+    # 1. 精确十六进制地址（同时兼容 0x79 与 TI 手册的 79h 后缀写法）
     for hx in HEX_RE.findall(low):
         tokens.append(hx)
-        norm_hx = f"0x{int(hx, 16):x}"
+        val = int(hx, 16)
+        norm_hx = f"0x{val:x}"
         if norm_hx != hx:
             tokens.append(norm_hx)
+        tokens.append(f"{val:02x}h")
+
+    for h_suf in HEX_SUFFIX_TOKEN_RE.findall(low):
+        val = int(h_suf, 16)
+        tokens.append(f"{h_suf}h")
+        tokens.append(f"0x{val:x}")
+        tokens.append(f"0x{val:02x}")
 
     # 2. 精确 R 编号寄存器（如 r0、r59、r105[1:0]）
     for reg in REG_RE.findall(low):
@@ -166,28 +263,52 @@ class HardwareBM25Index:
         self._by_id: dict[str, dict[str, Any]] = {}
         self._bm25: BM25Okapi | None = None
 
-    def build(self, chunks: list[StructuredChunk]) -> None:
-        """基于结构化子块构建内存 BM25 索引，并可选落盘保存。"""
-        self._docs = [
-            {
-                "chunk_id": c.chunk_id,
-                "source_file": c.source_file,
-                "page": c.page,
-                "section_title": c.section_title,
-                "registers": c.registers,
-                "has_table": c.has_table,
-                "child_text": c.child_text,
-                "parent_text": c.parent_text,
-            }
-            for c in chunks
-        ]
-        self._rebuild_runtime()
+    @staticmethod
+    def _chunk_to_doc(c: StructuredChunk) -> dict[str, Any]:
+        return {
+            "chunk_id": c.chunk_id,
+            "source_file": c.source_file,
+            "page": c.page,
+            "section_title": c.section_title,
+            "registers": c.registers,
+            "has_table": c.has_table,
+            "doc_type": c.doc_type,
+            "subsystem": c.subsystem,
+            "chip_models": c.chip_models,
+            "source_locator": c.source_locator or f"P.{c.page}",
+            "child_text": c.child_text,
+            "parent_text": c.parent_text,
+        }
+
+    def save(self) -> None:
         if self.index_path is not None:
             self.index_path.parent.mkdir(parents=True, exist_ok=True)
             self.index_path.write_text(
                 json.dumps(self._docs, ensure_ascii=False),
                 encoding="utf-8",
             )
+
+    def build(self, chunks: list[StructuredChunk]) -> None:
+        """基于结构化子块构建内存 BM25 索引，并可选落盘保存。"""
+        self._docs = [self._chunk_to_doc(c) for c in chunks]
+        self._rebuild_runtime()
+        self.save()
+
+    def delete_source(self, source_file: str) -> int:
+        """增量删除指定源文件的全部 BM25 切片，返回删除数。"""
+        before = len(self._docs)
+        self._docs = [d for d in self._docs if d.get("source_file") != source_file]
+        return before - len(self._docs)
+
+    def upsert_source_chunks(self, source_file: str, chunks: list[StructuredChunk]) -> None:
+        """增量替换指定源文件的 BM25 切片（不触发磁盘写入，由外层统一 rebuild + save）。"""
+        self._docs = [d for d in self._docs if d.get("source_file") != source_file]
+        self._docs.extend(self._chunk_to_doc(c) for c in chunks)
+
+    def finalize_incremental(self) -> None:
+        """增量增删完成后统一重建内存 BM25 矩阵并持久化。"""
+        self._rebuild_runtime()
+        self.save()
 
     def load(self) -> None:
         """从磁盘加载已保存的 BM25 语料索引（毫秒级加载）。"""
@@ -197,6 +318,15 @@ class HardwareBM25Index:
             )
         self._docs = json.loads(self.index_path.read_text(encoding="utf-8"))
         self._rebuild_runtime()
+
+    def load_if_exists(self) -> None:
+        """增量同步前加载已有索引；若尚未建库则初始化为空列表。"""
+        if self.index_path is not None and self.index_path.exists():
+            self.load()
+        else:
+            self._docs = []
+            self._by_id = {}
+            self._bm25 = None
 
     def _rebuild_runtime(self) -> None:
         self._by_id = {d["chunk_id"]: d for d in self._docs}
@@ -211,8 +341,16 @@ class HardwareBM25Index:
         self.ensure_loaded()
         return self._by_id.get(chunk_id)
 
-    def search(self, query: str, *, top_n: int = 25) -> list[tuple[str, float]]:
-        """执行 BM25 稀疏检索，返回 [(chunk_id, bm25_score), ...]。"""
+    def search(
+        self,
+        query: str,
+        *,
+        top_n: int = 25,
+        doc_types: list[str] | None = None,
+        subsystems: list[str] | None = None,
+        chip_models: list[str] | None = None,
+    ) -> list[tuple[str, float]]:
+        """执行 BM25 稀疏检索（支持按文档类型/子系统/芯片型号做企业级元数据过滤）。"""
         self.ensure_loaded()
         if self._bm25 is None or not self._docs:
             return []
@@ -220,16 +358,26 @@ class HardwareBM25Index:
         if not q_tokens:
             return []
         raw_scores = self._bm25.get_scores(q_tokens)
-        ranked_indices = sorted(
-            range(len(raw_scores)),
-            key=lambda i: float(raw_scores[i]),
-            reverse=True,
-        )[:top_n]
-        return [
-            (self._docs[i]["chunk_id"], float(raw_scores[i]))
-            for i in ranked_indices
-            if float(raw_scores[i]) > 0.0
-        ]
+        allowed_types = set(doc_types) if doc_types else None
+        allowed_subsys = set(subsystems) if subsystems else None
+        allowed_chips = {c.upper() for c in chip_models} if chip_models else None
+
+        filtered_indices: list[int] = []
+        for idx, doc in enumerate(self._docs):
+            if float(raw_scores[idx]) <= 0.0:
+                continue
+            if allowed_types and doc.get("doc_type", "datasheet_pdf") not in allowed_types:
+                continue
+            if allowed_subsys and doc.get("subsystem", "general") not in allowed_subsys:
+                continue
+            if allowed_chips:
+                doc_chips = {str(x).upper() for x in (doc.get("chip_models") or [])}
+                if not (doc_chips & allowed_chips):
+                    continue
+            filtered_indices.append(idx)
+
+        filtered_indices.sort(key=lambda i: float(raw_scores[i]), reverse=True)
+        return [(self._docs[i]["chunk_id"], float(raw_scores[i])) for i in filtered_indices[:top_n]]
 
 
 class LocalBgeReranker:
@@ -297,7 +445,7 @@ class LocalBgeReranker:
 
 
 class HybridRetrievedChunk(BaseModel):
-    """V2 检索命中结果（包含子块文本、父页上下文以及检索来源轨迹）。"""
+    """V2 检索命中结果（包含子块文本、父页上下文以及企业级元数据定位锚点）。"""
 
     source_file: str
     page: int
@@ -305,6 +453,24 @@ class HybridRetrievedChunk(BaseModel):
     score: float
     child_text: str
     parent_text: str
+    doc_type: str = "datasheet_pdf"
+    subsystem: str = "general"
+    source_locator: str = ""
+
+
+class IncrementalSyncReport(BaseModel):
+    """企业级多源知识库 SHA-256 增量同步报告。"""
+
+    qdrant_mode: str
+    collection: str
+    added_files: list[str] = Field(default_factory=list)
+    modified_files: list[str] = Field(default_factory=list)
+    skipped_unchanged_files: list[str] = Field(default_factory=list)
+    deleted_files: list[str] = Field(default_factory=list)
+    new_or_updated_chunks: int = 0
+    total_active_chunks: int = 0
+    by_doc_type: dict[str, int] = Field(default_factory=dict)
+    elapsed_sec: float = 0.0
 
 
 class HybridRAGv2:
@@ -423,6 +589,136 @@ class HybridRAGv2:
             elapsed_sec=round(time.perf_counter() - t0, 2),
         )
 
+    def _delete_qdrant_source(self, source_file: str) -> None:
+        """按 source_file 元数据精确删除 Qdrant 中对应源文件的旧向量切片。"""
+        if not self.qdrant.collection_exists(self.collection):
+            return
+        self.qdrant.delete(
+            collection_name=self.collection,
+            points_selector=Filter(
+                must=[FieldCondition(key="source_file", match=MatchValue(value=source_file))]
+            ),
+        )
+
+    def sync_knowledge_directories(
+        self,
+        directories: list[Path] | None = None,
+        *,
+        manifest_path: Path | None = None,
+        max_chunk_chars: int = 1000,
+        max_table_chars: int = 2400,
+        force_rebuild: bool = False,
+        batch_size: int = 16,
+    ) -> IncrementalSyncReport:
+        """企业级多源异构知识库 SHA-256 增量同步：
+        1. 支持同时扫描 PDF 手册目录与非 PDF 工程资料目录（.xlsx/.csv/.docx/.md/.yaml/.json/.txt）；
+        2. 对比 SHA-256 清单，仅对新增/变更文件做解析与向量化，未变文件零算力开销直接跳过；
+        3. 被修改或删除的源文件会先从 Qdrant 与 BM25 精准清理旧切片，彻底消除脏数据。
+        """
+        t0 = time.perf_counter()
+        target_dirs = directories or [self.settings.datasheets_dir, self.settings.knowledge_docs_dir]
+        files = discover_knowledge_files(target_dirs)
+        if not files:
+            raise FileNotFoundError(f"未在知识库目录找到任何受支持文件: {target_dirs}")
+
+        manifest = IndexManifestStore(manifest_path or self.settings.index_manifest_path)
+        if force_rebuild:
+            manifest.clear()
+            if self.qdrant.collection_exists(self.collection):
+                self.qdrant.delete_collection(self.collection)
+            self.bm25._docs = []
+            self.bm25._by_id = {}
+            self.bm25._bm25 = None
+        else:
+            self.bm25.load_if_exists()
+
+        diff = manifest.diff_files(files)
+        to_process = [*diff.added, *diff.modified]
+
+        # 1. 删除已下线文件以及将被更新文件的旧切片
+        for old_name in [*diff.deleted, *(p.name for p in diff.modified)]:
+            self._delete_qdrant_source(old_name)
+            self.bm25.delete_source(old_name)
+            if old_name in diff.deleted:
+                manifest.remove_record(old_name)
+
+        # 2. 逐文件解析新增与变更文档并增量入库
+        new_chunks_total = 0
+        for file_path in to_process:
+            page_cnt, chunks = parse_file_to_chunks(
+                file_path,
+                max_chunk_chars=max_chunk_chars,
+                max_table_chars=max_table_chars,
+            )
+            if not chunks:
+                continue
+            vectors = self.embedder.embed_batch(
+                [c.child_text for c in chunks],
+                batch_size=batch_size,
+            )
+            vector_dim = len(vectors[0])
+            if not self.qdrant.collection_exists(self.collection):
+                self.qdrant.create_collection(
+                    collection_name=self.collection,
+                    vectors_config=VectorParams(size=vector_dim, distance=Distance.COSINE),
+                )
+            points = [
+                PointStruct(
+                    id=c.chunk_id,
+                    vector=vec,
+                    payload={
+                        "source_file": c.source_file,
+                        "page": c.page,
+                        "chunk_index": c.chunk_index,
+                        "section_title": c.section_title,
+                        "registers": c.registers,
+                        "has_table": c.has_table,
+                        "doc_type": c.doc_type,
+                        "subsystem": c.subsystem,
+                        "chip_models": c.chip_models,
+                        "source_locator": c.source_locator or f"P.{c.page}",
+                        "child_text": c.child_text,
+                        "parent_text": c.parent_text,
+                    },
+                )
+                for c, vec in zip(chunks, vectors, strict=True)
+            ]
+            for i in range(0, len(points), 128):
+                self.qdrant.upsert(collection_name=self.collection, points=points[i : i + 128])
+
+            self.bm25.upsert_source_chunks(file_path.name, chunks)
+            manifest.upsert_record(
+                file_path,
+                doc_type=chunks[0].doc_type,
+                subsystem=chunks[0].subsystem,
+                page_or_section_count=page_cnt,
+                chunk_count=len(chunks),
+            )
+            new_chunks_total += len(chunks)
+
+        if to_process or diff.deleted or force_rebuild:
+            self.bm25.finalize_incremental()
+            manifest.save()
+            # 知识库发生变动时自动清空旧语义缓存，防止返回过时答案
+            self.semantic_cache.clear()
+
+        by_doc_type: dict[str, int] = {}
+        for rec in manifest.list_records():
+            by_doc_type[rec.doc_type] = by_doc_type.get(rec.doc_type, 0) + rec.chunk_count
+
+        return IncrementalSyncReport(
+            qdrant_mode=self.qdrant_mode,
+            collection=self.collection,
+            added_files=[p.name for p in diff.added],
+            modified_files=[p.name for p in diff.modified],
+            skipped_unchanged_files=[p.name for p in diff.unchanged],
+            deleted_files=diff.deleted,
+            new_or_updated_chunks=new_chunks_total,
+            total_active_chunks=len(self.bm25._docs),
+            by_doc_type=by_doc_type,
+            elapsed_sec=round(time.perf_counter() - t0, 2),
+        )
+
     def retrieve(
         self,
         question: str,
@@ -431,8 +727,11 @@ class HybridRAGv2:
         recall_k: int = 25,
         rerank_pool: int = 15,
         use_reranker: bool = True,
+        doc_types: list[str] | None = None,
+        subsystems: list[str] | None = None,
+        chip_models: list[str] | None = None,
     ) -> list[HybridRetrievedChunk]:
-        """执行 V2 混合检索：中英术语扩展 -> Dense+BM25 双路召回 -> 自适应 RRF -> 可选 BGE 精排。"""
+        """执行 V2 混合检索：中英术语扩展 -> 元数据过滤 + Dense/BM25 双路召回 -> 自适应 RRF -> 可选精排。"""
         if not self.qdrant.collection_exists(self.collection):
             raise RuntimeError(
                 f"V2 向量集合 '{self.collection}' 尚未初始化，请先执行 V2 入库。"
@@ -441,11 +740,22 @@ class HybridRAGv2:
         # 1. 中英硬件术语扩展
         expanded_query = expand_hardware_query(question)
 
+        # 构造可选 Qdrant 元数据过滤条件（按文档格式/子系统/芯片型号精确隔离）
+        must_conds: list[FieldCondition] = []
+        if doc_types:
+            must_conds.append(FieldCondition(key="doc_type", match=MatchAny(any=doc_types)))
+        if subsystems:
+            must_conds.append(FieldCondition(key="subsystem", match=MatchAny(any=subsystems)))
+        if chip_models:
+            must_conds.append(FieldCondition(key="chip_models", match=MatchAny(any=chip_models)))
+        q_filter = Filter(must=must_conds) if must_conds else None
+
         # 2. 路径 A：Qdrant 稠密向量召回 Top-recall_k
         q_vec = self.embedder.embed_batch([expanded_query], batch_size=1)[0]
         dense_resp = self.qdrant.query_points(
             collection_name=self.collection,
             query=q_vec,
+            query_filter=q_filter,
             limit=recall_k,
         )
         dense_ids: list[str] = []
@@ -455,8 +765,14 @@ class HybridRAGv2:
             dense_ids.append(cid)
             payload_cache[cid] = dict(hit.payload or {})
 
-        # 3. 路径 B：硬件词法 BM25 稀疏召回 Top-recall_k
-        bm25_hits = self.bm25.search(expanded_query, top_n=recall_k)
+        # 3. 路径 B：硬件词法 BM25 稀疏召回 Top-recall_k（同步施加元数据过滤）
+        bm25_hits = self.bm25.search(
+            expanded_query,
+            top_n=recall_k,
+            doc_types=doc_types,
+            subsystems=subsystems,
+            chip_models=chip_models,
+        )
         bm25_ids = [cid for cid, _ in bm25_hits]
 
         # 4. 查询自适应 RRF 融合：含精确十六进制/寄存器符号时提高 BM25 权重，避免语义稀释
@@ -464,12 +780,15 @@ class HybridRAGv2:
         bm25_weight = 1.65 if has_exact_reg else 1.1
         fused = rrf_fuse(dense_ids, bm25_ids, k=60, dense_weight=1.0, bm25_weight=bm25_weight)
 
-        # 收集候选文档详情（优先取 Qdrant payload，缺失则从 BM25 文档表补齐）
+        # 收集候选文档详情并施加 V2.1 芯片实体与文档意图软加权（解决多源体量不均衡干扰）
         candidates: list[tuple[dict[str, Any], float]] = []
-        for cid, rrf_score in fused[: max(rerank_pool, top_k)]:
+        for cid, rrf_score in fused[: max(rerank_pool * 2, top_k * 4)]:
             doc = payload_cache.get(cid) or self.bm25.get_doc(cid)
             if doc is not None:
-                candidates.append((doc, rrf_score))
+                boost = _compute_multisource_boost(question, doc)
+                candidates.append((doc, rrf_score * boost))
+        candidates.sort(key=lambda x: x[1], reverse=True)
+        candidates = candidates[: max(rerank_pool, top_k)]
 
         # 5. 可选精排：使用本地 bge-reranker-v2-m3 对 Top-15 做交叉编码精排
         if use_reranker and candidates:
@@ -490,6 +809,9 @@ class HybridRAGv2:
                 score=float(score),
                 child_text=str(doc.get("child_text", "")),
                 parent_text=str(doc.get("parent_text", doc.get("child_text", ""))),
+                doc_type=str(doc.get("doc_type", "datasheet_pdf")),
+                subsystem=str(doc.get("subsystem", "general")),
+                source_locator=str(doc.get("source_locator", f"P.{doc.get('page', 1)}")),
             )
             for doc, score in final_pairs
         ]
