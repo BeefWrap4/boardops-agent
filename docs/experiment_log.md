@@ -82,3 +82,30 @@
    - **算力瓶颈**：隔离 `.venv` 默认安装 CPU 版 `torch`，568M 模型跑 15 候选 × 512 token 在 CPU 上 P95 达 5.15s（线上生产需切 CUDA GPU 或 ONNX/INT8 量化，且应对精确寄存器查询采用“条件跳过精排”或“RRF+Rerank 加权融合”）。
 3. **架构决策**：将低延迟高精度的 **V2a** 作为默认在线检索路径，保留 `use_reranker` 作为可配置开关用于模糊长问句与后续 GPU 加速实验。
 
+---
+
+## 里程碑 3：第 3 周 V3 LangGraph 状态机诊断 Agent + MCP 2.x + Verifier（2026-11-30）
+
+### 1. V3 核心工程升级
+1. **10 组单板启动级联故障仿真库**（`src/boardops/simulator/board_sim.py`）：覆盖 PMIC 核心轨欠压级联、PLL 参考时钟全丢、PLL2 VCO 校准失败、Holdover DAC 触轨饱和、SPI_LOCK 写锁死、FPGA CRC/IDCODE/AES 解密失败、启动模式引脚 M[2:0] 误采样为 JTAG，以及 1 组**“证据不足防幻觉陷阱场景”**（偶发 SerDes 误码但无寄存器快照）。
+2. **单板拓扑故障树与标准 MCP 2.x 工具服务端**（`src/boardops/tools/fault_tree.py`、`src/boardops/tools/mcp_server.py`）：
+   - 显式建模单板硬件依赖拓扑（`PMIC_U1 -> PLL_LMK04828 -> FPGA_XC7K -> SERDES_CH0`）；
+   - 基于官方 `mcp 2.3.0` (`MCPServer`) 将告警去噪、寄存器位域解析、故障树查询、V2a 手册检索封装为标准 MCP 工具。
+3. **6 节点 LangGraph 显式状态机 + 4 项确定性防幻觉 Verifier**（`src/boardops/agent/`）：
+   - `triage_and_denoise` → `inspect_hardware_state` → `retrieve_datasheet` → `synthesize_diagnosis` → `verify_diagnosis` → 条件边（通过结束 / 携带纠错反馈回环自修复 / 超 `max_retries` 触发 `escalate_to_human` 安全降级转人工）；
+   - Verifier 确定性拦截 4 类幻觉：非法器件/故障分类枚举、凭空编造未出现在证据中的十六进制值（如 `0xDEAD`）、编造本轮未命中的假手册页码、证据不足时强行编造根因；
+   - 已接入 FastAPI `POST /agent/diagnose`，17 项 `pytest` 单元测试与 `ruff` 全部通过。
+
+### 2. V3 10 场景端到端实测演进（本机 RTX 5090 D + `qwen3:30b-a3b` + V2a RAG）
+
+| 迭代版本 | Root Device Top-1 | Root Category Top-1 | Verifier 通过率 | 证据不足转人工率 | 平均 / P95 耗时 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **V3.0 初版**（`max_tokens=1600`，无器件枚举硬约束） | 80.0% (8/10) | 100.0% (10/10) | 90.0% (9/10，自修复=7) | 100.0% (1/1) | 13.59s / 57.02s |
+| **V3.1 调优版**（JSON 模式 + `max_tokens=2048` + `root_device` 强枚举 + `/no_think`） | **100.0% (10/10)** | **100.0% (10/10)** | **100.0% (10/10，自修复=5)** | **100.0% (1/1)** | **9.09s / 13.37s** |
+
+### 3. V3 实测暴露并解决的真实工程经验
+1. **本地思考模型（Qwen3）的 JSON 截断陷阱**：初版 `max_tokens=1600` 经常被 `<think>` 思考链耗尽导致未输出 JSON；同时实测发现 Ollama OpenAI 兼容端点对关闭思考模式支持有限，但正因有 **LangGraph Verifier 条件回路自修复**，5/10 首轮格式异常的输出全部在重试时自动纠偏成功，将端到端有效交付率从单次调用的 ~50% 拉升至 **100% (10/10)**。
+2. **器件命名标准化**：初版 2 个场景中模型把 `PLL_LMK04828` 写成了手册品牌全称 `"TI LMK04828"`；将标准器件 ID 枚举纳入 Prompt 与 Verifier Rule 1 后，Root Device Top-1 从 **80% → 100%**。
+3. **证据不足防幻觉闭环生效**：在 `ambiguous_intermittent_serdes` 陷阱场景下，Agent 与 Verifier 零重试直接正确识别为 `INSUFFICIENT_EVIDENCE` 并转人工示波器/眼图排查，无任何寄存器幻觉。
+
+

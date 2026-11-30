@@ -51,6 +51,13 @@ docker compose up -d
 | **V2a 混合检索** | Markdown 表格断词修复 + 父子分块 + 硬件 BM25 + 自适应 RRF | **100.00% (16/16)** | **100.0% (9/9)** | **0.9375** | **39.38 ms** |
 | **V2b + Reranker** | V2a + 本地 `bge-reranker-v2-m3` (CPU 消融对照) | 100.00% (16/16) | 100.0% (9/9) | 0.9187 | 5153.05 ms |
 
+### LangGraph 单板告警诊断 Agent 实测（10 组级联故障场景，本地 `qwen3:30b-a3b` + V2a RAG）
+
+| 版本 | Root Device Top-1 | Root Category Top-1 | Verifier 防幻觉通过率 | 证据不足转人工 | P95 耗时 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **V3.0 初版** | 80.0% (8/10) | 100.0% (10/10) | 90.0% (9/10) | 100% (1/1) | 57.02 s |
+| **V3.1 调优版** | **100.0% (10/10)** | **100.0% (10/10)** | **100.0% (10/10，自修复=5)** | **100% (1/1)** | **13.37 s** |
+
 详细实验分析见 [docs/experiment_log.md](docs/experiment_log.md)。
 
 ## 4 周演进路线
@@ -58,5 +65,5 @@ docker compose up -d
 - [x] **Day 1 骨架**：统一双后端模型网关、寄存器位域解析工具、级联告警模拟器与去噪聚合、FastAPI + pytest
 - [x] **Week 1**：公开芯片手册 PDF（204 页）+ 20 题真值评测集 + V1 Baseline RAG 基线跑通
 - [x] **Week 2**：结构化 Markdown 表格解析与断词修复 + 父子分块 + 硬件 BM25/Dense 自适应 RRF + BGE Reranker 消融对比
-- [ ] **Week 3**：LangGraph 状态机诊断 Agent + MCP 工具层 + Verifier 证据核验 + 20 组级联告警评测
+- [x] **Week 3**：10 组单板级联故障场景 + 标准 MCP 2.x 工具服务端 + LangGraph 状态机诊断 Agent + 4 项确定性 Verifier 自修复闭环
 - [ ] **Week 4**：本地 RAG vs 云端 RAG vs Gemini Long-Context 三路量化评测 + 多模态图表增强 + Streamlit 演示界面

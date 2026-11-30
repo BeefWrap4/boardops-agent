@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from boardops.agent.graph import BoardDiagnosisAgent
+from boardops.agent.state import DiagnosisReport
 from boardops.config import get_settings
 from boardops.llm.client import LLMGateway, LLMResponse, ProviderName
 from boardops.rag.baseline import BaselineRAG, IngestReport, RagAnswer, create_qdrant_client
@@ -23,15 +25,16 @@ from boardops.tools.register_tools import (
 # 初始化 FastAPI 应用实例，会自动生成 OpenAPI/Swagger 交互文档（/docs）
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="0.2.0",
-    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（支持 V1/V2 混合检索与精排）",
+    version="0.3.0",
+    description="面向硬件单板的私有化芯片手册问答与告警根因诊断平台（V2 混合检索 + LangGraph 诊断 Agent）",
 )
 
-# 启动时在内存中加载内置仿真场景；V1/V2 RAG 共享同一个 Qdrant 客户端，避免本地磁盘模式文件锁冲突
+# 启动时在内存中加载内置仿真场景；V1/V2 RAG 与诊断 Agent 共享 Qdrant 客户端，避免本地磁盘模式文件锁冲突
 SCENARIOS = build_builtin_scenarios()
 _QDRANT_SINGLETON: tuple[object, str] | None = None
 _RAG_V1_ENGINE: BaselineRAG | None = None
 _RAG_V2_ENGINE: HybridRAGv2 | None = None
+_DIAGNOSIS_AGENT: BoardDiagnosisAgent | None = None
 
 
 def _get_shared_qdrant():
@@ -57,6 +60,17 @@ def get_rag_v2_engine() -> HybridRAGv2:
         client, mode = _get_shared_qdrant()
         _RAG_V2_ENGINE = HybridRAGv2(qdrant_client=client, qdrant_mode=mode)  # type: ignore[arg-type]
     return _RAG_V2_ENGINE
+
+
+def get_diagnosis_agent() -> BoardDiagnosisAgent:
+    """获取进程内单例 LangGraph 单板告警诊断 Agent。"""
+    global _DIAGNOSIS_AGENT
+    if _DIAGNOSIS_AGENT is None:
+        _DIAGNOSIS_AGENT = BoardDiagnosisAgent(
+            scenarios=SCENARIOS,
+            rag_engine=get_rag_v2_engine(),
+        )
+    return _DIAGNOSIS_AGENT
 
 
 class RegisterParseRequest(BaseModel):
@@ -243,3 +257,28 @@ def rag_v2_query(req: RagV2QueryRequest) -> RagAnswer:
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"RAG V2 query failed: {exc}") from exc
+
+
+class AgentDiagnoseRequest(BaseModel):
+    """LangGraph 单板告警诊断 Agent 请求体。"""
+
+    scenario_id: str
+    provider: ProviderName | None = None
+    model: str | None = None
+    max_retries: int = 1
+
+
+@app.post("/agent/diagnose", response_model=DiagnosisReport)
+def agent_diagnose(req: AgentDiagnoseRequest) -> DiagnosisReport:
+    """触发 LangGraph 状态机执行端到端告警诊断：去噪 -> 寄存器解码 -> 故障树 -> 手册 RAG -> LLM 推理 -> Verifier 防幻觉核验。"""
+    if req.scenario_id not in SCENARIOS:
+        raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
+    try:
+        return get_diagnosis_agent().diagnose(
+            req.scenario_id,
+            provider=req.provider,
+            model=req.model,
+            max_retries=req.max_retries,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Agent diagnosis failed: {exc}") from exc

@@ -87,8 +87,10 @@ class LLMGateway:
         temperature: float = 0.1,
         max_tokens: int = 1024,
         cached_content: str | None = None,
+        json_mode: bool = False,
+        disable_thinking: bool = False,
     ) -> LLMResponse:
-        """执行文本生成：支持运行时动态切换本地私有模型或云端 Gemini 模型。"""
+        """执行文本生成：支持运行时动态切换本地私有模型或云端 Gemini 模型（含结构化 JSON 模式）。"""
         active_provider: ProviderName = provider or self.settings.default_llm_provider
         t0 = time.perf_counter()
 
@@ -100,12 +102,22 @@ class LLMGateway:
                 messages.append({"role": "system", "content": system_instruction})
             messages.append({"role": "user", "content": prompt})
 
-            resp = self._get_local_client().chat.completions.create(
-                model=active_model,
-                messages=messages,  # type: ignore[arg-type]
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
+            local_kwargs: dict[str, Any] = {
+                "model": active_model,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+            if json_mode:
+                # 约束采样器直接输出合法 JSON，避免 Markdown 包装或截断
+                local_kwargs["response_format"] = {"type": "json_object"}
+            if disable_thinking:
+                # Ollama OpenAI 兼容层可能忽略 extra_body.think；对 Qwen3 额外注入原生 /no_think 指令确保生效
+                if "qwen3" in active_model.lower():
+                    messages[-1]["content"] = f"/no_think\n{messages[-1]['content']}"
+                local_kwargs["extra_body"] = {"think": False}
+
+            resp = self._get_local_client().chat.completions.create(**local_kwargs)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
             text = (resp.choices[0].message.content or "").strip()
@@ -130,6 +142,8 @@ class LLMGateway:
                 "max_output_tokens": max_tokens,
             },
         }
+        if json_mode:
+            kwargs["response_mime_type"] = "application/json"
         if system_instruction:
             kwargs["system_instruction"] = system_instruction
         if cached_content:

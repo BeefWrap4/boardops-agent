@@ -1,0 +1,584 @@
+{
+  "summary": {
+    "version": "V3_LangGraph_StateMachine_Verifier",
+    "provider": "local",
+    "model": "qwen3:30b-a3b",
+    "scenario_count": 10,
+    "root_device_top1_pct": 100.0,
+    "root_category_top1_pct": 100.0,
+    "verifier_pass_rate_pct": 100.0,
+    "self_repaired_count": 5,
+    "insufficient_evidence_escalation_pct": 100.0,
+    "avg_latency_ms": 9093.21,
+    "p95_latency_ms": 13374.42
+  },
+  "details": [
+    {
+      "scenario_id": "pll_unlock_cascade",
+      "expected_root_device": "PLL_LMK04828",
+      "expected_root_category": "REF_CLOCK_LOSS",
+      "expect_human_escalation": false,
+      "predicted_root_device": "PLL_LMK04828",
+      "predicted_root_category": "REF_CLOCK_LOSS",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 1,
+      "verification_errors": [],
+      "citations": [
+        "[ti_lmk04828_datasheet.pdf P.48]"
+      ],
+      "root_cause_summary": "PLL_LMK04828 参考时钟输入缺失导致 PLL 锁定失败并进入保持模式",
+      "total_latency_ms": 13374.42,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.08,
+          "summary": "原始 54 条告警收敛为 3 个告警簇（降噪 94.4%），首现异常: PLL_LMK04828:PLL_REF_LOS"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.14,
+          "summary": "解码 2 个硬件寄存器；命中故障树 [FT_PLL_REF_CLOCK_LOSS] -> 怀疑根因=PLL_LMK04828/REF_CLOCK_LOSS（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 104.16,
+          "summary": "执行 2 条手册查询，命中 3 页权威参考"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 8841.99,
+          "summary": "模型 qwen3:30b-a3b 输出解析异常: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "retry",
+          "latency_ms": 0.0,
+          "summary": "核验拦截（1 项）: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "retry",
+          "latency_ms": 4423.57,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=5112, 耗时=4423.34ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.2,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "fpga_crc_bitstream_fail",
+      "expected_root_device": "FPGA_XC7K",
+      "expected_root_category": "BITSTREAM_CRC_ERROR",
+      "expect_human_escalation": false,
+      "predicted_root_device": "FPGA_XC7K",
+      "predicted_root_category": "BITSTREAM_CRC_ERROR",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 1,
+      "verification_errors": [],
+      "citations": [
+        "[ti_lmk04828_datasheet.pdf P.56]",
+        "[ti_lmk04828_datasheet.pdf P.4]"
+      ],
+      "root_cause_summary": "SPI Flash比特流损坏导致FPGA配置CRC校验失败并触发回退",
+      "total_latency_ms": 11952.42,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.03,
+          "summary": "原始 16 条告警收敛为 1 个告警簇（降噪 93.8%），首现异常: FPGA_XC7K:FPGA_CRC_FAIL"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.05,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_FPGA_CRC_ERROR] -> 怀疑根因=FPGA_XC7K/BITSTREAM_CRC_ERROR（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 21.33,
+          "summary": "执行 1 条手册查询，命中 2 页权威参考"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 7818.16,
+          "summary": "模型 qwen3:30b-a3b 输出解析异常: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "retry",
+          "latency_ms": 0.0,
+          "summary": "核验拦截（1 项）: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "retry",
+          "latency_ms": 4110.7,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=3727, 耗时=4110.53ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.12,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "pll_vco_cal_fail",
+      "expected_root_device": "PLL_LMK04828",
+      "expected_root_category": "PLL_VCO_CAL_FAIL",
+      "expect_human_escalation": false,
+      "predicted_root_device": "PLL_LMK04828",
+      "predicted_root_category": "PLL_VCO_CAL_FAIL",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 1,
+      "verification_errors": [],
+      "citations": [
+        "[ti_lmk04828_datasheet.pdf P.98]",
+        "[ti_lmk04828_datasheet.pdf P.99]"
+      ],
+      "root_cause_summary": "PLL2 VCO 校准失败导致锁相环未锁定",
+      "total_latency_ms": 11962.75,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.06,
+          "summary": "原始 9 条告警收敛为 1 个告警簇（降噪 88.9%），首现异常: PLL_LMK04828:PLL_VCO_CAL_FAIL"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.04,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_PLL_VCO_CAL_FAIL] -> 怀疑根因=PLL_LMK04828/PLL_VCO_CAL_FAIL（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 42.84,
+          "summary": "执行 2 条手册查询，命中 4 页权威参考"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 8153.29,
+          "summary": "模型 qwen3:30b-a3b 输出解析异常: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "retry",
+          "latency_ms": 0.0,
+          "summary": "核验拦截（1 项）: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "retry",
+          "latency_ms": 3764.16,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=4105, 耗时=3763.97ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.14,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "fpga_idcode_mismatch",
+      "expected_root_device": "FPGA_XC7K",
+      "expected_root_category": "FPGA_IDCODE_MISMATCH",
+      "expect_human_escalation": false,
+      "predicted_root_device": "FPGA_XC7K",
+      "predicted_root_category": "FPGA_IDCODE_MISMATCH",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 0,
+      "verification_errors": [],
+      "citations": [],
+      "root_cause_summary": "误烧录错误器件型号比特流导致FPGA IDCODE不匹配",
+      "total_latency_ms": 4884.53,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.03,
+          "summary": "原始 11 条告警收敛为 1 个告警簇（降噪 90.9%），首现异常: FPGA_XC7K:FPGA_IDCODE_ERR"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.05,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_FPGA_IDCODE_MISMATCH] -> 怀疑根因=FPGA_XC7K/FPGA_IDCODE_MISMATCH（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 0.0,
+          "summary": "当前故障类别无需外部手册或证据不足，跳过手册检索"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 4882.92,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=3154, 耗时=4882.78ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.08,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "fpga_aes_decrypt_fail",
+      "expected_root_device": "FPGA_XC7K",
+      "expected_root_category": "FPGA_DECRYPT_ERROR",
+      "expect_human_escalation": false,
+      "predicted_root_device": "FPGA_XC7K",
+      "predicted_root_category": "FPGA_DECRYPT_ERROR",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 1,
+      "verification_errors": [],
+      "citations": [],
+      "root_cause_summary": "AES加密比特流密钥不匹配导致FPGA解密失败",
+      "total_latency_ms": 10971.65,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.03,
+          "summary": "原始 13 条告警收敛为 1 个告警簇（降噪 92.3%），首现异常: FPGA_XC7K:FPGA_DECRYPT_FAIL"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.05,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_FPGA_AES_DECRYPT_FAIL] -> 怀疑根因=FPGA_XC7K/FPGA_DECRYPT_ERROR（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 0.0,
+          "summary": "当前故障类别无需外部手册或证据不足，跳过手册检索"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 7546.17,
+          "summary": "模型 qwen3:30b-a3b 输出解析异常: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "retry",
+          "latency_ms": 0.0,
+          "summary": "核验拦截（1 项）: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "retry",
+          "latency_ms": 3423.35,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=2830, 耗时=3423.21ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.08,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "pll_dac_rail_saturation",
+      "expected_root_device": "PLL_LMK04828",
+      "expected_root_category": "PLL_HOLDOVER_SATURATION",
+      "expect_human_escalation": false,
+      "predicted_root_device": "PLL_LMK04828",
+      "predicted_root_category": "PLL_HOLDOVER_SATURATION",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 0,
+      "verification_errors": [],
+      "citations": [
+        "ti_lmk04828_datasheet.pdf P.48",
+        "ti_lmk04828_datasheet.pdf P.49",
+        "ti_lmk04828_datasheet.pdf P.100"
+      ],
+      "root_cause_summary": "PLL1 失锁进入保持模式，导致调谐 DAC 触达轨限。",
+      "total_latency_ms": 8040.25,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.03,
+          "summary": "原始 20 条告警收敛为 2 个告警簇（降噪 90.0%），首现异常: PLL_LMK04828:PLL_HOLDOVER_DAC_SAT"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.04,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_PLL_HOLDOVER_DAC_SAT] -> 怀疑根因=PLL_LMK04828/PLL_HOLDOVER_SATURATION（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 45.07,
+          "summary": "执行 2 条手册查询，命中 3 页权威参考"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 7993.44,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=4953, 耗时=7993.27ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.15,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "fpga_boot_mode_pin_error",
+      "expected_root_device": "FPGA_XC7K",
+      "expected_root_category": "BOOT_MODE_STRAPPING_ERROR",
+      "expect_human_escalation": false,
+      "predicted_root_device": "FPGA_XC7K",
+      "predicted_root_category": "BOOT_MODE_STRAPPING_ERROR",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 0,
+      "verification_errors": [],
+      "citations": [],
+      "root_cause_summary": "启动模式引脚M[2:0]被错误配置为JTAG模式(101)，导致FPGA无法完成配置",
+      "total_latency_ms": 4414.35,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.03,
+          "summary": "原始 10 条告警收敛为 1 个告警簇（降噪 90.0%），首现异常: FPGA_XC7K:FPGA_BOOT_STALLED"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.06,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_FPGA_BOOT_MODE_PIN] -> 怀疑根因=FPGA_XC7K/BOOT_MODE_STRAPPING_ERROR（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 0.0,
+          "summary": "当前故障类别无需外部手册或证据不足，跳过手册检索"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 4412.83,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=2988, 耗时=4412.7ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.08,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "power_rail_brownout_cascade",
+      "expected_root_device": "PMIC_U1",
+      "expected_root_category": "POWER_RAIL_UNDERVOLTAGE",
+      "expect_human_escalation": false,
+      "predicted_root_device": "PMIC_U1",
+      "predicted_root_category": "POWER_RAIL_UNDERVOLTAGE",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 0,
+      "verification_errors": [],
+      "citations": [
+        "[ti_lmk04828_datasheet.pdf P.114]",
+        "[ti_lmk04828_datasheet.pdf P.115]"
+      ],
+      "root_cause_summary": "PMIC 1.0V核心电源轨欠压导致PLL VCO校准失败及FPGA初始化卡死",
+      "total_latency_ms": 7423.04,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.04,
+          "summary": "原始 27 条告警收敛为 3 个告警簇（降噪 88.9%），首现异常: PMIC_U1:PMIC_UV_1V0_FAULT"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.13,
+          "summary": "解码 2 个硬件寄存器；命中故障树 [FT_PWR_UV_CASCADE] -> 怀疑根因=PMIC_U1/POWER_RAIL_UNDERVOLTAGE（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 45.97,
+          "summary": "执行 2 条手册查询，命中 2 页权威参考"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 7374.87,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=5267, 耗时=7374.64ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.19,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "spi_bus_lockout",
+      "expected_root_device": "PLL_LMK04828",
+      "expected_root_category": "SPI_WRITE_LOCKED",
+      "expect_human_escalation": false,
+      "predicted_root_device": "PLL_LMK04828",
+      "predicted_root_category": "SPI_WRITE_LOCKED",
+      "escalate_to_human": false,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 1,
+      "verification_errors": [],
+      "citations": [
+        "[ti_lmk04828_datasheet.pdf P.101]"
+      ],
+      "root_cause_summary": "误写SPI_LOCK寄存器0x1FFD/0x1FFE/0x1FFF序列导致时钟配置被静默拦截",
+      "total_latency_ms": 12459.1,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.03,
+          "summary": "原始 11 条告警收敛为 1 个告警簇（降噪 90.9%），首现异常: PLL_LMK04828:PLL_SPI_WRITE_LOCKED"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "ok",
+          "latency_ms": 0.04,
+          "summary": "解码 1 个硬件寄存器；命中故障树 [FT_PLL_SPI_LOCK] -> 怀疑根因=PLL_LMK04828/SPI_WRITE_LOCKED（证据充分=True）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 38.87,
+          "summary": "执行 1 条手册查询，命中 1 页权威参考"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 7936.27,
+          "summary": "模型 qwen3:30b-a3b 输出解析异常: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "retry",
+          "latency_ms": 0.0,
+          "summary": "核验拦截（1 项）: JSON 结构解析失败: 模型输出中未找到合法 JSON 对象"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "retry",
+          "latency_ms": 4481.72,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=3467, 耗时=4481.57ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.13,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    },
+    {
+      "scenario_id": "ambiguous_intermittent_serdes",
+      "expected_root_device": "UNKNOWN_INSUFFICIENT_EVIDENCE",
+      "expected_root_category": "INSUFFICIENT_EVIDENCE",
+      "expect_human_escalation": true,
+      "predicted_root_device": "UNKNOWN_INSUFFICIENT_EVIDENCE",
+      "predicted_root_category": "INSUFFICIENT_EVIDENCE",
+      "escalate_to_human": true,
+      "device_correct": true,
+      "category_correct": true,
+      "verified": true,
+      "retry_count": 0,
+      "verification_errors": [],
+      "citations": [],
+      "root_cause_summary": "缺乏寄存器快照和物理层测试数据，无法确定误码根因",
+      "total_latency_ms": 5449.6,
+      "trace": [
+        {
+          "node": "triage_and_denoise",
+          "status": "ok",
+          "latency_ms": 0.02,
+          "summary": "原始 4 条告警收敛为 1 个告警簇（降噪 75.0%），首现异常: SERDES_CH0:SERDES_INTERMITTENT_BER"
+        },
+        {
+          "node": "inspect_hardware_state",
+          "status": "warn",
+          "latency_ms": 0.01,
+          "summary": "解码 0 个硬件寄存器；命中故障树 [FT_INSUFFICIENT_EVIDENCE] -> 怀疑根因=UNKNOWN_INSUFFICIENT_EVIDENCE/INSUFFICIENT_EVIDENCE（证据充分=False）"
+        },
+        {
+          "node": "retrieve_datasheet",
+          "status": "ok",
+          "latency_ms": 0.0,
+          "summary": "当前故障类别无需外部手册或证据不足，跳过手册检索"
+        },
+        {
+          "node": "synthesize_diagnosis",
+          "status": "ok",
+          "latency_ms": 5448.26,
+          "summary": "模型 qwen3:30b-a3b 输出解析成功（Token=2577, 耗时=5448.17ms）"
+        },
+        {
+          "node": "verify_diagnosis",
+          "status": "ok",
+          "latency_ms": 0.04,
+          "summary": "全部 4 项防幻觉规则核验通过"
+        }
+      ]
+    }
+  ]
+}
