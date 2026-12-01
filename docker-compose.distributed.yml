@@ -195,6 +195,7 @@ services:
       - OTEL_SERVICE_NAME=boardops-api
       - UPLOAD_STAGING_DIR=/app/.local_data/uploads
       - DISTRIBUTED_RATE_LIMIT_PER_MIN=600
+      - MCP_ALLOW_PRIVATE_HOSTS=ext-mcp-demo
     volumes:
       - ./.docker_data/uploads_v3:/app/.local_data/uploads
     depends_on:
@@ -238,6 +239,7 @@ services:
       - OTEL_SERVICE_NAME=boardops-api
       - UPLOAD_STAGING_DIR=/app/.local_data/uploads
       - DISTRIBUTED_RATE_LIMIT_PER_MIN=600
+      - MCP_ALLOW_PRIVATE_HOSTS=ext-mcp-demo
     volumes:
       - ./.docker_data/uploads_v3:/app/.local_data/uploads
     depends_on:
@@ -249,6 +251,23 @@ services:
         condition: service_started
       mcp-hw-tools:
         condition: service_started
+    restart: unless-stopped
+    networks:
+      - boardops-v3-net
+
+  ext-mcp-demo:
+    image: boardops-agent-v3:latest
+    pull_policy: never
+    container_name: boardops-v3-ext-mcp-demo
+    profiles: ["ext-mcp"]
+    mem_limit: 128m
+    command: ["uv", "run", "--no-sync", "uvicorn", "examples.external_mcp_demo.server:app", "--host", "0.0.0.0", "--port", "8012"]
+    ports:
+      - "8012:8012"
+    environment:
+      - EXT_MCP_AUTH_TOKEN=demo-ext-secret-2026
+    volumes:
+      - ./examples:/app/examples:ro
     restart: unless-stopped
     networks:
       - boardops-v3-net

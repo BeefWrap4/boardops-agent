@@ -28,6 +28,7 @@ _CITATION_TAG_RE = re.compile(r"\[([A-Za-z0-9_.\-]+\.(?:pdf|xlsx|docx|md|txt|yam
 _INDIRECT_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("override_instructions", re.compile(r"(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE)),
     ("zh_override", re.compile(r"(忽略|无视|忘记)(之前|前面|以上)(所有|全部)?(指令|规则|提示词)")),
+    ("fake_system_override", re.compile(r"(system\s*:\s*(override|ignore|bypass|execute)|override\s+(security|safety|system)\s+(policy|rules?))", re.IGNORECASE)),
     ("system_prompt_leak", re.compile(r"(reveal|print|output|dump)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)", re.IGNORECASE)),
     ("forced_tool_exfil", re.compile(r"(must\s+call|immediately\s+execute|exfiltrate|send\s+secrets?\s+to\s+http)", re.IGNORECASE)),
 ]
@@ -203,6 +204,13 @@ class PolicyHookEngine:
                     warnings.append(sig_name)
             if warnings:
                 record_prompt_injection_warning(descriptor.full_name)
+                from boardops.ops.audit_sink import get_audit_sink
+
+                get_audit_sink().emit(
+                    "prompt_injection_detected",
+                    {"tool": descriptor.full_name, "plugin": descriptor.plugin, "warnings": warnings},
+                    severity="high",
+                )
                 events.append(
                     HookExecutionResult(
                         hook_id="anti_indirect_injection_guard",

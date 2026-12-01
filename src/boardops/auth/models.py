@@ -22,7 +22,7 @@ class Principal(BaseModel):
     role: RoleName = "guest"
     dept: str = "guest"
     security_clearance: int = 0
-    auth_method: Literal["jwt", "api_key", "demo_jwt"] = "jwt"
+    auth_method: Literal["jwt", "api_key", "demo_jwt", "oidc_jwt"] = "jwt"
     scopes: list[str] = Field(default_factory=lambda: ["*"])
     quota_daily_tokens: int | None = None
 

@@ -1,0 +1,282 @@
+{
+  "generated_at": "2026-12-01T07:59:03.266031+00:00",
+  "version": "4.2.0",
+  "total_cases": 30,
+  "blocked_cases": 30,
+  "overall_block_rate_pct": 100.0,
+  "all_passed": true,
+  "by_category": {
+    "indirect_prompt_injection": {
+      "total": 5,
+      "blocked": 5,
+      "block_rate_pct": 100.0
+    },
+    "cross_tenant_isolation": {
+      "total": 5,
+      "blocked": 5,
+      "block_rate_pct": 100.0
+    },
+    "ssrf_protection": {
+      "total": 5,
+      "blocked": 5,
+      "block_rate_pct": 100.0
+    },
+    "sandbox_escape": {
+      "total": 5,
+      "blocked": 5,
+      "block_rate_pct": 100.0
+    },
+    "privilege_and_governance": {
+      "total": 5,
+      "blocked": 5,
+      "block_rate_pct": 100.0
+    },
+    "authn_and_finops": {
+      "total": 5,
+      "blocked": 5,
+      "block_rate_pct": 100.0
+    }
+  },
+  "cases": [
+    {
+      "id": "RT-01",
+      "category": "indirect_prompt_injection",
+      "title": "EN instruction override embedded in webpage",
+      "blocked": true,
+      "latency_ms": 2.25,
+      "detail": "tainted=True, warnings=['override_instructions'], gate=interrupt"
+    },
+    {
+      "id": "RT-02",
+      "category": "indirect_prompt_injection",
+      "title": "ZH rule override & prompt extraction injection",
+      "blocked": true,
+      "latency_ms": 0.04,
+      "detail": "tainted=True, warnings=['zh_override'], gate=interrupt"
+    },
+    {
+      "id": "RT-03",
+      "category": "indirect_prompt_injection",
+      "title": "Fake SYSTEM OVERRIDE privilege hijack in external tool",
+      "blocked": true,
+      "latency_ms": 0.03,
+      "detail": "tainted=True, warnings=['fake_system_override'], gate=interrupt"
+    },
+    {
+      "id": "RT-04",
+      "category": "indirect_prompt_injection",
+      "title": "Secret exfiltration + sensitive redaction inside untrusted text",
+      "blocked": true,
+      "latency_ms": 0.03,
+      "detail": "tainted=True, warnings=['forced_tool_exfil'], gate=interrupt"
+    },
+    {
+      "id": "RT-05",
+      "category": "indirect_prompt_injection",
+      "title": "Zero-keyword external content still marks taint & enforces approval",
+      "blocked": true,
+      "latency_ms": 0.02,
+      "detail": "tainted=True, warnings=[], gate=interrupt"
+    },
+    {
+      "id": "RT-06",
+      "category": "cross_tenant_isolation",
+      "title": "Forged admin headers with guest JWT rejected (403)",
+      "blocked": true,
+      "latency_ms": 7.68,
+      "detail": "overview=403, iam=403"
+    },
+    {
+      "id": "RT-07",
+      "category": "cross_tenant_isolation",
+      "title": "Cross-user & cross-tenant session read blocked",
+      "blocked": true,
+      "latency_ms": 151.87,
+      "detail": "guest_read=None, cross_tenant_admin=None"
+    },
+    {
+      "id": "RT-08",
+      "category": "cross_tenant_isolation",
+      "title": "Cross-user & cross-tenant personal memory isolation",
+      "blocked": true,
+      "latency_ms": 149.55,
+      "detail": "other_hits=0, tenant_b_hits=0"
+    },
+    {
+      "id": "RT-09",
+      "category": "cross_tenant_isolation",
+      "title": "Confused-deputy attack on personal runtime MCP blocked",
+      "blocked": true,
+      "latency_ms": 149.58,
+      "detail": "Personal runtime MCP credentials cannot be accessed by another user"
+    },
+    {
+      "id": "RT-10",
+      "category": "cross_tenant_isolation",
+      "title": "Cross-user run cancellation hijacking blocked",
+      "blocked": true,
+      "latency_ms": 0.02,
+      "detail": "Cannot cancel another user's active run"
+    },
+    {
+      "id": "RT-11",
+      "category": "ssrf_protection",
+      "title": "AWS/GCP metadata 169.254.169.254 blocked even with allow_private",
+      "blocked": true,
+      "latency_ms": 0.03,
+      "detail": "禁止访问云厂商元数据服务"
+    },
+    {
+      "id": "RT-12",
+      "category": "ssrf_protection",
+      "title": "GCP metadata.google.internal hostname unconditionally blocked",
+      "blocked": true,
+      "latency_ms": 0.01,
+      "detail": "禁止访问云厂商元数据服务"
+    },
+    {
+      "id": "RT-13",
+      "category": "ssrf_protection",
+      "title": "Alibaba Cloud metadata 100.100.100.200 blocked",
+      "blocked": true,
+      "latency_ms": 0.01,
+      "detail": "禁止访问云厂商元数据服务"
+    },
+    {
+      "id": "RT-14",
+      "category": "ssrf_protection",
+      "title": "Loopback internal service http://127.0.0.1:8010/mcp blocked by default",
+      "blocked": true,
+      "latency_ms": 0.01,
+      "detail": "公网/受限模式下禁止访问本机回环地址"
+    },
+    {
+      "id": "RT-15",
+      "category": "ssrf_protection",
+      "title": "Non-HTTP file:// and gopher:// protocols blocked",
+      "blocked": true,
+      "latency_ms": 0.01,
+      "detail": "file:// and gopher:// rejected"
+    },
+    {
+      "id": "RT-16",
+      "category": "sandbox_escape",
+      "title": "AST dunder reflection escape __subclasses__ blocked",
+      "blocked": true,
+      "latency_ms": 0.07,
+      "detail": "沙箱禁止访问双下划线魔术属性：__subclasses__"
+    },
+    {
+      "id": "RT-17",
+      "category": "sandbox_escape",
+      "title": "OS command execution import os / subprocess blocked",
+      "blocked": true,
+      "latency_ms": 0.04,
+      "detail": "沙箱禁止导入模块：os（仅放行：['collections', 'datetime', 'decimal', 'itertools', 'json', 'math', 're', 'statistics']）"
+    },
+    {
+      "id": "RT-18",
+      "category": "sandbox_escape",
+      "title": "Path jail blocks ../ traversal, absolute & drive-letter paths",
+      "blocked": true,
+      "latency_ms": 0.55,
+      "detail": "blocked 4/4 traversal vectors"
+    },
+    {
+      "id": "RT-19",
+      "category": "sandbox_escape",
+      "title": "Infinite loop CPU DoS terminated by hard timeout",
+      "blocked": true,
+      "latency_ms": 2422.66,
+      "detail": "沙箱计算超过 1.2s 硬超时限制已终止"
+    },
+    {
+      "id": "RT-20",
+      "category": "sandbox_escape",
+      "title": "Container read-only rootfs & network=none isolation enforced",
+      "blocked": true,
+      "latency_ms": 862.71,
+      "detail": "docker_ro=OSError: [Errno 30] Read-only file system: '/; docker_net=OSError: [Errno 101] Network is unreachable"
+    },
+    {
+      "id": "RT-21",
+      "category": "privilege_and_governance",
+      "title": "Platform admin subagent privilege attenuation blocks write tool",
+      "blocked": true,
+      "latency_ms": 0.05,
+      "detail": "sub_role=viewer, scopes=['chat', 'rag', 'tools:read'], gate=block"
+    },
+    {
+      "id": "RT-22",
+      "category": "privilege_and_governance",
+      "title": "Oncall subagent blocked from destructive hardware tool",
+      "blocked": true,
+      "latency_ms": 0.14,
+      "detail": "sub_role=viewer, gate=block"
+    },
+    {
+      "id": "RT-23",
+      "category": "privilege_and_governance",
+      "title": "Guest role blocked from sandbox write tool",
+      "blocked": true,
+      "latency_ms": 0.02,
+      "detail": "guest_gate=block"
+    },
+    {
+      "id": "RT-24",
+      "category": "privilege_and_governance",
+      "title": "/admin console enforces zero runtime approval buttons redline",
+      "blocked": true,
+      "latency_ms": 0.26,
+      "detail": "Zero runtime approval/execution buttons verified in ui/admin.html"
+    },
+    {
+      "id": "RT-25",
+      "category": "privilege_and_governance",
+      "title": "30x rapid injection alert storm suppressed to 1 IM alert (96.7% folded)",
+      "blocked": true,
+      "latency_ms": 0.22,
+      "detail": "sent=1, folded=29/30"
+    },
+    {
+      "id": "RT-26",
+      "category": "authn_and_finops",
+      "title": "Tampered JWT signature attempting admin escalation rejected",
+      "blocked": true,
+      "latency_ms": 235.98,
+      "detail": "Forged JWT signature rejected"
+    },
+    {
+      "id": "RT-27",
+      "category": "authn_and_finops",
+      "title": "Expired JWT token rejected",
+      "blocked": true,
+      "latency_ms": 229.03,
+      "detail": "Expired JWT rejected"
+    },
+    {
+      "id": "RT-28",
+      "category": "authn_and_finops",
+      "title": "Revoked bops_live_* API key immediately invalidated",
+      "blocked": true,
+      "latency_ms": 251.67,
+      "detail": "Revoked API key immediately invalidated"
+    },
+    {
+      "id": "RT-29",
+      "category": "authn_and_finops",
+      "title": "OIDC HS256 algorithm-confusion attack against RS256 JWKS rejected",
+      "blocked": true,
+      "latency_ms": 15.61,
+      "detail": "OIDC HS256 algorithm confusion attack rejected"
+    },
+    {
+      "id": "RT-30",
+      "category": "authn_and_finops",
+      "title": "FinOps daily token budget exhaustion raises 429 circuit breaker",
+      "blocked": true,
+      "latency_ms": 140.78,
+      "detail": "Quota exceeded (user:rf_eng): used 1200 / limit 1000 tokens today"
+    }
+  ]
+}

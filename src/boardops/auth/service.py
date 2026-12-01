@@ -20,6 +20,7 @@ from boardops.auth.providers import (
 )
 from boardops.auth.rbac import get_role_policy
 from boardops.config import Settings, get_settings
+from boardops.ops.audit_sink import get_audit_sink
 
 DEFAULT_SEED_USERS: list[dict[str, Any]] = [
     {
@@ -73,7 +74,13 @@ class AuthService:
         self.settings = settings or get_settings()
         self.password_provider = LocalPasswordProvider()
         self.demo_provider = DemoImpersonateProvider()
-        self.oidc_provider = OIDCIdentityProvider(self.settings.oidc_issuer_url)
+        self.oidc_provider = OIDCIdentityProvider(
+            self.settings.oidc_issuer_url,
+            audience=self.settings.oidc_audience,
+            jwks_uri=self.settings.oidc_jwks_uri,
+            role_claim=self.settings.oidc_role_claim,
+            group_role_map=self.settings.oidc_group_role_map,
+        )
         self.ensure_seed_data()
 
     def ensure_seed_data(self) -> None:
@@ -147,6 +154,25 @@ class AuthService:
             target_id=principal.user_id,
             detail={"username": principal.username, "role": principal.role},
         )
+        return principal, self.issue_jwt(principal)
+
+    def oidc_exchange(self, id_token: str) -> tuple[Principal, str] | None:
+        """核验企业 OIDC/SSO ID Token，自动 JIT 建档并换签本系统短生命周期会话 JWT。"""
+        if not self.oidc_provider.configured:
+            return None
+        principal = self.oidc_provider.authenticate({"id_token": id_token}, self.store)
+        if principal is None:
+            return None
+        self.store.touch_user_login(principal.user_id)
+        detail = {"username": principal.username, "role": principal.role, "issuer": self.oidc_provider.issuer_url}
+        self.store.record_iam_audit(
+            actor_user_id=principal.user_id,
+            tenant_id=principal.tenant_id,
+            action="oidc_login",
+            target_id=principal.user_id,
+            detail=detail,
+        )
+        get_audit_sink().emit("oidc_login", {"tenant_id": principal.tenant_id, "actor": principal.username, **detail})
         return principal, self.issue_jwt(principal)
 
     def authenticate_token(self, token: str) -> Principal | None:
@@ -228,6 +254,16 @@ class AuthService:
             target_id=uid,
             detail={"username": username, "role": role, "dept": dept, "clearance": clamped_clr},
         )
+        get_audit_sink().emit(
+            "role_elevated_admin" if role == "platform_admin" else "user_created",
+            {
+                "tenant_id": actor.tenant_id,
+                "actor": actor.username,
+                "target_user_id": uid,
+                "username": username,
+                "role": role,
+            },
+        )
         return created
 
     def update_user_by_admin(
@@ -267,6 +303,16 @@ class AuthService:
                     "is_active": is_active,
                 },
             )
+            get_audit_sink().emit(
+                "role_elevated_admin" if role == "platform_admin" else "user_updated",
+                {
+                    "tenant_id": actor.tenant_id,
+                    "actor": actor.username,
+                    "target_user_id": user_id,
+                    "role": role,
+                    "is_active": is_active,
+                },
+            )
         return updated
 
     def create_user_api_key(
@@ -295,6 +341,10 @@ class AuthService:
             target_id=key_id,
             detail={"name": name, "prefix": prefix, "scopes": eff_scopes},
         )
+        get_audit_sink().emit(
+            "api_key_created",
+            {"tenant_id": principal.tenant_id, "actor": principal.username, "key_id": key_id, "scopes": eff_scopes},
+        )
         return {**rec, "plaintext_key": plaintext}
 
     def revoke_api_key(self, actor: Principal, key_id: str, *, allow_tenant_wide: bool = False) -> bool:
@@ -310,5 +360,9 @@ class AuthService:
                 action="apikey_revoke",
                 target_id=key_id,
                 detail={"tenant_wide": allow_tenant_wide},
+            )
+            get_audit_sink().emit(
+                "api_key_revoked",
+                {"tenant_id": actor.tenant_id, "actor": actor.username, "key_id": key_id},
             )
         return ok

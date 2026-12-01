@@ -89,6 +89,27 @@ class Settings(BaseSettings):
     oidc_issuer_url: str = ""
     siem_webhook_url: str = ""
 
+    # ==================== v4.1 生产扩展槽位配置（真容器沙箱 / OIDC JWKS / 防风暴 SIEM+IM 告警 / 可信内网 MCP） ====================
+    sandbox_backend: Literal["auto", "docker", "ast"] = "auto"
+    sandbox_docker_image: str = "python:3.12-slim"
+    sandbox_docker_memory: str = "256m"
+    sandbox_docker_cpus: str = "0.5"
+    sandbox_docker_pids_limit: int = 64
+    oidc_audience: str = ""
+    oidc_jwks_uri: str = ""
+    oidc_role_claim: str = "roles"
+    oidc_group_role_map: str = ""  # JSON 映射，如 '{"boardops-admins":"platform_admin","sre-oncall":"oncall_admin"}'
+    siem_webhook_secret: str = ""
+    siem_batch_size: int = 20
+    siem_flush_interval_sec: float = 5.0
+    alert_webhook_url: str = ""
+    alert_webhook_format: Literal["generic_json", "feishu", "wecom", "slack"] = "generic_json"
+    alert_min_severity: Literal["high", "critical"] = "high"
+    alert_cooldown_sec: float = 300.0
+    alert_burst_threshold: int = 5
+    alert_max_per_min: int = 5
+    mcp_allow_private_hosts: str = ""  # 逗号分隔可信内网 MCP 主机白名单（绝不放行云元数据地址）
+
 
 @lru_cache
 def get_settings() -> Settings:

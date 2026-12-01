@@ -1,0 +1,16 @@
+{
+  "generated_at": "2026-12-01T07:41:51.304046+00:00",
+  "version": "4.2.0",
+  "feedback_summary": {
+    "positive": 0,
+    "negative": 0,
+    "total": 0,
+    "satisfaction_pct": 100.0
+  },
+  "negative_scanned": 0,
+  "exported_dpo_pairs": 0,
+  "skipped_holdout_leakage": 0,
+  "skipped_unpaired": 0,
+  "pii_redacted_pairs": 0,
+  "leakage_threshold": 0.72
+}

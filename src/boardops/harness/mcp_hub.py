@@ -29,8 +29,13 @@ def slugify_server_name(name: str) -> str:
     return cleaned[:32] or "ext_mcp"
 
 
-def validate_external_url(url: str, *, allow_private: bool = False) -> tuple[bool, str]:
-    """校验外部 URL / MCP Endpoint 防止 SSRF 攻击（拦截私网/回环/云元数据地址）。"""
+def validate_external_url(
+    url: str,
+    *,
+    allow_private: bool = False,
+    allowed_private_hosts: set[str] | frozenset[str] | None = None,
+) -> tuple[bool, str]:
+    """校验外部 URL / MCP Endpoint 防止 SSRF 攻击（始终拦截云元数据，按白名单精确放行受信任内网主机）。"""
     try:
         parsed = urlparse(url.strip())
     except Exception as exc:  # noqa: BLE001
@@ -41,10 +46,11 @@ def validate_external_url(url: str, *, allow_private: bool = False) -> tuple[boo
     host = (parsed.hostname or "").strip().lower()
     if not host:
         return False, "URL 缺少主机名"
-    if host in ("metadata.google.internal", "metadata"):
+    if host in ("metadata.google.internal", "metadata") or host in _METADATA_IPS:
         return False, "禁止访问云厂商元数据服务"
 
-    if allow_private:
+    explicitly_allowed = bool(allowed_private_hosts and host in {h.strip().lower() for h in allowed_private_hosts if h.strip()})
+    if allow_private or explicitly_allowed:
         return True, "ok"
 
     if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
@@ -193,7 +199,16 @@ class MCPHub:
         allow_private: bool = False,
     ) -> dict[str, Any]:
         """校验 URL（防 SSRF）→ 在线探测 `tools/list` → AES-GCM 加密凭据并持久化外部 MCP Server。"""
-        ok, reason = validate_external_url(url, allow_private=allow_private)
+        allow_hosts = {
+            h.strip().lower()
+            for h in (self.settings.mcp_allow_private_hosts or "").split(",")
+            if h.strip()
+        }
+        ok, reason = validate_external_url(
+            url,
+            allow_private=allow_private,
+            allowed_private_hosts=allow_hosts or None,
+        )
         if not ok:
             raise ValueError(reason)
         discovered_tools = self.probe_and_list_tools(url, headers=auth_headers, force_refresh=True)

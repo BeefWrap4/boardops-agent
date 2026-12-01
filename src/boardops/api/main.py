@@ -36,8 +36,10 @@ from boardops.harness.loop import UniversalAgentLoop
 from boardops.harness.mcp_hub import MCPHub
 from boardops.harness.orchestrator import UnifiedChatOrchestrator
 from boardops.harness.registry import PluginRegistry
+from boardops.harness.sandbox import create_sandbox_executor
 from boardops.harness.tool_hub import ToolHub
 from boardops.llm.client import LLMGateway, LLMResponse, ProviderName, list_available_models
+from boardops.ops.audit_sink import get_audit_sink
 from boardops.ops.guardrails import GuardrailCheckResult, run_input_guardrail
 from boardops.ops.pg_store import (
     PostgresTraceStore,
@@ -74,8 +76,8 @@ from boardops.tools.register_tools import (
 # 初始化 FastAPI 应用实例，会自动生成 OpenAPI/Swagger 交互文档（/docs）
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="4.0.0",
-    description="通用微内核插件化 Agent Harness + 企业级 IAM/RBAC/PG RLS + 硬件多源 RAG 与分布式云原生诊断平台",
+    version="4.2.0",
+    description="通用微内核插件化 Agent Harness + 企业级 IAM/RBAC/PG RLS + 容器真沙箱/OIDC/防风暴 SIEM + 自动化评测与硬件分布式诊断平台",
 )
 init_telemetry(app)
 
@@ -1054,6 +1056,9 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
         "plugins": plugins,
         "stats": stats,
         "quota": get_quota_manager().get_tenant_snapshot(principal.tenant_id),
+        "audit_sink": get_audit_sink().get_stats(),
+        "sandbox_backend": create_sandbox_executor(settings).backend_name,
+        "oidc_configured": get_auth_service().oidc_provider.configured,
         "runtime_mcp_servers": store.list_runtime_mcp_servers(tenant_id=principal.tenant_id, include_all_tenant=True),
         "tool_checkpoints": store.list_tool_checkpoints(limit=30, tenant_id=principal.tenant_id),
         "observability_links": {
@@ -1116,11 +1121,16 @@ class TenantQuotaUpdateRequest(BaseModel):
     quota_daily_tokens: int = 500_000
 
 
+class OidcExchangeRequest(BaseModel):
+    id_token: str
+
+
 def _auth_payload(principal: Principal, token: str | None = None) -> dict[str, Any]:
     settings = get_settings()
     pol = get_role_policy(principal.role)
     body: dict[str, Any] = {
         "auth_mode": settings.auth_mode,
+        "oidc_configured": get_auth_service().oidc_provider.configured,
         "principal": principal.model_dump(),
         "policy": pol.model_dump(),
         "quota": get_quota_manager().check_pre_request(principal)
@@ -1144,6 +1154,20 @@ def auth_login(req: AuthLoginRequest, response: Response) -> dict[str, Any]:
     res = get_auth_service().login(req.username, req.password)
     if res is None:
         raise HTTPException(status_code=401, detail="用户名或密码错误，或账号已停用。")
+    principal, token = res
+    response.set_cookie("boardops_token", token, httponly=True, samesite="lax", max_age=86400)
+    return _auth_payload(principal, token)
+
+
+@app.post("/auth/oidc/exchange")
+def auth_oidc_exchange(req: OidcExchangeRequest, response: Response) -> dict[str, Any]:
+    """企业 OIDC / SSO ID Token 验签并换签会话 JWT（RS256/ES256 JWKS 验证 + JIT 建档）。"""
+    svc = get_auth_service()
+    if not svc.oidc_provider.configured:
+        raise HTTPException(status_code=501, detail="OIDC_ISSUER_URL 未配置，当前未开启企业 SSO。")
+    res = svc.oidc_exchange(req.id_token)
+    if res is None:
+        raise HTTPException(status_code=401, detail="OIDC ID Token 验签失败、已过期或账号已禁用。")
     principal, token = res
     response.set_cookie("boardops_token", token, httponly=True, samesite="lax", max_age=86400)
     return _auth_payload(principal, token)
@@ -1343,6 +1367,11 @@ def connect_runtime_mcp(req: RuntimeMCPConnectRequest, request: Request) -> dict
             allow_private=(not settings.demo_mode and principal.role == "platform_admin"),
         )
     except ValueError as exc:
+        get_audit_sink().emit(
+            "ssrf_blocked",
+            {"tenant_id": principal.tenant_id, "actor": principal.username, "url": req.url, "reason": str(exc)},
+            severity="high",
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"无法探测外部 MCP Server ({req.url})：{exc}") from exc
@@ -1786,6 +1815,9 @@ def get_eval_reports() -> dict[str, Any]:
         "finetune_ablation": REPORTS_DIR / "finetune_ablation_report.json",
         "raw_sft_gain": REPORTS_DIR / "raw_sft_gain_probe.json",
         "distributed_v3": REPORTS_DIR / "distributed_v3_report.json",
+        "harness_v4": REPORTS_DIR / "harness_v4_eval_report.json",
+        "security_redteam": REPORTS_DIR / "security_redteam_report.json",
+        "feedback_flywheel": REPORTS_DIR / "feedback_flywheel_report.json",
     }
     payload: dict[str, Any] = {}
     for key, path in files.items():

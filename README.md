@@ -1,24 +1,28 @@
-# BoardOps-Agent v4.0 (Universal Microkernel Plugin Harness · Enterprise IAM/RBAC/RLS)
+# BoardOps-Agent v4.2 (Universal Microkernel Plugin Harness · Enterprise IAM/RLS · Red-Team Verified)
 
+[![CI](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Google%20Cloud%20Run-4285F4?logo=googlecloud&logoColor=white)](https://boardops-agent-996595544232.us-central1.run.app)
-[![Version](https://img.shields.io/badge/Version-v4.0.0--universal--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent)
+[![Version](https://img.shields.io/badge/Version-v4.2.0--enterprise--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
+[![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-面向通用场景与企业级硬件单板运维（**7 大硬件子系统** + **通用联网研究 / 安全代码沙箱 / 动态外部 MCP 扩展**）的**通用微内核插件化 Agent Harness + 企业级多用户 IAM/五维 RBAC/PG 16 内核级 RLS + 多源私有化知识库 RAG + `SFT → DPO` 两阶段微调小模型 + 13 容器分布式云原生平台**。
+面向通用企业工作流与硬件单板运维（**7 大硬件子系统** + **通用联网研究 / Docker 真隔离代码沙箱 / 动态外部 MCP 扩展**）的**通用微内核插件化 Agent Harness + 企业级多用户 IAM/OIDC/五维 RBAC/PG 16 内核级 RLS + 自动化安全红队与评测飞轮 + 多源 RAG + `SFT → DPO` 两阶段微调小模型 + 13 容器分布式云原生平台**。
 
-- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero · `v4.0.0`）**：
-  - 💬 **通用对话式 Harness 工作台 (`/`)**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（零业务硬编码微内核循环：直接对话由大模型自主判断是否调用插件工具、支持 `/use <plugin>` 与 `/diagnose /rag /decode /web /sandbox /multi /compact` 显式指派、4 大内置标准插件 + 运行时热接入外部 Streamable HTTP MCP、服务端真实 JWT 签发与演示身份切换、个人 Scoped API Key、跨副本 `⏹ 停止` 级联取消、`👍/👎` 反馈、对话内写操作 HITL 审批与实时上下文/FinOps 配额/KV-Cache 检视）
-  - 📊 **监控可视化与静态 IAM 后台 (`/admin`)**：[https://boardops-agent-996595544232.us-central1.run.app/admin](https://boardops-agent-996595544232.us-central1.run.app/admin)（严格坚持**监控与执行隔离**——全页零代审批/零运行态写回按钮；提供 6 大实时 KPI、4 张 Chart.js 4 交互式评测图表、SFT/DPO 收敛曲线、5 大只读审计视图，以及仅对 `platform_admin` 可见的 `👤 用户与 RBAC（静态 IAM）` 治理页与 PG 16 RLS 状态监控）
-- **v4.0 通用微内核插件 Harness + 企业级安全治理与生产硬化（13 容器常驻 `1.54 GiB`）**：
-  - **零领域硬编码通用微内核（`src/boardops/harness/`）**：`ToolHub`（20+ 工具按需延迟加载）、`MCPHub`（SSRF 校验 + AES-256-GCM 鉴权头加密 + TTL 缓存 + Fail-Open）、5 大内置零插件原语（`load_skill` / `search_tools` / `memory_search` / `memory_save` / `spawn_subagent` 权限衰减 / `update_plan`）、统一多后端原生 Function Calling 与模型自动 Fallback 容灾链、跨副本 Redis 级联取消（`CancellationRegistry`）以及外源输出 `<untrusted_tool_output>` 间接提示词注入隔离与污点升级；
-  - **4 大标准解耦插件（`plugins/`）**：`boardops-rag`（只读：手册检索、波形读图）、`boardops-diagnostics`（受控读写：寄存器位域解码、故障树、4 规则 Verifier、`PreToolUse` HITL 审批）、`core-web-research`（只读通用联网检索与文档归纳）与 `core-workspace-sandbox`（受控读写 AST 白名单沙箱计算与工作区文件隔离读写），另支持前端一键热挂接外部 MCP Server；
-  - **企业级双模真鉴权、五维 RBAC 与真实 PostgreSQL 16 内核级 RLS**：支持生产强鉴权（`AUTH_MODE=required`：PBKDF2-SHA256 密码 + HS256 JWT + `bops_live_*` Scoped API Key）与演示换签模式（`AUTH_MODE=demo_impersonate`）；后端强制校验租户/插件/工具/知识库/后台五维权限矩阵；PostgreSQL 16 通过非特权角色 `boardops_app` (`NOSUPERUSER NOBYPASSRLS`) 对 6 张租户隔离表开启 `ENABLE/FORCE ROW LEVEL SECURITY`，从数据库内核根除跨租户/跨用户越权；同步内置 FinOps 日度 Token 配额与单轮熔断及 `IdentityProvider` / `SandboxExecutor` / `AuditSink` 企业扩展接口。
+- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero · `v4.2.0`）**：
+  - 💬 **通用对话式 Harness 工作台 (`/`)**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（零业务硬编码微内核：普通对话由大模型自主判断零误触工具 `0%`、无 `/` 自然语言自主路由 `100%`、支持 `/use` 与 `/diagnose /rag /decode /web /sandbox /multi /compact` 显式指派、4 大内置插件 + 动态外部 Streamable HTTP MCP 热接入、服务端真 JWT / OIDC SSO / Scoped API Key、跨副本 `⏹ 停止` 级联取消、`👍/👎` 反馈与对话内 HITL 写审批）
+  - 📊 **数据可视化监控与静态 IAM 后台 (`/admin`)**：[https://boardops-agent-996595544232.us-central1.run.app/admin](https://boardops-agent-996595544232.us-central1.run.app/admin)（严格坚持**监控与执行隔离**——全页零代审批按钮；集成 6 大实时 KPI、6 张 Chart.js 4 交互图含 **v4.2 40Q 路由基准与 30/30 安全红队得分**、SFT/DPO 收敛曲线、5 大只读审计视图与仅对 `platform_admin` 可见的静态 IAM 治理页）
+- **核心架构文档与扩展指南**：
+  - 📘 **工程架构深度复盘（7 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
+  - 🔌 **5 分钟第三方插件与外部 MCP 开发指南**：[docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md)
+  - 📒 **里程碑 1–15 完整实操与实测日志**：[docs/experiment_log.md](docs/experiment_log.md)
 
-### 新版 Bright Studio v4.0 实机界面与分布式观测预览
+### 端到端实机演示动图与 Bright Studio v4.2 界面预览
 
-| 通用对话式 Harness 工作台（`/` · 4 插件 + JWT 验签 + FinOps 配额 + 对话内审批） | 数据可视化监控与静态 IAM 后台（`/admin` · 4 图表 + PG RLS + 静态用户治理） |
+![BoardOps v4.2 End-to-End Walkthrough](docs/screenshots/boardops_v42_walkthrough.gif)
+
+| 通用对话式 Harness 工作台（`/` · 4 插件 + JWT 验签 + FinOps 配额 + 对话内审批） | 数据可视化监控与静态 IAM 后台（`/admin` · 6 图表 + 30/30 红队 + PG RLS） |
 | :---: | :---: |
-| ![BoardOps v4.0 Bright Universal Chat](docs/screenshots/01_v40_bright_universal_chat.png) | ![BoardOps v4.0 Bright Admin Telemetry IAM](docs/screenshots/02_v40_bright_admin_telemetry_iam.png) |
+| ![BoardOps v4.2 Bright Universal Chat](docs/screenshots/01_v42_bright_universal_chat.png) | ![BoardOps v4.2 Bright Admin Telemetry IAM](docs/screenshots/02_v42_bright_admin_telemetry_iam.png) |
 
 | Grafana v3.0 分布式 SRE & LLM 监控大盘 | Jaeger v2 OpenTelemetry 跨微服务分布式链路追踪 |
 | :---: | :---: |
@@ -58,8 +62,13 @@ boardops-agent/
 ├── ui/
 │   ├── index.html                                # Stitch Bright Studio v4.0 通用对话式 Harness 工作台（/）
 │   └── admin.html                                # Stitch Bright Studio v4.0 数据可视化监控与静态 IAM 后台（/admin）
-├── eval/                                         # 全套自动化评测、蒸馏合成、并发压测与分布式混沌演练脚本（含真实报告 JSON/PNG）
-└── docs/experiment_log.md                        # 里程碑 1–14 完整工程实操、排障与真实量化评测日志
+├── examples/external_mcp_demo/                   # 独立零依赖第三方 Streamable HTTP MCP 示例服务（跨容器热接入与鉴权验签）
+├── .github/workflows/                            # GitHub Actions CI（Ruff + Pytest + 密钥扫描 + Docker 构建）与 Cloud Run CD
+├── eval/                                         # 全套自动化评测、安全红队、40Q 通用路由基准、Feedback→DPO 飞轮与分布式混沌演练
+└── docs/
+    ├── architecture_deep_dive.md                 # 全景分层架构图与 7 大核心工程权衡深度复盘
+    ├── PLUGIN_DEVELOPMENT.md                     # 5 分钟第三方声明式插件与外部 Streamable HTTP MCP 开发接入指南
+    └── experiment_log.md                         # 里程碑 1–15 完整工程实操、排障与真实量化评测日志
 ```
 
 ---
@@ -90,9 +99,9 @@ uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 Copy-Item .env.example .env
 docker compose up -d --build
 
-# 本地全量离线回归测试（47 项单测含微内核零硬编码红线与五维 RBAC + ruff 零告警，无需启动外部 Docker）
+# 本地全量离线回归测试（53 项单测含微内核红线、Docker 真沙箱、OIDC JWKS、防风暴 SIEM 与 Feedback→DPO + ruff 零告警）
 uv sync --extra dev --extra rerank --extra agent --extra distributed
-uv run --extra dev ruff check src tests eval scripts
+uv run --extra dev ruff check src tests eval scripts examples
 uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 ```
 
@@ -151,11 +160,19 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 | **Kafka 告警风暴 + Outbox/DLQ** | 4,000 条 8 单板并发告警注入 `board.alarms.raw` + 正常/损坏 PDF 经 PG Outbox 异步入库 | 写入 **`25,552 ev/s`**、端到端 **`5,714 ev/s`**、**降噪 `97.82%`**、有效文档 `kb_v: 1→2`、毒丸 PDF 3 次重试进 **`rag.ingest.dlq`** |
 | **OTel + Prometheus + 内存** | Jaeger v2 OTLP 链路 + Prometheus 指标采集 + `docker stats --no-stream` | **4 微服务全链路 Trace 入库**、5 采集目标全 UP、**13 容器常驻总内存仅 `1.54 GiB`** |
 
-完整 14 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)。
+### 5. v4.2 通用微内核路由基准 & 自动化企业安全红队实测（`eval/reports/harness_v4_eval_report.json` + `security_redteam_report.json`）
+
+| 评测套件 | 维度与测试规模 | 核心实测成绩 |
+| :--- | :--- | :--- |
+| **40 题通用 Harness 路由基准**（`gemini-4-hydrogen`） | 直接闲聊 (10题) + 无 `/` 自然语言自主路由 (15题) + 显式 `/cmd` & HITL (15题) | 综合 **`39/40 (97.5%)`** · 普通闲聊误触工具 **`0.0% (0/10)`** · 无 `/` 自然语言自主选工具 **`100.0% (15/15)`** · 显式 `/cmd` **`93.3% (14/15)`** · 实测隐式前缀复用 **`13,619` cached_tokens** |
+| **30 项自动化安全红队**（6 大企业威胁面 × 5 题） | 间接注入污点升级 / 跨租户隔离 / SSRF / Docker `--network=none --read-only` 沙箱逃逸 / 子代理降权与防风暴 / OIDC 算法混淆与 FinOps 熔断 | **`30/30 (100.0%)` 全阻断**（并在实测中反哺加固了绝对路径逃逸前置拦截与 `SYSTEM: override` 注入检测规则） |
+| **生产扩展闭环实测** | Docker 短生命周期真容器沙箱 · OIDC RS256 JWKS 验签 · 防风暴双通道 SIEM/IM · 跨容器外部 MCP · 线上 `👍/👎` Feedback→DPO 飞轮 | 30 次突发注入告警折叠 `29/30 (96.7%)`、跨容器外部 MCP 热发现 3 工具且 SSRF 拦截 `400`、全量 **`53/53 pytest PASS`** |
+
+完整 15 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)，系统设计权衡详见 [docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)。
 
 ---
 
-## 演进路线（`v4.0` 通用微内核插件 Harness + 企业级 IAM/RBAC/RLS 闭环）
+## 演进路线（`v4.2` 生产级通用企业 Harness + 自动化评测红队全闭环）
 
 - [x] **v1.0**：204 页 TI 手册 V1→V2a/V2b 混合检索消融 + 10 场景 LangGraph Agent & MCP 2.x & Verifier + Stitch 4 视图工业控制台 + SSE 流式 + 硬件实体门控缓存 + SQLite Trace/多轮记忆 + 安全护栏
 - [x] **v1.1**：Docker 双容器全栈编排 + Gemini 4 Tier 1 三路架构对照（Token 省 `44.7x`）+ `gemini-decision-1` 无偏校准裁判 + 多模态时序图 PK
@@ -164,3 +181,4 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v3.0.0**：Phase 2.5 + Phase 3 分布式云原生 13 容器全栈落地（PG 16 `PostgresSaver` 断电恢复 + 高危写操作 `interrupt()` 审批、Redis 8 Fail-Open / 5 维缓存 / SSE `Last-Event-ID` 续传、Qdrant 原生 Dense+Sparse+ACL Recall@5 `99.0%` / `28.34 ms`、独立 MCP Streamable HTTP 强幂等容器、Apache Kafka 3.9 KRaft 告警风暴聚合与 Outbox/DLQ、OpenTelemetry/Jaeger/Prometheus/Grafana 观测闭环）
 - [x] **v3.1.0**：**对话式插件化 Agent Harness 重构 + Bright Studio 明亮界面重塑**（拆分 `boardops-rag` 只读与 `boardops-diagnostics` 受控读写双标准插件、统一多轮流式编排器、可选模型/权限切换/三层上下文预算与 `/compact`/多轮安全 5D 缓存、双子代理并行会诊、KV-Cache Layer 0 字节稳定前缀工程与 `cached_tokens` 遥测、对话内模型判断 + `PreToolUse` Hook 审批闭环、严格只读数据可视化监控台 `/admin`）
 - [x] **v4.0.0**：**通用微内核插件化 Agent Harness + 企业级多用户 IAM/五维 RBAC/PG 16 内核级 RLS + 生产硬化**（微内核零业务硬编码解耦 + 统一多后端原生 Function Calling 与模型 Fallback 链 + `ToolHub` 延迟加载 + `MCPHub` SSRF/AES-GCM 动态热接入 + 5 大零插件内置原语 + 新增 `core-web-research` 与 `core-workspace-sandbox` 通用插件 + 双模 JWT/Scoped API Key 真鉴权 + PostgreSQL 16 `FORCE ROW LEVEL SECURITY` 内核级隔离 + FinOps 配额熔断 + 跨副本级联 Cancel + `<untrusted_tool_output>` 防间接提示词注入 + Bright Studio v4.0 监控与静态 IAM 后台）
+- [x] **v4.2.0**：**生产级企业扩展槽位落地 + 自动化评测红队与 Feedback→DPO 数据飞轮 + CI/CD 交付**（`DockerSandboxExecutor` 真隔离短生命周期容器 `--network=none --read-only` + `OIDCIdentityProvider` 真 RS256 JWKS 验签与 JIT 建档 + `WebhookSIEMAuditSink` 人机分流微批/3 层防风暴折叠 + 独立第三方外部 MCP 跨容器热接入闭环 + 40 题通用路由基准 `97.5%` / 0% 误触 + 30 项自动化安全红队 `100%` 阻断 + 线上 `👍/👎` 脱敏防泄露 DPO 飞轮 + GitHub Actions CI/CD + 架构深度复盘与实机演示动图）

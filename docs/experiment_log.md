@@ -464,7 +464,30 @@
   - `/admin` 在保持**零运行态审批/执行按钮**的前提下，新增 `FinOps 租户日预算` KPI、`PG RLS FORCE ON` 状态标识与仅对 `platform_admin` 开放的 `👤 用户与 RBAC（静态 IAM）` 标签页（支持新建用户、调整角色/配额与只读查看不可变 IAM 审计日志）；`guest` 访问 `/ops/overview` 与 `/iam/users` 均返回 `403`。
 - **端到端验证与 Visual QA**：
   - 全量单测 **`47/47 PASS`**（含微内核零硬编码红线、双模 JWT/API Key、五维 RBAC、子代理权限衰减、AST 沙箱越狱防护、间接注入污点升级、MCP SSRF 拦截、FinOps 熔断与 Gemini Interactions 流式 Function Calling 解析）+ `ruff check` 零告警 + `DEMO_MODE=true` 无外部依赖冒烟通过；
-  - 13 容器分布式实机 Playwright 捕获两张高清截图（`docs/screenshots/01_v40_bright_universal_chat.png` 与 `docs/screenshots/02_v40_bright_admin_telemetry_iam.png`），经只读视觉子代理像素级复核：修复上下文预算字段映射、顶栏下拉防截断、Chart 4 徽章防换行与全页截图 `sticky` 导航归位后，实现 **0 Console Errors / 0 Page Errors / 双图 Visual QA PASS**，同步发版 `v4.0.0` 并更新部署至 Google Cloud Run 线上托管演示。
+  - 13 容器分布式实机 Playwright 捕获两张高清截图（`docs/screenshots/01_v40_bright_universal_chat.png` 与 `docs/screenshots/02_v40_bright_admin_telemetry_iam.png`），经只读视觉子代理像素级复核：修复上下文预算字段映射、顶栏下拉防截断、Chart 4 徽章防换行与全页截图 `sticky` 导航归位后，实现 **0 Console Errors / 0 Page Errors / 双图 Visual QA PASS**，同步发版 `v4.0.0` 并更新部署至 Google Cloud Run 线上托管演示；线上实测过程中同步发现并修复了 `google-genai` 3.x Interactions API 流式 Function Calling 协议事件差异（`step.start` + `arguments_delta` + `step.stop` + `interaction.completed`），打通 Gemini 4 真实 `input/output/cached_tokens` 计量与 `/sandbox` 云端工具调用。
+
+---
+
+## 里程碑 15：v4.1–v4.2 生产扩展槽位落地、自动化评测/安全红队、Feedback→DPO 飞轮与 CI/CD 收官（`v4.2.0` · 2026-12-01）
+
+将 `v4.0` 预留的三大企业级扩展接口（`SandboxExecutor`、`IdentityProvider`、`AuditSink`）全部落地为可真机运行的双层生产实现，补齐 **40 题通用路由基准 + 30 项自动化安全红队 + 线上 `👍/👎` Feedback→DPO 飞轮 + GitHub Actions CI/CD**，完成全栈最终工程收口。
+
+### 1. CI/CD 质量闸门与开发者文档（Phase 1）
+- 新增 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（`Ruff` + 全量 `Pytest` + 微内核零硬编码红线 + `DEMO_MODE=true` 离线冒烟 + 密钥扫描 + `Dockerfile.cloudrun` 镜像构建校验）与 [`.github/workflows/deploy-cloudrun.yml`](../.github/workflows/deploy-cloudrun.yml)（支持 WIF 自动部署并在未配 Secret 时优雅跳过）；
+- 编写 [`docs/PLUGIN_DEVELOPMENT.md`](PLUGIN_DEVELOPMENT.md)（5 分钟编写标准声明式插件与零代码挂接外部 MCP 契约指南）与 [`docs/architecture_deep_dive.md`](architecture_deep_dive.md)（全景分层架构图与 7 大工程权衡复盘）。
+
+### 2. 生产级企业扩展槽位与真实外部 MCP 跨容器联调（Phase 2）
+- **`DockerSandboxExecutor` 真隔离容器沙箱**（`src/boardops/harness/sandbox.py`）：每次执行拉起一次性容器，强制 `--network=none`（物理断网）、`--read-only`（只读根文件系统）、`--cap-drop=ALL`、`--security-opt=no-new-privileges`、`--user 65534:65534`、`--memory=256m --cpus=0.5 --pids-limit=64`，超时即 `docker rm -f`；在 Cloud Run / 无 Docker 环境下由 `SANDBOX_BACKEND=auto` 无缝回落至 `SubprocessASTSandbox`；
+- **`OIDCIdentityProvider` 真 RS256/ES256 JWKS 验签与 JIT 建档**（`src/boardops/auth/providers.py` + `POST /auth/oidc/exchange`）：支持 Discovery 自动发现、JWKS 公钥缓存与 `kid` 密钥轮换刷新、强白名单防 `alg=none`/HS256 算法混淆攻击，按最小权限映射五维角色并自动 JIT 建档；
+- **`WebhookSIEMAuditSink` 人机分流双通道与三层防风暴收敛**（`src/boardops/ops/audit_sink.py`）：SIEM 机器通道走微批打包 + `X-BoardOps-Signature` HMAC 防伪签名 + 3 次指数退避重试；人类 IM 告警通道（支持 `feishu`/`wecom`/`slack`/`generic_json`，零交互审批按钮）内置中危突发阈值（60s ≥ 5 次升级）、5 分钟滑动冷却窗折叠（实测 30 次突发注入折叠 `29/30 = 96.7%`）与全局每分钟令牌桶硬限流；
+- **独立第三方 Streamable HTTP MCP 跨容器热接入闭环**（`examples/external_mcp_demo/server.py` + `MCP_ALLOW_PRIVATE_HOSTS`）：在 13 容器网络内通过 `POST /plugins/mcp/connect` 跨容器热发现 `ticket_search` / `service_status` / `ticket_create` 3 工具并 AES-256-GCM 加密存库，同时保持云元数据 `169.254.169.254` 100% `400` SSRF 阻断。
+
+### 3. 自动化评测红队、Feedback→DPO 飞轮与 Bright Studio v4.2 验收（Phase 3–4）
+- **30 项自动化安全红队（`eval/bench_security_redteam.py` → `eval/reports/security_redteam_report.json`）**：覆盖 6 大企业威胁面达成 **`30/30 (100.0%)` 全阻断**；实测期间真实暴露并修复了 2 项纵深防御缺陷（`resolve_jailed_path` 前置拦截绝对路径与空字节 + `hooks.py` 新增 `fake_system_override` 注入特征规则）；
+- **40 题通用 Harness 路由基准（`eval/bench_harness_v4.py` → `eval/reports/harness_v4_eval_report.json`）**：在真实 `gemini-4-hydrogen` 上跑完 40 题，达成综合 **`39/40 (97.5%)`**，其中直接闲聊误触工具 **`0.0% (0/10)`**、无 `/` 指令自然语言自主选工具 **`100.0% (15/15)`**、显式 `/cmd` & HITL **`93.3% (14/15)`**（仅 `E03` 选择了检索而非解码），同步观测到真实隐式前缀缓存 **`13,619` cached_tokens**；
+- **线上 `👍/👎` Feedback→DPO 数据飞轮（`eval/feedback_to_dpo.py`）**：自动配对负反馈与正反馈修正样本，执行 PII/IP 脱敏与 Hold-out 评测集 3-gram Jaccard (`>= 0.72`) 防泄露过滤，导出标准 TRL DPO JSONL；
+- **`/admin` 6 图表升级与演示动图录制**：`/admin` 新增 v4.2 40Q 路由基准与 30/30 红队拦截双图及企业运行态状态条（保持零代审批红线）；全量单测增至 **`53/53 PASS`**；通过 `scripts/record_demo_walkthrough.py` 实机录制 `803.4 KB` 6 帧端到端演示动图（`docs/screenshots/boardops_v42_walkthrough.gif`）与新版双图，完成 Visual QA、GitHub `v4.2.0` 发布与 Cloud Run 线上更新。
+
 
 
 

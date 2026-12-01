@@ -1,0 +1,89 @@
+name: Deploy to Google Cloud Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Google Cloud Run region"
+        default: "us-central1"
+      service_name:
+        description: "Cloud Run service name"
+        default: "boardops-agent"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: Build & Deploy Serverless Demo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check GCP Workload Identity secrets
+        id: check_secrets
+        env:
+          WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA_EMAIL: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
+        run: |
+          if [ -z "$WIF_PROVIDER" ] || [ -z "$SA_EMAIL" ] || [ -z "$GCP_PROJECT" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "NOTICE: GCP WIF secrets not configured; skipping automated Cloud Run deploy (use scripts/deploy_cloudrun.sh in Cloud Shell)."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (WIF)
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud CLI
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Prepare Dockerfile.cloudrun & Deploy
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          GCP_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REGION: ${{ inputs.region || 'us-central1' }}
+          SERVICE_NAME: ${{ inputs.service_name || 'boardops-agent' }}
+        run: |
+          cp Dockerfile.cloudrun Dockerfile
+          gcloud run deploy "${SERVICE_NAME}" \
+            --project="${GCP_PROJECT}" \
+            --source . \
+            --region "${REGION}" \
+            --allow-unauthenticated \
+            --memory 1Gi \
+            --cpu 1 \
+            --min-instances 0 \
+            --max-instances 2 \
+            --concurrency 20 \
+            --timeout 120 \
+            --set-env-vars "DEMO_MODE=true,AUTH_MODE=demo_impersonate,DEFAULT_LLM_PROVIDER=gemini,GEMINI_API_KEY=${GEMINI_API_KEY}" \
+            --quiet
+
+      - name: Verify live HTTPS endpoints
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          GCP_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ inputs.region || 'us-central1' }}
+          SERVICE_NAME: ${{ inputs.service_name || 'boardops-agent' }}
+        run: |
+          URL="$(gcloud run services describe "${SERVICE_NAME}" --project="${GCP_PROJECT}" --region="${REGION}" --format='value(status.url)')"
+          echo "Deployed URL: ${URL}"
+          curl -fsS "${URL}/health"
+          curl -fsS -o /dev/null "${URL}/"
+          curl -fsS -o /dev/null "${URL}/admin"
+          echo "CLOUDRUN_LIVE_VERIFY_PASS"

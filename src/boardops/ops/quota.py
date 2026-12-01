@@ -93,8 +93,22 @@ class FinOpsQuotaManager:
         t_used = self._get_count(t_key)
         u_used = self._get_count(u_key)
         if t_used >= tenant_limit:
+            from boardops.ops.audit_sink import get_audit_sink
+
+            get_audit_sink().emit(
+                "quota_exceeded",
+                {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "tenant", "used": t_used, "limit": tenant_limit},
+                severity="high",
+            )
             raise QuotaExceededError(f"tenant:{principal.tenant_id}", t_used, tenant_limit)
         if u_used >= user_limit:
+            from boardops.ops.audit_sink import get_audit_sink
+
+            get_audit_sink().emit(
+                "quota_exceeded",
+                {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "user", "used": u_used, "limit": user_limit},
+                severity="high",
+            )
             raise QuotaExceededError(f"user:{principal.username}", u_used, user_limit)
         return {
             "day": day,

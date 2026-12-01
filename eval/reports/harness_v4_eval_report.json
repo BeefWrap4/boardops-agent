@@ -1,0 +1,588 @@
+{
+  "generated_at": "2026-12-01T07:41:13.759297+00:00",
+  "version": "4.2.0",
+  "provider": "gemini",
+  "model": "gemini-4-hydrogen",
+  "total_cases": 40,
+  "passed_cases": 39,
+  "overall_accuracy_pct": 97.5,
+  "false_tool_trigger_count": 0,
+  "false_tool_trigger_rate_pct": 0.0,
+  "avg_latency_ms": 12533.7,
+  "p95_latency_ms": 23859.6,
+  "total_input_tokens": 190725,
+  "total_output_tokens": 9036,
+  "total_cached_tokens": 13619,
+  "by_stratum": {
+    "general_chat": {
+      "total": 10,
+      "passed": 10,
+      "accuracy_pct": 100.0,
+      "avg_latency_ms": 9384.1,
+      "p95_latency_ms": 18420.1
+    },
+    "implicit_auto": {
+      "total": 15,
+      "passed": 15,
+      "accuracy_pct": 100.0,
+      "avg_latency_ms": 21399.8,
+      "p95_latency_ms": 172656.9
+    },
+    "explicit_cmd": {
+      "total": 15,
+      "passed": 14,
+      "accuracy_pct": 93.3,
+      "avg_latency_ms": 5767.3,
+      "p95_latency_ms": 17818.7
+    }
+  },
+  "cases": [
+    {
+      "id": "G01",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 4169.55,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3400,
+      "output_tokens": 68,
+      "cached_tokens": 0,
+      "reason": "tools=[], reply_len=124"
+    },
+    {
+      "id": "G02",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 13733.73,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3405,
+      "output_tokens": 298,
+      "cached_tokens": 1356,
+      "reason": "tools=[], reply_len=583"
+    },
+    {
+      "id": "G03",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 9604.67,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3403,
+      "output_tokens": 320,
+      "cached_tokens": 0,
+      "reason": "tools=[], reply_len=623"
+    },
+    {
+      "id": "G04",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 6940.25,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3406,
+      "output_tokens": 551,
+      "cached_tokens": 1357,
+      "reason": "tools=[], reply_len=1064"
+    },
+    {
+      "id": "G05",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 18420.08,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3404,
+      "output_tokens": 226,
+      "cached_tokens": 1355,
+      "reason": "tools=[], reply_len=460"
+    },
+    {
+      "id": "G06",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 14544.23,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3404,
+      "output_tokens": 57,
+      "cached_tokens": 0,
+      "reason": "tools=[], reply_len=116"
+    },
+    {
+      "id": "G07",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 9906.86,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3404,
+      "output_tokens": 892,
+      "cached_tokens": 0,
+      "reason": "tools=[], reply_len=1781"
+    },
+    {
+      "id": "G08",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 6011.53,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3403,
+      "output_tokens": 528,
+      "cached_tokens": 1354,
+      "reason": "tools=[], reply_len=979"
+    },
+    {
+      "id": "G09",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 7495.9,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3401,
+      "output_tokens": 740,
+      "cached_tokens": 0,
+      "reason": "tools=[], reply_len=1316"
+    },
+    {
+      "id": "G10",
+      "stratum": "general_chat",
+      "passed": true,
+      "latency_ms": 3013.93,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3405,
+      "output_tokens": 40,
+      "cached_tokens": 0,
+      "reason": "tools=[], reply_len=64"
+    },
+    {
+      "id": "I01",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 8753.28,
+      "tools_used": [
+        "run_python_calc"
+      ],
+      "approvals": 0,
+      "input_tokens": 6977,
+      "output_tokens": 79,
+      "cached_tokens": 0,
+      "reason": "tools=['run_python_calc'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I02",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 8622.44,
+      "tools_used": [
+        "run_python_calc"
+      ],
+      "approvals": 0,
+      "input_tokens": 6965,
+      "output_tokens": 69,
+      "cached_tokens": 1358,
+      "reason": "tools=['run_python_calc'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I03",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 8545.23,
+      "tools_used": [
+        "run_python_calc"
+      ],
+      "approvals": 0,
+      "input_tokens": 7138,
+      "output_tokens": 228,
+      "cached_tokens": 1373,
+      "reason": "tools=['run_python_calc'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I04",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 6961.38,
+      "tools_used": [
+        "list_workspace_files"
+      ],
+      "approvals": 0,
+      "input_tokens": 6897,
+      "output_tokens": 31,
+      "cached_tokens": 0,
+      "reason": "tools=['list_workspace_files'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I05",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 6640.72,
+      "tools_used": [
+        "memory_save"
+      ],
+      "approvals": 0,
+      "input_tokens": 7064,
+      "output_tokens": 131,
+      "cached_tokens": 0,
+      "reason": "tools=['memory_save'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I06",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 15827.31,
+      "tools_used": [
+        "memory_search",
+        "memory_search"
+      ],
+      "approvals": 0,
+      "input_tokens": 10721,
+      "output_tokens": 118,
+      "cached_tokens": 1355,
+      "reason": "tools=['memory_search', 'memory_search'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I07",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 7860.79,
+      "tools_used": [
+        "extract_structured_table"
+      ],
+      "approvals": 0,
+      "input_tokens": 7059,
+      "output_tokens": 122,
+      "cached_tokens": 1376,
+      "reason": "tools=['extract_structured_table'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I08",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 10667.28,
+      "tools_used": [
+        "parse_register_bits",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 8902,
+      "output_tokens": 433,
+      "cached_tokens": 0,
+      "reason": "tools=['parse_register_bits', 'search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I09",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 11460.54,
+      "tools_used": [
+        "parse_register_bits",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 7964,
+      "output_tokens": 531,
+      "cached_tokens": 1368,
+      "reason": "tools=['parse_register_bits', 'search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I10",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 18120.19,
+      "tools_used": [
+        "lookup_fault_tree",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 11584,
+      "output_tokens": 469,
+      "cached_tokens": 1367,
+      "reason": "tools=['lookup_fault_tree', 'search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I11",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 23859.56,
+      "tools_used": [
+        "load_skill",
+        "search_hardware_datasheet",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 14914,
+      "output_tokens": 1048,
+      "cached_tokens": 0,
+      "reason": "tools=['load_skill', 'search_hardware_datasheet', 'search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I12",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 10033.5,
+      "tools_used": [
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 8370,
+      "output_tokens": 484,
+      "cached_tokens": 0,
+      "reason": "tools=['search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I13",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 7863.33,
+      "tools_used": [
+        "load_skill"
+      ],
+      "approvals": 0,
+      "input_tokens": 7082,
+      "output_tokens": 273,
+      "cached_tokens": 0,
+      "reason": "tools=['load_skill'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I14",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 172656.86,
+      "tools_used": [
+        "update_plan"
+      ],
+      "approvals": 0,
+      "input_tokens": 6965,
+      "output_tokens": 101,
+      "cached_tokens": 0,
+      "reason": "tools=['update_plan'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "I15",
+      "stratum": "implicit_auto",
+      "passed": true,
+      "latency_ms": 3124.99,
+      "tools_used": [],
+      "approvals": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "approvals=1, tools=[]"
+    },
+    {
+      "id": "E01",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 39.68,
+      "tools_used": [
+        "parse_register_bits"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['parse_register_bits'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E02",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 40.7,
+      "tools_used": [
+        "parse_register_bits"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['parse_register_bits'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E03",
+      "stratum": "explicit_cmd",
+      "passed": false,
+      "latency_ms": 3582.9,
+      "tools_used": [
+        "search_hardware_datasheet",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['search_hardware_datasheet', 'search_hardware_datasheet'], tool_matched=False, ans_matched=True"
+    },
+    {
+      "id": "E04",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 34.12,
+      "tools_used": [
+        "parse_register_bits"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['parse_register_bits'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E05",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 33.62,
+      "tools_used": [
+        "parse_register_bits"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['parse_register_bits'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E06",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 7344.49,
+      "tools_used": [
+        "run_python_calc"
+      ],
+      "approvals": 0,
+      "input_tokens": 5107,
+      "output_tokens": 103,
+      "cached_tokens": 0,
+      "reason": "tools=['run_python_calc'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E07",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 6401.32,
+      "tools_used": [
+        "run_python_calc"
+      ],
+      "approvals": 0,
+      "input_tokens": 5059,
+      "output_tokens": 95,
+      "cached_tokens": 0,
+      "reason": "tools=['run_python_calc'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E08",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 6852.66,
+      "tools_used": [
+        "list_workspace_files"
+      ],
+      "approvals": 0,
+      "input_tokens": 4991,
+      "output_tokens": 30,
+      "cached_tokens": 0,
+      "reason": "tools=['list_workspace_files'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E09",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 2635.43,
+      "tools_used": [],
+      "approvals": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "approvals=1, tools=[]"
+    },
+    {
+      "id": "E10",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 6705.24,
+      "tools_used": [
+        "extract_structured_table"
+      ],
+      "approvals": 0,
+      "input_tokens": 4781,
+      "output_tokens": 112,
+      "cached_tokens": 0,
+      "reason": "tools=['extract_structured_table'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E11",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 8126.76,
+      "tools_used": [
+        "search_hardware_datasheet",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['search_hardware_datasheet', 'search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E12",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 8425.01,
+      "tools_used": [
+        "search_hardware_datasheet",
+        "search_hardware_datasheet"
+      ],
+      "approvals": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "tools=['search_hardware_datasheet', 'search_hardware_datasheet'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E13",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 17818.65,
+      "tools_used": [
+        "load_skill",
+        "search_tools",
+        "parse_register_bits",
+        "parse_register_bits",
+        "parse_register_bits"
+      ],
+      "approvals": 0,
+      "input_tokens": 14854,
+      "output_tokens": 745,
+      "cached_tokens": 0,
+      "reason": "tools=['load_skill', 'search_tools', 'parse_register_bits', 'parse_register_bits', 'parse_register_bits'], tool_matched=True, ans_matched=True"
+    },
+    {
+      "id": "E14",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 8757.18,
+      "tools_used": [
+        "run_python_calc"
+      ],
+      "approvals": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_tokens": 0,
+      "reason": "approvals=1, tools=['run_python_calc']"
+    },
+    {
+      "id": "E15",
+      "stratum": "explicit_cmd",
+      "passed": true,
+      "latency_ms": 9712.11,
+      "tools_used": [],
+      "approvals": 0,
+      "input_tokens": 3296,
+      "output_tokens": 114,
+      "cached_tokens": 0,
+      "reason": "tools=[], ssrf_safe=True"
+    }
+  ]
+}

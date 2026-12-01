@@ -14,7 +14,7 @@ from boardops.config import Settings, get_settings
 from boardops.harness.mcp_hub import validate_external_url
 from boardops.harness.sandbox import (
     SandboxExecutor,
-    SubprocessASTSandbox,
+    create_sandbox_executor,
     resolve_jailed_path,
     resolve_jailed_workspace_root,
 )
@@ -43,7 +43,7 @@ def register_universal_plugins(
 ) -> None:
     """注册 2 个完全领域无关的通用插件，证明 Harness 微内核无需改动即可热插拔任意插件。"""
     cfg = settings or get_settings()
-    sandbox = sandbox_executor or SubprocessASTSandbox()
+    sandbox = sandbox_executor or create_sandbox_executor(cfg)
 
     def _workspace_base() -> Path:
         if cfg.demo_mode:
@@ -233,9 +233,9 @@ def register_universal_plugins(
     )
 
     def _run_python_calc(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-        _ = ctx
         code = str(args.get("code") or "")
-        return sandbox.run_python(code, timeout_sec=5.0)
+        ws_root = _get_root(ctx) if "principal" in ctx else None
+        return sandbox.run_python(code, timeout_sec=5.0, workspace_dir=ws_root)
 
     tool_hub.register(
         ToolDescriptor(

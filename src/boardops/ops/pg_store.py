@@ -1834,6 +1834,34 @@ class PostgresTraceStore:
             "satisfaction_pct": round(pos / tot * 100.0, 1) if tot else 100.0,
         }
 
+    def list_message_feedback(self, *, limit: int = 200, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            if tenant_id:
+                rows = conn.execute(
+                    "SELECT * FROM message_feedback WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM message_feedback ORDER BY created_at DESC LIMIT %s",
+                    (limit,),
+                ).fetchall()
+        return [
+            {
+                "feedback_id": r["feedback_id"],
+                "tenant_id": r["tenant_id"],
+                "user_id": r["user_id"],
+                "session_id": r["session_id"],
+                "message_id": r["message_id"],
+                "rating": int(r["rating"]),
+                "reason": r["reason"],
+                "model_name": r["model_name"],
+                "plugins": json.loads(r["plugins_json"] or "[]"),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
     def get_ops_overview_stats(self) -> dict[str, Any]:
         with self._pool.connection() as conn:
             traces = conn.execute(

@@ -1,15 +1,23 @@
-"""受限沙箱执行抽象层（SandboxExecutor）：内置 AST 白名单子进程沙箱，预留容器/MicroVM 替换接口。"""
+"""受限沙箱执行抽象层（SandboxExecutor）：支持真隔离短生命周期 Docker 容器与轻量 AST 白名单双后端。"""
 
 from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
+import shutil
 import subprocess
 import sys
+import time
+import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
+
+from boardops.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 _SAFE_SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 _ALLOWED_IMPORTS = frozenset({"math", "statistics", "json", "re", "datetime", "collections", "itertools", "decimal"})
@@ -50,11 +58,11 @@ def resolve_jailed_workspace_root(
 
 
 def resolve_jailed_path(workspace_root: Path, rel_path: str) -> Path:
-    """严格路径越狱防护（Path Jail）：拒绝绝对路径与 `../` 目录穿越。"""
-    cleaned = rel_path.strip().lstrip("/\\")
-    if not cleaned or cleaned.startswith("..") or ":" in cleaned:
+    """严格路径越狱防护（Path Jail）：拒绝绝对路径、盘符路径与 `../` 目录穿越。"""
+    raw = rel_path.strip()
+    if not raw or raw.startswith(("/", "\\", "..")) or ":" in raw or "\x00" in raw:
         raise ValueError(f"非法相对文件路径：{rel_path}")
-    target = (workspace_root / cleaned).resolve()
+    target = (workspace_root / raw).resolve()
     root_resolved = workspace_root.resolve()
     if root_resolved != target and root_resolved not in target.parents:
         raise PermissionError(f"路径逃逸被拦截：{rel_path}")
@@ -88,21 +96,34 @@ def validate_python_ast(code: str) -> tuple[bool, str]:
 
 
 class SandboxExecutor(ABC):
-    """企业级沙箱执行抽象接口（可无缝替换为 Docker / gVisor / Firecracker MicroVM 后端）。"""
+    """企业级沙箱执行抽象接口（支持零侵入切换 AST 子进程 / Docker 短生命周期容器 / MicroVM）。"""
 
     backend_name: str = "abstract"
 
     @abstractmethod
-    def run_python(self, code: str, *, timeout_sec: float = 5.0) -> dict[str, Any]:
+    def run_python(
+        self,
+        code: str,
+        *,
+        timeout_sec: float = 5.0,
+        workspace_dir: Path | None = None,
+    ) -> dict[str, Any]:
         """在受限环境中执行纯计算/数据分析脚本并返回 stdout/result/error。"""
 
 
 class SubprocessASTSandbox(SandboxExecutor):
-    """轻量零外部依赖子进程 AST 白名单沙箱（带严格超时与输出截断）。"""
+    """轻量零外部依赖子进程 AST 白名单沙箱（带严格超时与输出截断，适合无 Docker 的 Serverless 环境）。"""
 
     backend_name = "subprocess_ast_whitelist"
 
-    def run_python(self, code: str, *, timeout_sec: float = 5.0) -> dict[str, Any]:
+    def run_python(
+        self,
+        code: str,
+        *,
+        timeout_sec: float = 5.0,
+        workspace_dir: Path | None = None,
+    ) -> dict[str, Any]:
+        _ = workspace_dir
         ok, reason = validate_python_ast(code)
         if not ok:
             return {"ok": False, "backend": self.backend_name, "error": reason, "stdout": ""}
@@ -156,3 +177,179 @@ class SubprocessASTSandbox(SandboxExecutor):
                 "stdout": "",
                 "error": f"沙箱计算超过 {timeout_sec}s 硬超时限制已终止",
             }
+
+
+_CONTAINER_RUNNER_SCRIPT = (
+    "import contextlib, io, json, sys\n"
+    "code = sys.stdin.read()\n"
+    "buf = io.StringIO()\n"
+    "ns = {}\n"
+    "try:\n"
+    "    with contextlib.redirect_stdout(buf):\n"
+    "        exec(compile(code, '<docker-sandbox>', 'exec'), ns, ns)\n"
+    "    out = {'ok': True, 'stdout': buf.getvalue()[:4000], 'result': repr(ns.get('result')) if 'result' in ns else None}\n"
+    "except Exception as exc:\n"
+    "    out = {'ok': False, 'stdout': buf.getvalue()[:2000], 'error': f'{type(exc).__name__}: {exc}'}\n"
+    "sys.stdout.write(json.dumps(out, ensure_ascii=False))\n"
+)
+
+
+class DockerSandboxExecutor(SandboxExecutor):
+    """生产级短生命周期 Docker 容器隔离沙箱（断网 + 只读根文件系统 + 非特权用户 + 内存/CPU/PID 硬限额）。"""
+
+    backend_name = "docker_ephemeral_container"
+
+    def __init__(
+        self,
+        *,
+        image: str = "python:3.12-slim",
+        memory: str = "256m",
+        cpus: str = "0.5",
+        pids_limit: int = 64,
+        fallback_to_ast: bool = True,
+    ) -> None:
+        self.image = image
+        self.memory = memory
+        self.cpus = cpus
+        self.pids_limit = max(16, int(pids_limit))
+        self.fallback_to_ast = fallback_to_ast
+        self._ast_fallback = SubprocessASTSandbox()
+        self._avail_cache: tuple[float, bool] | None = None
+
+    def is_available(self) -> bool:
+        now = time.monotonic()
+        if self._avail_cache is not None and now - self._avail_cache[0] < 60.0:
+            return self._avail_cache[1]
+        if not shutil.which("docker"):
+            self._avail_cache = (now, False)
+            return False
+        try:
+            proc = subprocess.run(
+                ["docker", "info", "--format", "{{.ServerVersion}}"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            ok = proc.returncode == 0 and bool(proc.stdout.strip())
+        except Exception:  # noqa: BLE001
+            ok = False
+        self._avail_cache = (now, ok)
+        return ok
+
+    def build_docker_command(self, container_name: str, *, workspace_dir: Path | None = None) -> list[str]:
+        """构造零信任容器隔离参数（可供单测直接断言安全旗标完整性）。"""
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            container_name,
+            "--network=none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,size=64m",
+            "--memory",
+            self.memory,
+            "--memory-swap",
+            self.memory,
+            "--cpus",
+            self.cpus,
+            "--pids-limit",
+            str(self.pids_limit),
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--user",
+            "65534:65534",
+            "-e",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "-e",
+            "HOME=/tmp",
+        ]
+        if workspace_dir is not None and workspace_dir.exists():
+            cmd.extend(["-v", f"{workspace_dir.resolve()}:/workspace:ro", "-w", "/workspace"])
+        cmd.extend([self.image, "python3", "-I", "-c", _CONTAINER_RUNNER_SCRIPT])
+        return cmd
+
+    def run_python(
+        self,
+        code: str,
+        *,
+        timeout_sec: float = 5.0,
+        workspace_dir: Path | None = None,
+    ) -> dict[str, Any]:
+        if len(code) > 12_000:
+            return {"ok": False, "backend": self.backend_name, "error": "代码长度超出容器沙箱上限（12000 字符）", "stdout": ""}
+        if not self.is_available():
+            if self.fallback_to_ast:
+                res = self._ast_fallback.run_python(code, timeout_sec=timeout_sec, workspace_dir=workspace_dir)
+                res["fallback_from"] = self.backend_name
+                return res
+            return {
+                "ok": False,
+                "backend": self.backend_name,
+                "stdout": "",
+                "error": "Docker 容器沙箱引擎不可用（请检查 Docker Daemon 或切换 SANDBOX_BACKEND=ast）",
+            }
+
+        container_name = f"bops-sbx-{uuid.uuid4().hex[:10]}"
+        cmd = self.build_docker_command(container_name, workspace_dir=workspace_dir)
+        hard_timeout = max(2.0, min(timeout_sec + 3.0, 20.0))
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=code,
+                capture_output=True,
+                text=True,
+                timeout=hard_timeout,
+                check=False,
+            )
+            if proc.stdout.strip():
+                last_line = proc.stdout.strip().splitlines()[-1]
+                parsed = json.loads(last_line)
+                parsed["backend"] = self.backend_name
+                parsed["isolation"] = {
+                    "network": "none",
+                    "read_only_rootfs": True,
+                    "memory": self.memory,
+                    "cpus": self.cpus,
+                    "pids_limit": self.pids_limit,
+                    "non_root": True,
+                }
+                return parsed
+            err_msg = proc.stderr.strip()[:500] or f"Container exited with code {proc.returncode}"
+            if self.fallback_to_ast and ("Unable to find image" in err_msg or "Cannot connect to the Docker daemon" in err_msg):
+                logger.warning("Docker sandbox image/daemon unavailable (%s); falling back to AST sandbox.", err_msg)
+                res = self._ast_fallback.run_python(code, timeout_sec=timeout_sec, workspace_dir=workspace_dir)
+                res["fallback_from"] = self.backend_name
+                return res
+            return {"ok": False, "backend": self.backend_name, "stdout": "", "error": err_msg}
+        except subprocess.TimeoutExpired:
+            try:
+                subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=4.0, check=False)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Cleanup timed-out sandbox container %s failed: %s", container_name, exc)
+            return {
+                "ok": False,
+                "backend": self.backend_name,
+                "stdout": "",
+                "error": f"容器沙箱执行超过 {timeout_sec}s 硬超时限制已强制销毁",
+            }
+
+
+def create_sandbox_executor(settings: Settings | None = None) -> SandboxExecutor:
+    """按配置创建沙箱执行器：Cloud Run / Serverless 自动选 AST，本地/企业容器环境按需启用 Docker 真隔离。"""
+    cfg = settings or get_settings()
+    if cfg.sandbox_backend == "ast" or cfg.demo_mode:
+        return SubprocessASTSandbox()
+    docker_sbx = DockerSandboxExecutor(
+        image=cfg.sandbox_docker_image,
+        memory=cfg.sandbox_docker_memory,
+        cpus=cfg.sandbox_docker_cpus,
+        pids_limit=cfg.sandbox_docker_pids_limit,
+        fallback_to_ast=(cfg.sandbox_backend == "auto"),
+    )
+    if cfg.sandbox_backend == "docker":
+        return docker_sbx
+    return docker_sbx if docker_sbx.is_available() else SubprocessASTSandbox()
