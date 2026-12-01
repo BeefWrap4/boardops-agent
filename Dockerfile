@@ -14,8 +14,9 @@ RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ uv
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --extra agent --no-install-project
 
-# 再拷贝源码、Stitch 前端与评测报告
+# 再拷贝源码、标准插件目录、Stitch 前端与评测报告
 COPY src ./src
+COPY plugins ./plugins
 COPY ui ./ui
 COPY eval ./eval
 COPY data ./data

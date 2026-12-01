@@ -134,6 +134,33 @@ class PostgresTraceStore:
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_pg_incidents_created ON incident_records(created_at DESC)",
+            """
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                session_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                enabled_plugins_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                model_provider TEXT NOT NULL DEFAULT 'local',
+                model_name TEXT NOT NULL DEFAULT '',
+                acl_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                summary_text TEXT NOT NULL DEFAULT '',
+                message_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_chat_sessions_updated ON chat_sessions(updated_at DESC)",
+            """
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id BIGSERIAL PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                blocks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                meta_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_chat_messages_session ON chat_messages(session_id, id)",
         ]
         with self._pool.connection() as conn:
             for stmt in ddl_statements:
@@ -591,6 +618,236 @@ class PostgresTraceStore:
                 }
             )
         return out
+
+    def list_ingest_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ingest_jobs ORDER BY updated_at DESC LIMIT %s",
+                (limit,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            depts = r["allowed_depts_json"]
+            out.append(
+                {
+                    "job_id": r["job_id"],
+                    "filename": r["filename"],
+                    "doc_type": r["doc_type"],
+                    "security_level": int(r["security_level"]),
+                    "allowed_depts": json.loads(depts) if isinstance(depts, str) else list(depts),
+                    "status": r["status"],
+                    "retry_count": int(r["retry_count"]),
+                    "chunk_count": int(r["chunk_count"]),
+                    "error_message": r["error_message"],
+                    "created_at": r["created_at"],
+                    "updated_at": r["updated_at"],
+                }
+            )
+        return out
+
+    # ==================== V3.1 统一多轮会话与只读可观测聚合 ====================
+
+    def upsert_chat_session(
+        self,
+        *,
+        session_id: str,
+        title: str,
+        enabled_plugins: list[str],
+        model_provider: str = "local",
+        model_name: str = "",
+        acl: dict[str, Any] | None = None,
+        summary_text: str | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO chat_sessions (
+                    session_id, title, enabled_plugins_json, model_provider, model_name,
+                    acl_json, summary_text, message_count, created_at, updated_at
+                ) VALUES (%s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, 0, %s, %s)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    title = CASE WHEN chat_sessions.title = '新对话' AND EXCLUDED.title != '新对话'
+                                 THEN EXCLUDED.title ELSE chat_sessions.title END,
+                    enabled_plugins_json = EXCLUDED.enabled_plugins_json,
+                    model_provider = EXCLUDED.model_provider,
+                    model_name = EXCLUDED.model_name,
+                    acl_json = EXCLUDED.acl_json,
+                    summary_text = COALESCE(%s, chat_sessions.summary_text),
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (
+                    session_id,
+                    title[:80],
+                    json.dumps(enabled_plugins, ensure_ascii=False),
+                    model_provider,
+                    model_name,
+                    json.dumps(acl or {}, ensure_ascii=False),
+                    summary_text or "",
+                    now,
+                    now,
+                    summary_text,
+                ),
+            )
+        return self.get_chat_session(session_id) or {"session_id": session_id, "title": title}
+
+    @staticmethod
+    def _decode_session_row(r: dict[str, Any]) -> dict[str, Any]:
+        ep = r["enabled_plugins_json"]
+        acl = r["acl_json"]
+        return {
+            "session_id": r["session_id"],
+            "title": r["title"],
+            "enabled_plugins": json.loads(ep) if isinstance(ep, str) else list(ep),
+            "model_provider": r["model_provider"],
+            "model_name": r["model_name"],
+            "acl": json.loads(acl) if isinstance(acl, str) else dict(acl),
+            "summary_text": r["summary_text"],
+            "message_count": int(r["message_count"]),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def get_chat_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._pool.connection() as conn:
+            r = conn.execute(
+                "SELECT * FROM chat_sessions WHERE session_id = %s",
+                (session_id,),
+            ).fetchone()
+        return self._decode_session_row(r) if r else None
+
+    def list_chat_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT %s",
+                (limit,),
+            ).fetchall()
+        return [self._decode_session_row(r) for r in rows]
+
+    def delete_chat_session(self, session_id: str) -> bool:
+        with self._pool.connection() as conn, conn.transaction():
+            cur = conn.execute("DELETE FROM chat_sessions WHERE session_id = %s", (session_id,))
+            conn.execute("DELETE FROM chat_messages WHERE session_id = %s", (session_id,))
+            conn.execute("DELETE FROM conversation_turns WHERE session_id = %s", (session_id,))
+            return bool(cur.rowcount and cur.rowcount > 0)
+
+    def append_chat_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        blocks: list[dict[str, Any]] | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> int:
+        now = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO chat_messages (session_id, role, content, blocks_json, meta_json, created_at)
+                VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s)
+                RETURNING id
+                """,
+                (
+                    session_id,
+                    role,
+                    content,
+                    json.dumps(blocks or [], ensure_ascii=False),
+                    json.dumps(meta or {}, ensure_ascii=False),
+                    now,
+                ),
+            ).fetchone()
+            conn.execute(
+                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = %s WHERE session_id = %s",
+                (now, session_id),
+            )
+            return int(row["id"]) if row else 0
+
+    def list_chat_messages(self, session_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chat_messages WHERE session_id = %s ORDER BY id ASC LIMIT %s",
+                (session_id, limit),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            bl = r["blocks_json"]
+            mt = r["meta_json"]
+            out.append(
+                {
+                    "id": int(r["id"]),
+                    "session_id": r["session_id"],
+                    "role": r["role"],
+                    "content": r["content"],
+                    "blocks": json.loads(bl) if isinstance(bl, str) else list(bl),
+                    "meta": json.loads(mt) if isinstance(mt, str) else dict(mt),
+                    "created_at": r["created_at"],
+                }
+            )
+        return out
+
+    def compact_chat_session(self, session_id: str, summary_text: str) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn, conn.transaction():
+            cur = conn.execute(
+                "DELETE FROM conversation_turns WHERE session_id = %s",
+                (session_id,),
+            )
+            conn.execute(
+                "INSERT INTO conversation_turns (session_id, role, content, created_at) VALUES (%s, 'system_context', %s, %s)",
+                (session_id, summary_text, now),
+            )
+            conn.execute(
+                "UPDATE chat_sessions SET summary_text = %s, updated_at = %s WHERE session_id = %s",
+                (summary_text, now, session_id),
+            )
+            return {
+                "session_id": session_id,
+                "compacted_turns_removed": int(cur.rowcount or 0),
+                "summary_chars": len(summary_text),
+                "summary_text": summary_text,
+            }
+
+    def get_ops_overview_stats(self) -> dict[str, Any]:
+        with self._pool.connection() as conn:
+            traces = conn.execute(
+                "SELECT endpoint, cache_hit, verified, retry_count, latency_ms, total_tokens FROM request_traces"
+            ).fetchall()
+            approvals = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM approval_tickets GROUP BY status"
+            ).fetchall()
+            incidents = conn.execute(
+                "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records"
+            ).fetchone()
+            ingests = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM ingest_jobs GROUP BY status"
+            ).fetchall()
+            sess_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM chat_sessions").fetchone()
+
+        total_req = len(traces)
+        cache_hits = sum(1 for r in traces if r["cache_hit"])
+        ver_rows = [r for r in traces if r["verified"] is not None]
+        ver_pass = sum(1 for r in ver_rows if r["verified"])
+        lats = sorted(float(r["latency_ms"]) for r in traces)
+        p95_ms = round(lats[int(0.95 * (len(lats) - 1))], 2) if lats else 0.0
+        avg_ms = round(sum(lats) / len(lats), 2) if lats else 0.0
+
+        return {
+            "total_requests": total_req,
+            "cache_hits": cache_hits,
+            "cache_hit_rate_pct": round(cache_hits / total_req * 100.0, 1) if total_req else 0.0,
+            "verified_total": len(ver_rows),
+            "verifier_pass_rate_pct": round(ver_pass / len(ver_rows) * 100.0, 1) if ver_rows else 100.0,
+            "avg_latency_ms": avg_ms,
+            "p95_latency_ms": p95_ms,
+            "total_tokens": sum(int(r["total_tokens"] or 0) for r in traces),
+            "approvals_by_status": {r["status"]: int(r["cnt"]) for r in approvals},
+            "incidents_count": int(incidents["cnt"] or 0) if incidents else 0,
+            "incidents_raw_events": int(incidents["raw_sum"] or 0) if incidents else 0,
+            "incidents_avg_noise_reduction_pct": round(float(incidents["avg_nr"] or 0.0), 2) if incidents else 0.0,
+            "ingest_jobs_by_status": {r["status"]: int(r["cnt"]) for r in ingests},
+            "active_sessions": int(sess_cnt["cnt"] or 0) if sess_cnt else 0,
+        }
 
 
 def create_trace_store(settings: Settings | None = None) -> TraceAndMemoryStore | PostgresTraceStore:

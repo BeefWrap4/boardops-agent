@@ -1,0 +1,33 @@
+{
+  "name": "boardops-rag",
+  "displayName": "BoardOps Hardware Knowledge & Vision (RAG)",
+  "version": "3.1.0",
+  "category": "knowledge",
+  "accessMode": "read-only",
+  "description": "只读硬件多源知识库混合检索（Qdrant 原生 Dense+Sparse+Chunk 级 ACL）与示波器波形/原理图多模态理解插件。",
+  "recommends": [],
+  "rules": [
+    "rules/rag-grounding.md"
+  ],
+  "skills": [
+    "skills/datasheet-qa/SKILL.md",
+    "skills/diagram-waveform-qa/SKILL.md"
+  ],
+  "mcpConfig": "mcp_config.json",
+  "hooksConfig": "hooks.json",
+  "readTools": [
+    "search_hardware_datasheet",
+    "analyze_hardware_diagram"
+  ],
+  "writeTools": [],
+  "slashCommands": [
+    {
+      "command": "/rag",
+      "description": "检索 16 份企业多源文档（TI 芯片手册 / ECN / SOP / BOM / 历史复盘）并给出带页码溯源的回答"
+    },
+    {
+      "command": "/diagram",
+      "description": "调用多模态模型解析示波器波形截图或内置芯片手册时序图（如 LMK04828 P.25 SPI 时序）"
+    }
+  ]
+}

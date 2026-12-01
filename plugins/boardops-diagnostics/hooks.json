@@ -1,0 +1,20 @@
+{
+  "hooks": [
+    {
+      "event": "PreToolUse",
+      "id": "hitl_write_approval_gate",
+      "matcher": "sim_*",
+      "handler": "enforce_in_chat_hitl_approval",
+      "mode": "interrupt",
+      "description": "拦截一切 sim_* 高危硬件写工具调用，经 LangGraph interrupt() 持久化挂起并在当前对话中弹出审批卡片，审批通过后签发 HMAC 令牌并强幂等执行"
+    },
+    {
+      "event": "PostResponse",
+      "id": "deterministic_4rule_verifier",
+      "matcher": "diagnosis_output",
+      "handler": "verify_diagnosis_4_rules",
+      "mode": "retry_or_escalate",
+      "description": "对结构化根因诊断强制执行 4 项确定性防幻觉核验，不通过则注入违规清单触发自修复重试，超限安全转人工"
+    }
+  ]
+}

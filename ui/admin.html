@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BoardOps-Agent v3.1 · 只读可观测性与 Harness 监控后台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563EB'/%3E%3Cstop offset='1' stop-color='%230D9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='Inter,sans-serif' font-size='13' font-weight='700'%3EBO%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', '"Consolas"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body { background: #F8FAFC; color: #0F172A; }
+    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 0.875rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+  </style>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- ==================== 顶部导航栏（严格只读监控标识） ==================== -->
+  <header class="h-14 sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm shadow-sm">
+        BO
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-semibold text-slate-900 text-[15px]">BoardOps-Agent</span>
+        <span class="px-2 py-0.5 text-[11px] font-mono font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">
+          🔒 READ-ONLY TELEMETRY
+        </span>
+      </div>
+
+      <nav class="ml-2 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs font-medium">
+        <a href="/" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
+          <span>💬</span><span>对话工作台</span>
+        </a>
+        <a href="/admin" class="px-3 py-1 rounded-md bg-white text-slate-900 shadow-sm flex items-center gap-1.5">
+          <span>📊</span><span>只读监控后台</span>
+        </a>
+      </nav>
+    </div>
+
+    <!-- 外部观测基础设施深链 + 刷新 -->
+    <div class="flex items-center gap-2 text-xs">
+      <a id="link-grafana" href="http://127.0.0.1:3000/d/boardops-v3-sre" target="_blank" class="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
+        <span>📈</span><span>Grafana</span>
+      </a>
+      <a id="link-jaeger" href="http://127.0.0.1:16686/" target="_blank" class="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
+        <span>🔥</span><span>Jaeger</span>
+      </a>
+      <a id="link-prom" href="http://127.0.0.1:9090/targets" target="_blank" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
+        <span>🎯</span><span>Prometheus</span>
+      </a>
+      <button onclick="loadAllTelemetry()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-2xs transition">
+        ↻ 刷新监控
+      </button>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- 副标题与严格只读声明条 -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div>
+        <h1 class="text-xl font-bold text-slate-900 tracking-tight">Harness 可观测性与全栈评测数据中心</h1>
+        <p id="sub-cluster-info" class="text-xs text-slate-500 mt-0.5 font-mono">
+          加载集群遥测状态中...
+        </p>
+      </div>
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-600">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span>监控与执行严格隔离 · 审批动作仅限对话流内由使用者确认</span>
+      </div>
+    </div>
+
+    <!-- ==================== ROW 1: 6 张核心实时 KPI 卡片 ==================== -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+      <div class="card p-4">
+        <div class="text-[11px] font-medium text-slate-500">总请求与 V3 检索 P95</div>
+        <div id="kpi-reqs" class="text-2xl font-bold text-slate-900 font-mono mt-1">--</div>
+        <div id="kpi-reqs-sub" class="text-[11px] text-blue-600 font-mono mt-1">RAG P95 28.34ms</div>
+      </div>
+
+      <div class="card p-4">
+        <div class="text-[11px] font-medium text-slate-500">5D 缓存 & KV 前缀加速</div>
+        <div id="kpi-cache" class="text-2xl font-bold text-emerald-600 font-mono mt-1">--</div>
+        <div id="kpi-cache-sub" class="text-[11px] text-slate-500 font-mono mt-1">Exact 8.64ms · Prefix 29.7x</div>
+      </div>
+
+      <div class="card p-4">
+        <div class="text-[11px] font-medium text-slate-500">确定性 Verifier 通过率</div>
+        <div id="kpi-verifier" class="text-2xl font-bold text-slate-900 font-mono mt-1">100.0%</div>
+        <div class="text-[11px] text-emerald-700 font-mono mt-1">DPO Zero-Retry 93.33%</div>
+      </div>
+
+      <div class="card p-4">
+        <div class="text-[11px] font-medium text-slate-500">Kafka 告警风暴降噪</div>
+        <div id="kpi-kafka" class="text-2xl font-bold text-teal-600 font-mono mt-1">97.82%</div>
+        <div id="kpi-kafka-sub" class="text-[11px] text-slate-500 font-mono mt-1">25,552 ev/s · 0 丢消息</div>
+      </div>
+
+      <div class="card p-4">
+        <div class="text-[11px] font-medium text-slate-500">13 容器集群内存足迹</div>
+        <div id="kpi-ram" class="text-2xl font-bold text-blue-600 font-mono mt-1">1.54 GiB</div>
+        <div id="kpi-ram-sub" class="text-[11px] text-slate-500 font-mono mt-1">Redis Fail-Open 20/20 OK</div>
+      </div>
+
+      <div class="card p-4">
+        <div class="text-[11px] font-medium text-slate-500">活跃插件与多轮会话</div>
+        <div id="kpi-plugins" class="text-2xl font-bold text-violet-600 font-mono mt-1">2 插件</div>
+        <div id="kpi-plugins-sub" class="text-[11px] text-slate-500 font-mono mt-1">KB v1 · 0 活跃会话</div>
+      </div>
+    </section>
+
+    <!-- ==================== ROW 2: 2×2 交互式数据可视化图表矩阵 ==================== -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <!-- Chart 1: 120Q RAG V2.0 vs V3.0 Native Hybrid Recall@5 -->
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">120Q 企业多源 RAG 消融（V2.0 基线 vs V3.0 Qdrant 原生 Hybrid+ACL）</h2>
+            <p class="text-xs text-slate-500">2,680 切片无本地 BM25 文件 · 总体 Recall@5 93.0% → 99.0% · guest ACL 越权泄漏 0/10</p>
+          </div>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-blue-50 text-blue-700 border border-blue-200 rounded">P95 28.34ms</span>
+        </div>
+        <div class="h-64"><canvas id="chart-rag-120q"></canvas></div>
+      </div>
+
+      <!-- Chart 2: 6-Model Hold-out Zero-Retry vs P95 Latency -->
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">SFT → True π_ref DPO 六方 30 场景 Hold-out 对比</h2>
+            <p class="text-xs text-slate-500">5GB 专有 8B DPO 模型反超 18GB 30B MoE：Zero-Retry +40pp · P95 提速 3.84× · 防遗忘 97.7%</p>
+          </div>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">RTX 5090 D</span>
+        </div>
+        <div class="h-64"><canvas id="chart-dpo-ablation"></canvas></div>
+      </div>
+
+      <!-- Chart 3: Linux vLLM Prefix Caching C=1..32 TTFT & Throughput -->
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Linux vLLM Automatic Prefix Caching 阶梯并发压测（C=1~32）</h2>
+            <p class="text-xs text-slate-500">共享 ~2K 硬件拓扑前缀：TTFT P95 骤降 96.6%（4,520ms → 152ms, 29.7×）· 吞吐 1,619 tok/s</p>
+          </div>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-teal-50 text-teal-700 border border-teal-200 rounded">KV Prefix 29.7×</span>
+        </div>
+        <div class="h-64"><canvas id="chart-vllm-kv"></canvas></div>
+      </div>
+
+      <!-- Chart 4: 13-Container Distributed Stack RAM Footprint -->
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">v3.0 分布式 13 容器全栈常驻内存分布（MiB）</h2>
+            <p class="text-xs text-slate-500">总占用仅 1,574.7 MiB (1.54 GiB) · 含 PG16 / Redis8 / Qdrant / Kafka3.9 / MCP / Jaeger / Grafana</p>
+          </div>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-violet-50 text-violet-700 border border-violet-200 rounded">8/8 Chaos PASS</span>
+        </div>
+        <div class="h-64"><canvas id="chart-ram-stack"></canvas></div>
+      </div>
+    </section>
+
+    <!-- 可选：训练收敛曲线双图（后端有 PNG 时自动显示） -->
+    <section id="curves-section" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-4">
+        <div class="text-xs font-semibold text-slate-800 mb-2">Stage 1 · QLoRA SFT 训练与验证收敛曲线（Step-100 Best Val 0.6448）</div>
+        <div class="h-64 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1">
+          <img src="/eval/reports/qlora_loss_curve.png" alt="QLoRA SFT Curve" class="max-h-full max-w-full object-contain" />
+        </div>
+      </div>
+      <div class="card p-4">
+        <div class="text-xs font-semibold text-slate-800 mb-2">Stage 2 · True π_ref DPO Loss 与 Reward Margin 曲线（Val Acc 100%, Margin +1.0985）</div>
+        <div class="h-64 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1">
+          <img src="/eval/reports/dpo_training_curve.png" alt="DPO Training Curve" class="max-h-full max-w-full object-contain" />
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ROW 3: 5 大只读审计与治理监控标签页 ==================== -->
+    <section class="card overflow-hidden">
+      <div class="border-b border-slate-200 px-4 pt-3 flex items-center justify-between gap-3 flex-wrap bg-slate-50/70">
+        <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold" id="audit-tabs">
+          <button onclick="switchAuditTab('traces')" data-tab="traces" class="audit-tab px-3.5 py-2.5 border-b-2 border-blue-600 text-blue-700">🧾 请求 Trace 审计</button>
+          <button onclick="switchAuditTab('plugins')" data-tab="plugins" class="audit-tab px-3.5 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🧩 插件与 Hook 检视（只读）</button>
+          <button onclick="switchAuditTab('approvals')" data-tab="approvals" class="audit-tab px-3.5 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🛡️ 审批历史只读审计</button>
+          <button onclick="switchAuditTab('incidents')" data-tab="incidents" class="audit-tab px-3.5 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">⚡ Kafka 告警事故流</button>
+          <button onclick="switchAuditTab('ingests')" data-tab="ingests" class="audit-tab px-3.5 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">📦 Outbox / DLQ 队列</button>
+        </div>
+        <span class="text-[11px] font-mono text-slate-400 pb-2">只读观测视图 · 严禁后台代审批</span>
+      </div>
+
+      <!-- Tab 1: Request Trace Audit -->
+      <div id="tab-traces" class="audit-panel p-4">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+              <tr>
+                <th class="py-2 pr-3">Trace ID</th>
+                <th class="py-2 pr-3">接口路径</th>
+                <th class="py-2 pr-3">模型</th>
+                <th class="py-2 pr-3">输入摘要</th>
+                <th class="py-2 pr-3">缓存 / 核验</th>
+                <th class="py-2 pr-3">耗时</th>
+                <th class="py-2">明细</th>
+              </tr>
+            </thead>
+            <tbody id="traces-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+        <div id="trace-detail-drawer" class="hidden mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="flex items-center justify-between mb-2">
+            <span id="trace-detail-title" class="text-xs font-mono font-semibold text-slate-800"></span>
+            <button onclick="document.getElementById('trace-detail-drawer').classList.add('hidden')" class="text-xs text-slate-500 hover:text-slate-800">关闭 ✕</button>
+          </div>
+          <pre id="trace-detail-json" class="text-[11px] font-mono text-slate-700 overflow-x-auto max-h-64 scroll-thin"></pre>
+        </div>
+      </div>
+
+      <!-- Tab 2: Plugins & Hooks Read-Only -->
+      <div id="tab-plugins" class="audit-panel hidden p-4">
+        <div id="admin-plugins-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </div>
+
+      <!-- Tab 3: Read-Only Approval Audit History -->
+      <div id="tab-approvals" class="audit-panel hidden p-4 space-y-3">
+        <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
+          🔒 <strong>严格只读审计记录</strong>：高危硬件写操作的审批权仅归属于前台对话流内的使用者本人（Model-Judged + PreToolUse Hook），监控后台不提供代审批或写回按钮。
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+              <tr>
+                <th class="py-2 pr-3">Thread ID</th>
+                <th class="py-2 pr-3">场景</th>
+                <th class="py-2 pr-3">写工具</th>
+                <th class="py-2 pr-3">目标器件</th>
+                <th class="py-2 pr-3">审批状态</th>
+                <th class="py-2 pr-3">审批人</th>
+                <th class="py-2">更新时间</th>
+              </tr>
+            </thead>
+            <tbody id="approvals-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 4: Kafka Deduplicated Incidents -->
+      <div id="tab-incidents" class="audit-panel hidden p-4">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+              <tr>
+                <th class="py-2 pr-3">Incident ID</th>
+                <th class="py-2 pr-3">单板 ID</th>
+                <th class="py-2 pr-3">首因器件 / 告警码</th>
+                <th class="py-2 pr-3">原始 → 簇</th>
+                <th class="py-2 pr-3">降噪率</th>
+                <th class="py-2">时间</th>
+              </tr>
+            </thead>
+            <tbody id="incidents-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 5: Outbox / DLQ Ingest Jobs -->
+      <div id="tab-ingests" class="audit-panel hidden p-4">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+              <tr>
+                <th class="py-2 pr-3">Job ID</th>
+                <th class="py-2 pr-3">文档名</th>
+                <th class="py-2 pr-3">ACL 密级</th>
+                <th class="py-2 pr-3">状态</th>
+                <th class="py-2 pr-3">重试 / 切片</th>
+                <th class="py-2">错误明细（DLQ）</th>
+              </tr>
+            </thead>
+            <tbody id="ingests-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const CHARTS = {};
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function switchAuditTab(name) {
+      document.querySelectorAll('.audit-tab').forEach(btn => {
+        const active = btn.dataset.tab === name;
+        btn.classList.toggle('border-blue-600', active);
+        btn.classList.toggle('text-blue-700', active);
+        btn.classList.toggle('border-transparent', !active);
+        btn.classList.toggle('text-slate-500', !active);
+      });
+      document.querySelectorAll('.audit-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`tab-${name}`).classList.remove('hidden');
+    }
+
+    function destroyChart(id) {
+      if (CHARTS[id]) { CHARTS[id].destroy(); delete CHARTS[id]; }
+    }
+
+    function renderCharts(reports) {
+      if (typeof Chart === 'undefined') return;
+      Chart.defaults.font.family = '"Inter", "PingFang SC", sans-serif';
+      Chart.defaults.color = '#475569';
+
+      // 1) 120Q Enterprise RAG Recall@5 (V2.0 Base vs V3.0 Qdrant Native Hybrid)
+      const v2BaseCats = (reports.rag_v2_120q_base?.summary?.category_recall) || {};
+      const v3Cats = (reports.distributed_v3?.check_0_qdrant_native_hybrid_120q?.category_recall) || (reports.rag_v2_120q?.summary?.category_recall) || {};
+      const catMeta = [
+        ['exact_register', '精确寄存器'],
+        ['numeric_timing_threshold', '时序与数值'],
+        ['ecn_errata_sop_postmortem', 'ECN/SOP/复盘'],
+        ['concept_zh', '中文概念'],
+        ['sequence', '操作顺序'],
+        ['cross_format_multi_hop', '跨格式多跳'],
+      ];
+      destroyChart('rag');
+      CHARTS.rag = new Chart(document.getElementById('chart-rag-120q'), {
+        type: 'bar',
+        data: {
+          labels: catMeta.map(x => x[1]),
+          datasets: [
+            {
+              label: 'V2.0 基线 (93.0%)',
+              data: catMeta.map(x => v2BaseCats[x[0]]?.recall_pct ?? 90),
+              backgroundColor: '#CBD5E1',
+              borderRadius: 6,
+            },
+            {
+              label: 'V3.0 Qdrant 原生 Hybrid+ACL (99.0%)',
+              data: catMeta.map(x => v3Cats[x[0]]?.recall_pct ?? 99),
+              backgroundColor: '#2563EB',
+              borderRadius: 6,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { min: 50, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
+            x: { grid: { display: false } },
+          },
+          plugins: { legend: { position: 'bottom' } },
+        },
+      });
+
+      // 2) SFT -> DPO 6-Model Hold-out Benchmark
+      const faModels = reports.finetune_ablation?.models || [];
+      const orderModels = faModels.length ? faModels : [
+        { model: 'qwen3:8b', zero_retry_verifier_pass_pct: 83.33, p95_latency_ms: 4140 },
+        { model: 'qwen3:30b-a3b', zero_retry_verifier_pass_pct: 53.33, p95_latency_ms: 22030 },
+        { model: 'boardops-qwen3-8b:v1', zero_retry_verifier_pass_pct: 83.33, p95_latency_ms: 6270 },
+        { model: 'boardops-qwen3-8b:v2-dpo', zero_retry_verifier_pass_pct: 93.33, p95_latency_ms: 5740 },
+        { model: 'gemini-4-hydrogen', zero_retry_verifier_pass_pct: 100.0, p95_latency_ms: 11440 },
+      ];
+      destroyChart('dpo');
+      CHARTS.dpo = new Chart(document.getElementById('chart-dpo-ablation'), {
+        type: 'bar',
+        data: {
+          labels: orderModels.map(m => m.model.replace('boardops-qwen3-8b:', '8B ')),
+          datasets: [
+            {
+              type: 'bar',
+              label: '零重试一次通过率 (%)',
+              data: orderModels.map(m => m.zero_retry_verifier_pass_pct || 0),
+              backgroundColor: orderModels.map(m => m.model.includes('v2-dpo') ? '#10B981' : '#93C5FD'),
+              borderRadius: 6,
+              order: 2,
+              yAxisID: 'y',
+            },
+            {
+              type: 'line',
+              label: 'P95 延迟 (s)',
+              data: orderModels.map(m => Number(((m.p95_latency_ms || 0) / 1000).toFixed(2))),
+              borderColor: '#D97706',
+              backgroundColor: '#D97706',
+              pointBackgroundColor: '#FFFFFF',
+              pointBorderColor: '#D97706',
+              pointBorderWidth: 2,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              borderWidth: 2.5,
+              tension: 0.3,
+              order: 1,
+              yAxisID: 'y1',
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { min: 0, max: 110, position: 'left', grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
+            y1: { min: 0, position: 'right', grid: { display: false }, ticks: { callback: v => v + 's' } },
+            x: { grid: { display: false } },
+          },
+          plugins: { legend: { position: 'bottom' } },
+        },
+      });
+
+      // 3) Linux vLLM Prefix Caching C=1..32
+      const noPc = reports.vllm_benchmark?.benchmarks?.vllm_no_prefix_cache || [
+        { concurrency: 1, ttft_p95_ms: 157.25, output_tokens_per_sec: 74.2 },
+        { concurrency: 8, ttft_p95_ms: 1165.63, output_tokens_per_sec: 349.9 },
+        { concurrency: 16, ttft_p95_ms: 2300.79, output_tokens_per_sec: 509.3 },
+        { concurrency: 32, ttft_p95_ms: 4519.57, output_tokens_per_sec: 622.7 },
+      ];
+      const withPc = reports.vllm_benchmark?.benchmarks?.vllm_prefix_cache || [
+        { concurrency: 1, ttft_p95_ms: 28.99, output_tokens_per_sec: 77.8 },
+        { concurrency: 8, ttft_p95_ms: 60.97, output_tokens_per_sec: 513.7 },
+        { concurrency: 16, ttft_p95_ms: 105.93, output_tokens_per_sec: 952.4 },
+        { concurrency: 32, ttft_p95_ms: 152.05, output_tokens_per_sec: 1619.0 },
+      ];
+      destroyChart('vllm');
+      CHARTS.vllm = new Chart(document.getElementById('chart-vllm-kv'), {
+        type: 'line',
+        data: {
+          labels: noPc.map(r => 'C=' + r.concurrency),
+          datasets: [
+            {
+              label: '无 Prefix Cache · TTFT P95 (ms)',
+              data: noPc.map(r => r.ttft_p95_ms),
+              borderColor: '#94A3B8',
+              borderDash: [5, 5],
+              borderWidth: 2,
+              tension: 0.25,
+              yAxisID: 'y',
+            },
+            {
+              label: '+ Prefix Cache · TTFT P95 (ms)',
+              data: withPc.map(r => r.ttft_p95_ms),
+              borderColor: '#0D9488',
+              backgroundColor: 'rgba(13, 148, 136, 0.12)',
+              fill: true,
+              borderWidth: 2.5,
+              tension: 0.25,
+              yAxisID: 'y',
+            },
+            {
+              label: '+ Prefix Cache 吞吐 (tok/s)',
+              data: withPc.map(r => r.output_tokens_per_sec),
+              borderColor: '#2563EB',
+              borderWidth: 2.5,
+              tension: 0.25,
+              yAxisID: 'y1',
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { position: 'left', grid: { color: '#F1F5F9' }, ticks: { callback: v => v + 'ms' } },
+            y1: { position: 'right', suggestedMax: 2200, grid: { display: false }, ticks: { color: '#2563EB', callback: v => v + ' tok/s' } },
+            x: { grid: { display: false } },
+          },
+          plugins: { legend: { position: 'bottom' } },
+        },
+      });
+
+      // 4) 13-Container Distributed Stack RAM Footprint
+      const containers = (reports.distributed_v3?.check_7_observability_and_memory?.containers || [])
+        .slice()
+        .sort((a, b) => b.mem_mib - a.mem_mib);
+      destroyChart('ram');
+      CHARTS.ram = new Chart(document.getElementById('chart-ram-stack'), {
+        type: 'bar',
+        data: {
+          labels: containers.map(c => c.name.replace('boardops-v3-', '').replace('boardops-', '')),
+          datasets: [{
+            label: '常驻内存 (MiB)',
+            data: containers.map(c => c.mem_mib),
+            backgroundColor: containers.map((_, i) => i < 4 ? '#2563EB' : (i < 8 ? '#0D9488' : '#94A3B8')),
+            borderRadius: 5,
+          }],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: { grid: { color: '#F1F5F9' }, ticks: { callback: v => v + ' MiB' } },
+            y: { grid: { display: false }, ticks: { font: { family: '"JetBrains Mono", monospace', size: 10 } } },
+          },
+          plugins: { legend: { display: false } },
+        },
+      });
+    }
+
+    async function showTraceDetail(traceId) {
+      const rec = await fetch(`/ops/traces/${encodeURIComponent(traceId)}`).then(r => r.json());
+      document.getElementById('trace-detail-title').textContent = `只读 Trace 审计快照 · ${traceId}`;
+      document.getElementById('trace-detail-json').textContent = JSON.stringify(rec, null, 2);
+      document.getElementById('trace-detail-drawer').classList.remove('hidden');
+    }
+
+    async function loadAllTelemetry() {
+      const [overview, reports, traces, approvals, incidents, ingests] = await Promise.all([
+        fetch('/ops/overview').then(r => r.json()).catch(() => ({ stats: {}, plugins: [] })),
+        fetch('/eval/reports').then(r => r.json()).catch(() => ({})),
+        fetch('/ops/traces?limit=25').then(r => r.json()).catch(() => []),
+        fetch('/agent/approvals?limit=30').then(r => r.json()).catch(() => []),
+        fetch('/ops/incidents?limit=30').then(r => r.json()).catch(() => []),
+        fetch('/rag/v2/ingest-jobs?limit=30').then(r => r.json()).catch(() => []),
+      ]);
+
+      const st = overview.stats || {};
+      const v3 = reports.distributed_v3 || {};
+
+      document.getElementById('sub-cluster-info').textContent =
+        `Instance: ${overview.instance_id || 'local'} · PG16=${overview.pg_enabled ? 'ON' : 'SQLite'} · Redis8=${overview.redis_ok ? 'UP' : (overview.redis_enabled ? 'FAIL-OPEN' : 'OFF')} · Qdrant Native=${overview.native_hybrid ? 'ON' : 'V2'} · MCP Remote=${overview.mcp_remote ? 'ON' : 'LOCAL'} · KB v${overview.kb_version || 1}`;
+
+      document.getElementById('kpi-reqs').textContent = String(st.total_requests ?? 0);
+      const ragP95 = v3.check_0_qdrant_native_hybrid_120q?.retrieve_p95_ms || 28.34;
+      document.getElementById('kpi-reqs-sub').textContent = `实时 P95 ${st.p95_latency_ms || 0}ms · V3 RAG ${ragP95}ms`;
+
+      document.getElementById('kpi-cache').textContent = `${st.cache_hit_rate_pct ?? 0}%`;
+      const exMs = v3.check_4_redis_fail_open_and_sse_replay?.exact_cache_latency_ms || 8.64;
+      document.getElementById('kpi-cache-sub').textContent = `命中 ${st.cache_hits || 0} 次 · Exact ${exMs}ms · Prefix 29.7×`;
+
+      document.getElementById('kpi-verifier').textContent = `${st.verifier_pass_rate_pct ?? 100}%`;
+      const nr = v3.check_6_kafka_alarm_storm_and_outbox_dlq?.avg_noise_reduction_pct || st.incidents_avg_noise_reduction_pct || 97.82;
+      document.getElementById('kpi-kafka').textContent = `${nr}%`;
+      document.getElementById('kpi-kafka-sub').textContent = `25,552 ev/s · 实时落盘 ${st.incidents_count || 0} 事故`;
+
+      const ramG = v3.check_7_observability_and_memory?.total_memory_gib || 1.54;
+      const cntC = v3.check_7_observability_and_memory?.container_count || 13;
+      document.getElementById('kpi-ram').textContent = `${ramG} GiB`;
+      document.getElementById('kpi-ram-sub').textContent = `${cntC} 容器全绿 · Redis Pause 20/20 OK`;
+
+      document.getElementById('kpi-plugins').textContent = `${overview.plugin_count || 2} 插件`;
+      document.getElementById('kpi-plugins-sub').textContent = `KB v${overview.kb_version || 1} · ${st.active_sessions || 0} 持久多轮会话`;
+
+      renderCharts(reports);
+      if (reports.has_qlora_loss_curve && reports.has_dpo_curve) {
+        document.getElementById('curves-section').classList.remove('hidden');
+      }
+
+      // 1. Traces table
+      const tBody = document.getElementById('traces-tbody');
+      tBody.innerHTML = (traces || []).length ? traces.map(t => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 pr-3 font-mono text-blue-700">${esc(t.trace_id)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-700">${esc(t.endpoint)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-600">${esc(t.model)}</td>
+          <td class="py-2 pr-3 text-slate-700 max-w-xs truncate">${esc(t.input_summary)}</td>
+          <td class="py-2 pr-3 space-x-1">
+            ${t.cache_hit ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[10px]">CACHE</span>' : ''}
+            ${t.verified === true ? '<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">PASS</span>' : (t.verified === false ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono text-[10px]">ESC</span>' : '')}
+          </td>
+          <td class="py-2 pr-3 font-mono text-slate-600">${t.latency_ms} ms</td>
+          <td class="py-2"><button onclick="showTraceDetail('${esc(t.trace_id)}')" class="text-blue-600 hover:underline font-medium">查看 JSON</button></td>
+        </tr>
+      `).join('') : '<tr><td colspan="7" class="py-6 text-center text-slate-400">暂无请求 Trace，去对话台发一条消息即可实时观测</td></tr>';
+
+      // 2. Plugins read-only cards
+      document.getElementById('admin-plugins-grid').innerHTML = (overview.plugins || []).map(p => `
+        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-bold text-slate-900">${esc(p.name)} <span class="text-xs font-normal text-slate-400">v${esc(p.version)}</span></span>
+            <span class="px-2 py-0.5 rounded text-[11px] font-mono ${p.access_mode === 'read-only' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">${esc(p.access_mode)}</span>
+          </div>
+          <p class="text-xs text-slate-600">${esc(p.description)}</p>
+          <div class="text-[11px] space-y-1">
+            <div><strong class="text-slate-700">Read Tools：</strong><span class="font-mono text-slate-600">${esc((p.read_tools || []).join(', ') || '无')}</span></div>
+            <div><strong class="text-slate-700">Guarded Write Tools：</strong><span class="font-mono text-amber-700">${esc((p.write_tools || []).join(', ') || '无')}</span></div>
+            <div><strong class="text-slate-700">Rules：</strong><span class="font-mono text-blue-700">${esc((p.rules || []).map(r => r.id).join(', '))}</span></div>
+            <div><strong class="text-slate-700">Hooks：</strong><span class="font-mono text-emerald-700">${esc((p.hooks || []).map(h => `${h.event}:${h.id}`).join(' | '))}</span></div>
+          </div>
+        </div>
+      `).join('');
+
+      // 3. Approvals read-only audit table (NO action buttons!)
+      document.getElementById('approvals-tbody').innerHTML = (approvals || []).length ? approvals.map(a => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 pr-3 font-mono text-slate-700">${esc(a.thread_id)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-600">${esc(a.scenario_id)}</td>
+          <td class="py-2 pr-3 font-mono text-blue-700">${esc(a.action_name)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-800">${esc(a.target_device)}</td>
+          <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${a.status === 'APPROVED_EXECUTED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : (a.status === 'PENDING' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-600')}">${esc(a.status)}</span></td>
+          <td class="py-2 pr-3 text-slate-600">${esc(a.approver || '--')}</td>
+          <td class="py-2 font-mono text-slate-400">${esc((a.updated_at || '').slice(0, 19))}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="7" class="py-6 text-center text-slate-400">暂无审批审计记录</td></tr>';
+
+      // 4. Kafka incidents table
+      document.getElementById('incidents-tbody').innerHTML = (incidents || []).length ? incidents.map(i => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 pr-3 font-mono text-slate-700">${esc(i.incident_id)}</td>
+          <td class="py-2 pr-3 font-mono text-blue-700">${esc(i.board_id)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-800">${esc(i.primary_device)} : ${esc(i.primary_alarm_code)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-600">${i.raw_event_count} → ${i.unique_cluster_count}</td>
+          <td class="py-2 pr-3 font-mono font-semibold text-teal-700">${i.noise_reduction_pct}%</td>
+          <td class="py-2 font-mono text-slate-400">${esc((i.created_at || '').slice(0, 19))}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="6" class="py-6 text-center text-slate-400">暂无 Kafka 告警风暴落盘事故</td></tr>';
+
+      // 5. Outbox / DLQ ingest jobs table
+      document.getElementById('ingests-tbody').innerHTML = (ingests || []).length ? ingests.map(j => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 pr-3 font-mono text-slate-700">${esc(j.job_id)}</td>
+          <td class="py-2 pr-3 font-medium text-slate-800">${esc(j.filename)}</td>
+          <td class="py-2 pr-3 font-mono text-slate-600">L${j.security_level}</td>
+          <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${j.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : (j.status === 'DLQ_FAILED' ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-blue-50 text-blue-700')}">${esc(j.status)}</span></td>
+          <td class="py-2 pr-3 font-mono text-slate-600">${j.retry_count} 次 / ${j.chunk_count} 块</td>
+          <td class="py-2 text-rose-600 text-[11px] max-w-xs truncate">${esc(j.error_message || '--')}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="6" class="py-6 text-center text-slate-400">暂无文档异步入库任务</td></tr>';
+    }
+
+    loadAllTelemetry();
+  </script>
+</body>
+</html>

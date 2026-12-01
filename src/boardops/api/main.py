@@ -17,7 +17,11 @@ from pydantic import BaseModel
 from boardops.agent.graph import BoardDiagnosisAgent
 from boardops.agent.state import DiagnosisReport
 from boardops.config import get_settings
-from boardops.llm.client import LLMGateway, LLMResponse, ProviderName
+from boardops.harness.context import build_context_telemetry
+from boardops.harness.hooks import HarnessHookRunner
+from boardops.harness.orchestrator import UnifiedChatOrchestrator
+from boardops.harness.registry import PluginRegistry
+from boardops.llm.client import LLMGateway, LLMResponse, ProviderName, list_available_models
 from boardops.ops.guardrails import GuardrailCheckResult, run_input_guardrail
 from boardops.ops.pg_store import (
     PostgresTraceStore,
@@ -67,6 +71,7 @@ async def _attach_instance_header(request: Request, call_next):
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 UI_INDEX_PATH = PROJECT_ROOT / "ui" / "index.html"
+UI_ADMIN_PATH = PROJECT_ROOT / "ui" / "admin.html"
 REPORTS_DIR = PROJECT_ROOT / "eval" / "reports"
 
 # 启动时在内存中加载内置仿真场景；无状态 API 实例共享 PG/Redis/Qdrant/MCP
@@ -79,6 +84,9 @@ _TRACE_STORE: TraceAndMemoryStore | PostgresTraceStore | None = None
 _REDIS_LAYER: RedisDistributedLayer | None = None
 _MCP_CLIENT: MCPHardwareToolClient | None = None
 _CHECKPOINTER_BUNDLE: tuple[Any | None, Any | None] | None = None
+_PLUGIN_REGISTRY: PluginRegistry | None = None
+_HOOK_RUNNER: HarnessHookRunner | None = None
+_CHAT_ORCHESTRATOR: UnifiedChatOrchestrator | None = None
 # 并发背压信号量：防止突发大量推理请求直接打爆本地 GPU 显存队列
 _LLM_SEMAPHORE = threading.BoundedSemaphore(get_settings().max_concurrent_llm_requests)
 _DEMO_RATE_LOCK = threading.Lock()
@@ -214,6 +222,38 @@ def get_diagnosis_agent() -> BoardDiagnosisAgent:
             mcp_client=get_mcp_client(),
         )
     return _DIAGNOSIS_AGENT
+
+
+def get_plugin_registry() -> PluginRegistry:
+    """获取进程内标准双插件包注册表（plugins/boardops-rag & plugins/boardops-diagnostics）。"""
+    global _PLUGIN_REGISTRY
+    if _PLUGIN_REGISTRY is None:
+        _PLUGIN_REGISTRY = PluginRegistry(PROJECT_ROOT / "plugins")
+    return _PLUGIN_REGISTRY
+
+
+def get_hook_runner() -> HarnessHookRunner:
+    global _HOOK_RUNNER
+    if _HOOK_RUNNER is None:
+        _HOOK_RUNNER = HarnessHookRunner(get_plugin_registry())
+    return _HOOK_RUNNER
+
+
+def get_chat_orchestrator() -> UnifiedChatOrchestrator:
+    """获取统一多轮对话与轻量多 Agent Harness 编排器。"""
+    global _CHAT_ORCHESTRATOR
+    if _CHAT_ORCHESTRATOR is None:
+        _CHAT_ORCHESTRATOR = UnifiedChatOrchestrator(
+            registry=get_plugin_registry(),
+            hook_runner=get_hook_runner(),
+            scenarios=SCENARIOS,
+            rag_engine=get_rag_v2_engine(),
+            diagnosis_agent=get_diagnosis_agent(),
+            trace_store=get_trace_store(),
+            redis_layer=get_redis_layer(),
+            mcp_client=get_mcp_client(),
+        )
+    return _CHAT_ORCHESTRATOR
 
 
 def _format_sse(event_name: str, payload: dict[str, Any], *, event_id: str | None = None) -> str:
@@ -486,6 +526,12 @@ async def upload_rag_document_outbox(
         "allowed_depts": final_depts,
         "instance_id": settings.instance_id,
     }
+
+
+@app.get("/rag/v2/ingest-jobs")
+def list_rag_ingest_jobs(limit: int = 50) -> list[dict[str, Any]]:
+    """只读查询异步文档入库 Outbox / DLQ 任务列表（供监控后台展示）。"""
+    return get_trace_store().list_ingest_jobs(limit=min(max(1, limit), 200))
 
 
 @app.get("/rag/v2/ingest-jobs/{job_id}")
@@ -841,8 +887,236 @@ def get_ops_trace_detail(trace_id: str) -> TraceRecord:
 
 @app.get("/ops/incidents")
 def list_ops_incidents(limit: int = 50) -> list[dict[str, Any]]:
-    """查询 Redpanda alarm-worker 实时聚合去噪并落盘的单板告警事故单。"""
+    """查询 Kafka alarm-worker 实时聚合去噪并落盘的单板告警事故单。"""
     return get_trace_store().list_incidents(limit=min(max(1, limit), 200))
+
+
+@app.get("/ops/overview")
+def get_ops_overview() -> dict[str, Any]:
+    """只读 Harness 全局可观测性聚合指标（供 /admin 可视化监控大盘消费，严禁介入执行流）。"""
+    settings = get_settings()
+    redis_layer = get_redis_layer()
+    stats = get_trace_store().get_ops_overview_stats()
+    plugins = get_plugin_registry().list_public_metadata()
+    return {
+        "read_only_mode": True,
+        "instance_id": settings.instance_id,
+        "demo_mode": settings.demo_mode,
+        "pg_enabled": bool(settings.pg_dsn.strip()),
+        "redis_enabled": redis_layer.enabled,
+        "redis_ok": redis_layer.ping() if redis_layer.enabled else False,
+        "native_hybrid": settings.use_qdrant_native_hybrid,
+        "mcp_remote": bool(settings.mcp_tools_url.strip()),
+        "kafka_enabled": bool(settings.kafka_bootstrap_servers.strip()),
+        "kb_version": redis_layer.get_kb_version() if redis_layer.enabled else 1,
+        "plugin_count": len(plugins),
+        "plugins": plugins,
+        "stats": stats,
+        "observability_links": {
+            "grafana": "http://127.0.0.1:3000/d/boardops-v3-sre",
+            "jaeger": "http://127.0.0.1:16686/",
+            "prometheus": "http://127.0.0.1:9090/targets",
+        },
+    }
+
+
+# ==================== V3.1 对话式 Agent Harness、标准双插件、模型目录与多轮会话接口 ====================
+
+
+@app.get("/models")
+def get_selectable_models() -> dict[str, Any]:
+    """返回可选模型目录（本地 Ollama 在线发现 + 云端 Gemini），供对话台 Model Picker 使用。"""
+    return list_available_models(get_settings())
+
+
+@app.get("/plugins")
+def list_harness_plugins() -> dict[str, Any]:
+    """返回标准插件目录（boardops-rag & boardops-diagnostics）的元数据、Rules、Skills 与 Hooks 清单。"""
+    reg = get_plugin_registry()
+    return {
+        "plugins": reg.list_public_metadata(),
+        "default_enabled": reg.default_enabled_plugins(),
+    }
+
+
+class ChatSessionCreateRequest(BaseModel):
+    title: str = "新对话"
+    enabled_plugins: list[str] | None = None
+    model_provider: ProviderName = "local"
+    model_name: str = ""
+
+
+class ChatStreamRequest(BaseModel):
+    session_id: str | None = None
+    message: str
+    enabled_plugins: list[str] | None = None
+    provider: ProviderName | None = None
+    model: str | None = None
+    use_cache: bool = True
+    scenario_id: str | None = None
+    image_base64: str | None = None
+    image_mime: str = "image/png"
+    preset_diagram_id: str | None = None
+    run_id: str | None = None
+
+
+class InChatApprovalRequest(BaseModel):
+    thread_id: str
+    approved: bool
+    approver: str = "oncall_admin"
+    reason: str = ""
+    idempotency_key: str | None = None
+
+
+@app.get("/chat/sessions")
+def list_chat_sessions(limit: int = 50) -> list[dict[str, Any]]:
+    """查询持久化的多轮对话会话列表。"""
+    return get_trace_store().list_chat_sessions(limit=min(max(1, limit), 100))
+
+
+@app.post("/chat/sessions")
+def create_chat_session(req: ChatSessionCreateRequest, request: Request) -> dict[str, Any]:
+    """创建一个新的多轮对话会话并持久化默认插件与权限配置。"""
+    acl = _extract_acl_context(request) or ACLContext()
+    reg = get_plugin_registry()
+    plugins = (
+        [p.name for p in reg.resolve_enabled(req.enabled_plugins)]
+        if req.enabled_plugins is not None
+        else reg.default_enabled_plugins()
+    )
+    sid = f"sess_{uuid.uuid4().hex[:10]}"
+    return get_trace_store().upsert_chat_session(
+        session_id=sid,
+        title=req.title or "新对话",
+        enabled_plugins=plugins,
+        model_provider=req.model_provider,
+        model_name=req.model_name or get_settings().local_llm_model,
+        acl=acl.model_dump(),
+    )
+
+
+@app.get("/chat/sessions/{session_id}/messages")
+def get_chat_session_messages(session_id: str) -> dict[str, Any]:
+    """恢复指定多轮会话的完整历史消息、富交互卡片与实时上下文遥测。"""
+    store = get_trace_store()
+    session = store.get_chat_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+    messages = store.list_chat_messages(session_id, limit=120)
+    history = store.get_trimmed_history(session_id, max_chars=3600, max_recent_turns=10)
+    reg = get_plugin_registry()
+    prefix, prefix_hash = reg.build_stable_kv_prefix(session.get("enabled_plugins"))
+    ctx_tel = build_context_telemetry(
+        stable_prefix=prefix,
+        stable_prefix_hash=prefix_hash,
+        history=history,
+        loaded_skills=[],
+    )
+    return {
+        "session": session,
+        "messages": messages,
+        "context_telemetry": ctx_tel,
+    }
+
+
+@app.delete("/chat/sessions/{session_id}")
+def delete_chat_session(session_id: str) -> dict[str, Any]:
+    """删除指定多轮对话及其历史消息。"""
+    deleted = get_trace_store().delete_chat_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+    return {"deleted": True, "session_id": session_id}
+
+
+@app.post("/chat/sessions/{session_id}/compact")
+def compact_chat_session(
+    session_id: str,
+    provider: ProviderName | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """一键压缩当前多轮会话历史为浓缩锚点，释放上下文窗口预算。"""
+    return get_chat_orchestrator().compact_session(
+        session_id,
+        provider=provider,
+        model=model,
+    )
+
+
+@app.post("/chat/sessions/{session_id}/approve")
+def approve_in_chat_action(
+    session_id: str,
+    req: InChatApprovalRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """对话内 HITL 高危写审批端点（严格校验对话使用者角色为 oncall_admin，仅在对话流内触发）。"""
+    acl = _extract_acl_context(request)
+    if acl is not None and acl.role != "oncall_admin":
+        raise HTTPException(
+            status_code=403,
+            detail=f"当前对话身份为 '{acl.role}'（只读），无法审批高危硬件写操作；请切换为 oncall_admin 身份。",
+        )
+    try:
+        return get_chat_orchestrator().handle_in_chat_approval(
+            session_id=session_id,
+            thread_id=req.thread_id,
+            approved=req.approved,
+            approver=req.approver,
+            reason=req.reason,
+            idempotency_key=req.idempotency_key,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"In-chat approval failed: {exc}") from exc
+
+
+@app.post("/chat/stream")
+def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingResponse:
+    """v3.1 统一多轮对话 SSE 流：插件热切换 + 确定性 Hooks + 轻量多 Agent + 对话内审批 + KV Cache 稳定前缀。"""
+    _enforce_demo_rate_limit(request)
+    acl = _extract_acl_context(request) or ACLContext()
+    run_id = req.run_id or f"run_{uuid.uuid4().hex[:12]}"
+    last_event_id = request.headers.get("last-event-id", "").strip()
+    redis_layer = get_redis_layer()
+
+    def _event_gen():
+        if last_event_id and req.run_id:
+            replayed = redis_layer.replay_sse_events(run_id, last_event_id=last_event_id)
+            if replayed:
+                for frame in replayed:
+                    yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
+                return
+
+        with _LLM_SEMAPHORE:
+            for item in get_chat_orchestrator().stream_chat(
+                session_id=req.session_id,
+                message=req.message,
+                enabled_plugins=req.enabled_plugins,
+                provider=req.provider,
+                model=req.model,
+                use_cache=req.use_cache,
+                acl_context=acl,
+                scenario_id=req.scenario_id,
+                image_base64=req.image_base64,
+                image_mime=req.image_mime,
+                preset_diagram_id=req.preset_diagram_id,
+                run_id=run_id,
+            ):
+                ev = item["event"]
+                ev_id = redis_layer.publish_sse_event(run_id, ev, item)
+                yield _format_sse(ev, item, event_id=ev_id)
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Run-Id": run_id,
+        },
+    )
 
 
 class GuardrailTestRequest(BaseModel):
@@ -861,15 +1135,23 @@ def check_guardrail(req: GuardrailTestRequest) -> GuardrailCheckResult:
 
 @app.get("/", include_in_schema=False)
 def serve_console_ui() -> FileResponse:
-    """直接挂载基于 Stitch 设计规范构建的工业硬件诊断控制台界面。"""
+    """挂载基于 Stitch Bright Studio 设计规范构建的 v3.1 对话式 Agent Harness 工作台。"""
     if not UI_INDEX_PATH.exists():
         raise HTTPException(status_code=404, detail="UI file ui/index.html not found.")
     return FileResponse(UI_INDEX_PATH, media_type="text/html; charset=utf-8")
 
 
+@app.get("/admin", include_in_schema=False)
+def serve_admin_ui() -> FileResponse:
+    """挂载基于 Stitch Bright Studio 设计规范构建的纯只读数据可视化 Harness 监控后台。"""
+    if not UI_ADMIN_PATH.exists():
+        raise HTTPException(status_code=404, detail="UI file ui/admin.html not found.")
+    return FileResponse(UI_ADMIN_PATH, media_type="text/html; charset=utf-8")
+
+
 @app.get("/eval/reports")
 def get_eval_reports() -> dict[str, Any]:
-    """读取 eval/reports/ 下的 v1.x + v2.0 真实评测与消融实验 JSON，供评测看板可视化展示。"""
+    """读取 eval/reports/ 下的全版本（v1.x–v3.0）真实评测、消融与分布式混沌报告 JSON。"""
     files = {
         "rag_ablation": REPORTS_DIR / "rag_v1_vs_v2_report.json",
         "rag_v2_120q_base": REPORTS_DIR / "rag_v2_enterprise_120q_base.json",
@@ -886,6 +1168,7 @@ def get_eval_reports() -> dict[str, Any]:
         "gpu_rerank": REPORTS_DIR / "gpu_rerank_report.json",
         "finetune_ablation": REPORTS_DIR / "finetune_ablation_report.json",
         "raw_sft_gain": REPORTS_DIR / "raw_sft_gain_probe.json",
+        "distributed_v3": REPORTS_DIR / "distributed_v3_report.json",
     }
     payload: dict[str, Any] = {}
     for key, path in files.items():

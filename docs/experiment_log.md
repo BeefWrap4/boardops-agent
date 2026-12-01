@@ -412,6 +412,34 @@
 2. **Nginx Docker 桥接网络 DNS 缓存**：`docker compose up --force-recreate` 重建后端容器后容器 IP 变化导致 Nginx 持有旧 IP 返回 `111 Connection refused`；重启 Nginx 刷新上游解析后恢复均衡分发，而 `docker restart` 原地重启保持 IP 不变（验证了 Check 3 的无缝故障恢复）。
 3. **MCP 2.3.0 Streamable HTTP 无状态模式 DNS Rebinding 保护**：`MCPServer.streamable_http_app()` 默认仅放行 `127.0.0.1` Host 头，容器间调用 `http://mcp-hw-tools:8010/mcp` 需显式关闭 `TransportSecuritySettings(enable_dns_rebinding_protection=False)` 并以 `stateless_http=True, json_response=True` 托管。
 
+---
+
+## 里程碑 13：v3.1 对话式插件化 Agent Harness 重构、KV-Cache 前缀工程与 Bright Studio 双界面交付（`v3.1.0` · 2026-12-01）
+
+将旧版 4-Tab 表单式交互彻底升级为面向现代 Agent 范式（Claude Code / Antigravity 风格）的**统一对话式插件化 Harness 架构**，并严格贯彻**执行面与观测面分离**原则（审批 100% 发生在对话流内由模型判定 + `PreToolUse` Hook 强制落卡，后台 `/admin` 严格只读零介入）。
+
+### 1. 双标准插件与 Harness 工程落地
+- **双插件严格权限分离**（`plugins/boardops-rag/` 与 `plugins/boardops-diagnostics/`）：
+  - `boardops-rag`（`accessMode: "read-only"`）：封装手册/ECN/SOP 混合检索（`datasheet-qa`）与示波器/时序图多模态视觉解读（`diagram-waveform-qa`），配置 `PreInput` 安全护栏与 `PostResponse` 引用完整性 Hook；
+  - `boardops-diagnostics`（`accessMode: "read-write-guarded"`, `recommends: ["boardops-rag"]`）：封装 7 芯片确定性位域解码与 7 子系统拓扑排查（`board-alarm-triage`）及高危写修复（`safe-remediation`），固化 `no-mental-bitmath` / `verifier-4-rules` 规则与 `PreToolUse` 高危写审批门禁 Hook；
+- **五大生产级工程能力 + 轻量多 Agent + KV-Cache 前缀工程**（`src/boardops/harness/`）：
+  - **可选模型与实时发现**（`GET /models`）：动态扫描本机 Ollama `/api/tags` 与云端 Gemini，支持会话内热切模型；
+  - **PG 16 / SQLite 持久化多轮会话**（`chat_sessions` + `chat_messages`）：跨副本保存多轮上下文、富消息块（步骤折叠、寄存器位域表、引用芯片、对话内审批卡），支持上下文指代继承（如 Turn 1 问 `LMK04828 0x182` → Turn 2 追问 `如果它读出 0x05 代表什么？` 自动触发确定性解码）及 `/compact` 一键上下文摘要压缩；
+  - **三层上下文窗口预算与 KV-Cache 字节稳定前缀**：将 System Prompt 严格分层为 **Layer 0（确定性排序插件目录 + 永久规则，计算 `stable_prefix_hash` 保证字节不可变，禁用动态时间戳污染前缀缓存）→ Layer 1（多轮历史 / 压缩锚点）→ Layer 2（按需渐进披露 Skill 与当前检索证据）**，同步扩展 `LLMGateway` 提取真实 `cached_tokens` 并上报 Prometheus (`boardops_kv_cache_tokens_total`)；
+  - **交互式 ACL / 角色权限与多轮防污染 5D 缓存**：顶部栏一键切换 `值班专家 L2 (oncall_admin)` / `射频研发 L2 (viewer)` / `外部访客 L0 (viewer)`；多轮依赖追问自动旁路 5D 精确/语义缓存，避免跨轮误命中；
+  - **选择性轻量多 Agent 并行会诊**（`/multi` 或复杂双根因场景）：Coordinator 通过 `ThreadPoolExecutor` 并发拉起 `hw-triage-agent` 与独立只读上下文 `rag-researcher`（实测并行耗时 `3,465 ms` + `520 ms`），避免检索噪音污染主窗口；
+  - **对话内模型判定 + `PreToolUse` Hook 高危写审批闭环**：`POST /chat/stream` 识别写操作风险后弹出琥珀色对话内审批卡，使用者点击 `[批准并执行]` 经 `POST /chat/sessions/{id}/approve` 恢复 LangGraph `PostgresSaver` 检查点并调用独立 MCP `:8010/mcp` 完成解锁与 `PLL_LOCKED` 回读。
+
+### 2. Google Stitch Bright Studio 明亮双界面与像素级 Visual QA
+- 基于 Google Stitch Design System（`BoardOps Bright Studio Light System`：`#F8FAFC` / `#FFFFFF`、`Inter` + `JetBrains Mono`、`#2563EB` / `#0D9488` / `#D97706`）完全替换旧版深色 4-Tab 界面：
+  - **`/` 对话式 Harness 工作台**（`ui/index.html`）：三栏自适应布局（左栏多轮历史会话 + 双插件实时热开关 + 快捷指令；中栏极简对话流 + 折叠步骤/Hook 轨 + 位域表 + 对话内审批卡 + 浮动多模态输入框；右栏三层上下文预算条 + KV-Cache 前缀哈希 + 生效 Rules/Hooks 实时检视）；
+  - **`/admin` 严格只读数据可视化监控台**（`ui/admin.html`）：6 张核心实时 KPI 卡 + 4 张 Chart.js 4 交互图表（120Q RAG V2 vs V3、6 模型 SFT→DPO Zero-Retry 与 P95 双轴图、Linux vLLM C=1..32 Prefix Caching、13 容器常驻 RAM 分布）+ QLoRA/DPO 收敛曲线 + 5 大只读审计表（Trace / 插件 / 审批历史 / Kafka 事故 / Outbox-DLQ），确认全页零审批/写回按钮。
+- **实机验证与视觉 QA 闭环**：
+  - 全量单元测试 **`37/37 PASS`** + `ruff check` 零告警 + `DEMO_MODE=true` 离线验证通过；
+  - 本地 13 容器分布式实机全链路验证通过（5D 缓存命中 `0.21 ms`、多轮指代继承解码、对话内审批跨副本回读 `PLL_LOCKED`、双子代理并发会诊、`/compact` 压缩 `266` 字硬件锚点）；
+  - 通过无头 Edge Playwright 实机捕获高清截图并由只读视觉子代理审查，修复 4 项真实渲染细节（Tailwind `teal` 调色板覆盖、转义后 `blockquote` 正则、Rules/Hooks 徽章防碰撞、Chart.js 4 柱折双轴 `order` 图层遮挡及 inline SVG favicon 消除控制台 404），最终两张截图（`docs/screenshots/01_v31_bright_chat_harness.png` 与 `docs/screenshots/02_v31_bright_telemetry_admin.png`）均以 **0 Console Errors / 0 Page Errors / Visual QA PASS** 验收通过。
+
+
 
 
 

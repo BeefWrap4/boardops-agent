@@ -1,5 +1,5 @@
 # Google Cloud Run Serverless 托管演示镜像（Scale-to-Zero，零外部向量库依赖）
-# 内置 2,680 切片压缩硬件 BM25+V2.1 软路由索引、4 张预渲染 TI 图表、全部 v2.0/v2.1 实测报告与 Stitch 控制台
+# 内置 2,680 切片压缩硬件 BM25+V2.1 软路由索引、4 张预渲染 TI 图表、双标准插件、全部 v2.x/v3.x 实测报告与 Bright Studio UI
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -17,6 +17,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --extra agent --no-install-project
 
 COPY src ./src
+COPY plugins ./plugins
 COPY ui ./ui
 COPY eval ./eval
 COPY data/demo_bm25_v2.json.gz ./data/demo_bm25_v2.json.gz

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from boardops.config import Settings, get_settings
 from boardops.ops.guardrails import redact_sensitive_info
+from boardops.ops.telemetry import observe_kv_cache_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,10 @@ class LLMGateway:
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
+            prompt_toks = getattr(usage, "prompt_tokens", 0) or 0
+            details = getattr(usage, "prompt_tokens_details", None)
+            cached_toks = int(getattr(details, "cached_tokens", 0) or 0) if details else 0
+            observe_kv_cache_tokens(prompt_toks, cached_toks)
             raw_text = (resp.choices[0].message.content or "").strip()
             # 清理思考模型可能残留的 <think>...</think> 块，保证前端与评测看到干净正文
             text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
@@ -188,8 +193,9 @@ class LLMGateway:
                 provider="local",
                 model=active_model,
                 latency_ms=round(elapsed_ms, 2),
-                input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                input_tokens=prompt_toks,
                 output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                cached_tokens=cached_toks,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
                 fallback_used=fallback_used,
             )
@@ -241,14 +247,17 @@ class LLMGateway:
         assert interaction is not None
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         usage = interaction.usage
+        in_toks = getattr(usage, "total_input_tokens", 0) or 0
+        cached_toks = getattr(usage, "total_cached_tokens", 0) or 0
+        observe_kv_cache_tokens(in_toks, cached_toks)
         return LLMResponse(
             text=extract_interaction_text(interaction),
             provider="gemini",
             model=active_model,
             latency_ms=round(elapsed_ms, 2),
-            input_tokens=getattr(usage, "total_input_tokens", 0) or 0,
+            input_tokens=in_toks,
             output_tokens=getattr(usage, "total_output_tokens", 0) or 0,
-            cached_tokens=getattr(usage, "total_cached_tokens", 0) or 0,
+            cached_tokens=cached_toks,
             total_tokens=getattr(usage, "total_tokens", 0) or 0,
             redacted_tags=redacted_tags,
         )
@@ -333,6 +342,201 @@ class LLMGateway:
                     txt = getattr(delta_obj, "text", "") or ""
                     if txt:
                         yield txt
+
+    def generate_chat_messages_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        provider: ProviderName | None = None,
+        model: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 1536,
+        disable_thinking: bool = True,
+    ) -> Iterator[dict[str, Any]]:
+        """KV-Cache 友好型多轮消息流式生成（保持 Layer 0 系统前缀 + Layer 1 历史不可变，仅末尾追加 Layer 2）。
+
+        事件格式：
+        - {"type": "token", "delta": "..."}
+        - {"type": "usage", "input_tokens": int, "output_tokens": int, "cached_tokens": int, "model": str, "provider": str}
+        """
+        active_provider: ProviderName = provider or self.settings.default_llm_provider
+        if active_provider == "local":
+            active_model = model or self.settings.local_llm_model
+            prepared = [dict(m) for m in messages]
+            if (
+                disable_thinking
+                and "qwen3" in active_model.lower()
+                and prepared
+                and prepared[-1]["role"] == "user"
+            ):
+                prepared[-1]["content"] = f"/no_think\n{prepared[-1]['content']}"
+
+            stream_kwargs: dict[str, Any] = {
+                "model": active_model,
+                "messages": prepared,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "stream": True,
+                "stream_options": {"include_usage": True},
+                "timeout": self.settings.llm_timeout_sec,
+            }
+            if disable_thinking:
+                stream_kwargs["extra_body"] = {"think": False}
+            stream = self._get_local_client().chat.completions.create(**stream_kwargs)
+            in_think = False
+            in_toks = 0
+            out_toks = 0
+            cached_toks = 0
+            for chunk in stream:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    in_toks = getattr(usage, "prompt_tokens", 0) or in_toks
+                    out_toks = getattr(usage, "completion_tokens", 0) or out_toks
+                    details = getattr(usage, "prompt_tokens_details", None)
+                    if details is not None:
+                        cached_toks = int(getattr(details, "cached_tokens", 0) or 0)
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta.content or ""
+                if not delta:
+                    continue
+                if "<think>" in delta:
+                    in_think = True
+                    delta = delta.split("<think>", 1)[0]
+                if in_think:
+                    if "</think>" in delta:
+                        in_think = False
+                        delta = delta.split("</think>", 1)[1]
+                    else:
+                        continue
+                if delta:
+                    yield {"type": "token", "delta": delta}
+            observe_kv_cache_tokens(in_toks, cached_toks)
+            yield {
+                "type": "usage",
+                "provider": "local",
+                "model": active_model,
+                "input_tokens": in_toks,
+                "output_tokens": out_toks,
+                "cached_tokens": cached_toks,
+            }
+            return
+
+        # 云端 Gemini：拆分 Layer 0 system_instruction 与多轮消息体（外发前脱敏）
+        sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
+        system_instruction = "\n".join(sys_parts).strip()
+        conv_lines = []
+        for m in messages:
+            if m.get("role") == "system":
+                continue
+            safe_txt, _ = redact_sensitive_info(m.get("content", ""))
+            conv_lines.append(f"[{m.get('role', 'user').upper()}] {safe_txt}")
+        merged_input = "\n\n".join(conv_lines)
+        active_model = model or self.settings.gemini_model
+        for delta in self.generate_stream(
+            merged_input,
+            system_instruction=system_instruction,
+            provider="gemini",
+            model=active_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            disable_thinking=disable_thinking,
+        ):
+            yield {"type": "token", "delta": delta}
+        yield {
+            "type": "usage",
+            "provider": "gemini",
+            "model": active_model,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+        }
+
+
+def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
+    """动态枚举可选模型目录（本地 Ollama 在线检测 + 云端 Gemini 配置清单），供对话台 Model Picker 使用。"""
+    import httpx
+
+    cfg = settings or get_settings()
+    local_models: list[dict[str, Any]] = []
+    ollama_reachable = False
+
+    if not cfg.demo_mode:
+        try:
+            with httpx.Client(timeout=1.5) as client:
+                r = client.get(f"{cfg.ollama_base_url.rstrip('/')}/api/tags")
+                if r.status_code == 200:
+                    ollama_reachable = True
+                    for item in r.json().get("models") or []:
+                        mname = str(item.get("name", ""))
+                        if not mname or "embed" in mname or "bge-" in mname:
+                            continue
+                        size_gb = round(float(item.get("size", 0)) / (1024**3), 1)
+                        tag = "专有 DPO 8B · 推荐" if "v2-dpo" in mname else (
+                            "专有 SFT 8B" if "boardops" in mname else "本地私有模型"
+                        )
+                        local_models.append(
+                            {
+                                "provider": "local",
+                                "id": mname,
+                                "label": mname,
+                                "size_gb": size_gb,
+                                "badge": tag,
+                                "available": True,
+                            }
+                        )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Ollama model discovery skipped: %s", exc)
+
+    if not local_models:
+        local_models = [
+            {
+                "provider": "local",
+                "id": cfg.local_llm_model,
+                "label": cfg.local_llm_model,
+                "size_gb": 5.0,
+                "badge": "默认本地模型",
+                "available": ollama_reachable,
+            }
+        ]
+
+    # 确保推荐微调模型排在最前
+    local_models.sort(
+        key=lambda x: (
+            0 if "v2-dpo" in x["id"] else (1 if x["id"] == cfg.local_llm_model else 2),
+            x["id"],
+        )
+    )
+
+    cloud_models = [
+        {
+            "provider": "gemini",
+            "id": cfg.gemini_model,
+            "label": cfg.gemini_model,
+            "size_gb": None,
+            "badge": "云端旗舰 + 多模态",
+            "available": bool(cfg.gemini_api_key),
+        },
+        {
+            "provider": "gemini",
+            "id": cfg.gemini_judge_model,
+            "label": cfg.gemini_judge_model,
+            "size_gb": None,
+            "badge": "云端轻量快速",
+            "available": bool(cfg.gemini_api_key),
+        },
+    ]
+
+    default_provider = "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
+    default_model = cfg.gemini_model if default_provider == "gemini" else local_models[0]["id"]
+    return {
+        "default_provider": default_provider,
+        "default_model": default_model,
+        "ollama_reachable": ollama_reachable,
+        "gemini_configured": bool(cfg.gemini_api_key),
+        "demo_mode": cfg.demo_mode,
+        "models": [*local_models, *cloud_models],
+    }
 
     def evaluate_binary_criteria(
         self,

@@ -1,1184 +1,1069 @@
 <!DOCTYPE html>
-<html class="dark" lang="zh-CN">
+<html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
+  <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BoardOps-Agent · 硬件单板私有化手册问答与告警根因诊断平台</title>
+  <title>BoardOps-Agent v3.1 · 对话式硬件诊断与知识库工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563EB'/%3E%3Cstop offset='1' stop-color='%230D9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='Inter,sans-serif' font-size='13' font-weight='700'%3EBO%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300..600,0..1,-50..200&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- 严格沿用 Stitch 生成的 BoardOps 工业仪表控制台设计 Token -->
   <script>
     tailwind.config = {
-      darkMode: "class",
       theme: {
         extend: {
-          colors: {
-            surface: "#0f131c",
-            "surface-container-lowest": "#0a0e16",
-            "surface-container-low": "#181c24",
-            "surface-container": "#1c2028",
-            "surface-container-high": "#262a33",
-            "surface-container-highest": "#31353e",
-            "on-surface": "#dfe2ee",
-            "on-surface-variant": "#bcc9cd",
-            outline: "#869397",
-            "outline-variant": "#3d494c",
-            primary: "#4cd7f6",
-            "primary-container": "#06b6d4",
-            "on-primary-container": "#002b33",
-            secondary: "#4fdbc8",
-            "secondary-container": "#04b4a2",
-            "on-secondary-container": "#002b26",
-            tertiary: "#ffb95f",
-            "tertiary-container": "#563400",
-            "on-tertiary-container": "#ffddb8",
-            error: "#ffb4ab",
-            "error-container": "#93000a",
-            "on-error-container": "#ffdad6"
-          },
           fontFamily: {
-            sans: ["Geist", "Microsoft YaHei", "sans-serif"],
-            mono: ["JetBrains Mono", "Consolas", "monospace"]
-          }
-        }
-      }
+            sans: ['"Inter"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', '"Consolas"', 'monospace'],
+          },
+          colors: {
+            canvas: '#F8FAFC',
+            surface: '#FFFFFF',
+            ink: '#0F172A',
+            muted: '#64748B',
+            line: '#E2E8F0',
+            cobalt: '#2563EB',
+            tealx: '#0D9488',
+            amberx: '#D97706',
+          },
+        },
+      },
     };
   </script>
   <style>
-    body { background: #0f131c; color: #dfe2ee; font-family: "Geist", "Microsoft YaHei", sans-serif; }
-    .mono { font-family: "JetBrains Mono", Consolas, monospace; }
-    .glow-cyan { box-shadow: inset 0 0 10px rgba(76, 215, 246, 0.22), 0 0 0 1px rgba(76, 215, 246, 0.35); }
-    .glow-btn { box-shadow: 0 0 14px rgba(6, 182, 212, 0.38); }
-    .glow-err { box-shadow: 0 0 10px rgba(239, 68, 68, 0.28), 0 0 0 1px rgba(255, 180, 171, 0.35); }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: #0a0e16; }
-    ::-webkit-scrollbar-thumb { background: #31353e; border-radius: 3px; }
-    pre { white-space: pre-wrap; word-break: break-word; }
+    html, body { height: 100%; background: #F8FAFC; color: #0F172A; }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+    .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+    .prose-msg h3 { font-size: 0.98rem; font-weight: 700; color: #0F172A; margin: 0.35rem 0 0.4rem; }
+    .prose-msg p { margin: 0.35rem 0; line-height: 1.65; }
+    .prose-msg ul, .prose-msg ol { margin: 0.35rem 0 0.45rem 1.2rem; line-height: 1.6; }
+    .prose-msg ul { list-style-type: disc; }
+    .prose-msg ol { list-style-type: decimal; }
+    .prose-msg code {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.82em;
+      background: #F1F5F9;
+      color: #1D4ED8;
+      padding: 0.1rem 0.35rem;
+      border-radius: 0.3rem;
+    }
+    .prose-msg blockquote {
+      border-left: 3px solid #2563EB;
+      background: #EFF6FF;
+      padding: 0.5rem 0.75rem;
+      border-radius: 0 0.5rem 0.5rem 0;
+      margin: 0.5rem 0;
+      color: #1E3A8A;
+      font-size: 0.88rem;
+    }
+    details > summary { list-style: none; cursor: pointer; }
+    details > summary::-webkit-details-marker { display: none; }
   </style>
 </head>
-<body class="min-h-screen flex flex-col">
-  <!-- 顶部工业控制台导航栏 -->
-  <header class="sticky top-0 z-30 bg-surface-container-lowest/95 backdrop-blur border-b border-outline-variant/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-3">
-      <div class="w-8 h-8 rounded bg-primary/15 border border-primary/40 flex items-center justify-center text-primary">
-        <span class="material-symbols-outlined text-[20px]">memory</span>
+<body class="font-sans antialiased flex flex-col overflow-hidden">
+
+  <!-- ==================== 顶部极简导航栏（Stitch Bright Studio） ==================== -->
+  <header class="h-14 shrink-0 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 z-20">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm shadow-sm">
+        BO
       </div>
-      <div>
-        <div class="flex items-center gap-2">
-          <span class="font-semibold tracking-tight text-on-surface text-sm">BoardOps-Agent</span>
-          <span class="mono text-[10px] px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">ENTERPRISE v2.0</span>
-        </div>
-        <p class="text-[11px] text-outline">企业级多源硬件知识库 RAG · QLoRA 专有模型 · LangGraph 告警根因诊断平台</p>
+      <div class="flex items-center gap-2">
+        <span class="font-semibold text-slate-900 tracking-tight text-[15px]">BoardOps-Agent</span>
+        <span class="px-1.5 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded-md">v3.1</span>
       </div>
+
+      <!-- 前台对话 vs 只读监控后台 一键切换 -->
+      <nav class="ml-3 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs font-medium">
+        <a href="/" class="px-3 py-1 rounded-md bg-white text-slate-900 shadow-sm flex items-center gap-1.5">
+          <span>💬</span><span>对话工作台</span>
+        </a>
+        <a href="/admin" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
+          <span>📊</span><span>只读监控后台</span>
+        </a>
+      </nav>
     </div>
 
-    <!-- 4 个主视图切换标签 -->
-    <nav class="flex items-center gap-1 bg-surface-container-low p-1 rounded border border-outline-variant/30" id="main-tabs">
-      <button data-tab="agent" class="tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 bg-primary/15 text-primary border border-primary/35">
-        <span class="material-symbols-outlined text-[16px]">hub</span>告警诊断 Agent
-      </button>
-      <button data-tab="rag" class="tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
-        <span class="material-symbols-outlined text-[16px]">menu_book</span>多源知识库 V2.1
-      </button>
-      <button data-tab="multimodal" class="tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
-        <span class="material-symbols-outlined text-[16px]">monitoring</span>多模态图纸 / 波形
-      </button>
-      <button data-tab="eval" class="tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
-        <span class="material-symbols-outlined text-[16px]">analytics</span>评测消融看板
-      </button>
-    </nav>
-
-    <!-- 右侧实时遥测状态与模型后端切换 -->
-    <div class="flex items-center gap-2">
-      <span id="badge-runtime" class="mono text-[11px] px-2 py-1 rounded bg-surface-container text-secondary border border-outline-variant/40 flex items-center gap-1.5">
-        <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-        <span>检测中...</span>
-      </span>
-      <select id="local-model-select" title="本地 RTX 5090D 模型选择" class="px-2 py-1 rounded bg-surface-container-low border border-outline-variant/40 mono text-[11px] text-primary focus:outline-none">
-        <option value="boardops-qwen3-8b:v2-dpo" selected>boardops-qwen3-8b:v2-dpo (SFT+DPO)</option>
-        <option value="boardops-qwen3-8b:v1">boardops-qwen3-8b:v1 (QLoRA SFT)</option>
-        <option value="qwen3:30b-a3b">qwen3:30b-a3b (MoE 30B)</option>
-        <option value="qwen3.5:9b">qwen3.5:9b (GDN 9B)</option>
-        <option value="qwen3:8b">qwen3:8b (Base 8B)</option>
-      </select>
-      <div class="flex items-center bg-surface-container-low rounded border border-outline-variant/40 p-0.5 mono text-[11px]">
-        <button id="btn-provider-local" onclick="setProvider('local')" class="px-2 py-1 rounded bg-primary text-on-primary-container font-semibold">Local 5090D</button>
-        <button id="btn-provider-gemini" onclick="setProvider('gemini')" class="px-2 py-1 rounded text-on-surface-variant hover:text-on-surface">Gemini Cloud</button>
+    <!-- 右侧核心控制项：模型选择 / 权限身份切换 / 5D缓存开关 / 检视器 -->
+    <div class="flex items-center gap-2.5">
+      <!-- 模型选择器 -->
+      <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+        <span class="text-[11px] text-slate-500 font-medium hidden md:inline">模型</span>
+        <select id="model-picker" class="bg-transparent text-xs font-mono font-medium text-slate-800 focus:outline-none max-w-[270px] cursor-pointer">
+          <option value="local|boardops-qwen3-8b:v2-dpo">boardops-qwen3-8b:v2-dpo</option>
+        </select>
       </div>
+
+      <!-- 权限与 ACL 身份切换器 -->
+      <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+        <span class="text-[11px] text-slate-500 font-medium hidden lg:inline">身份权限</span>
+        <select id="acl-picker" class="bg-transparent text-xs font-medium text-slate-800 focus:outline-none cursor-pointer">
+          <option value="oncall|2|oncall_admin" selected>🛡️ 值班专家 · L2 可审批写</option>
+          <option value="rf_hw|2|viewer">🔧 射频研发 · L2 机密只读</option>
+          <option value="guest|0|viewer">👤 外部访客 · L0 公开只读</option>
+        </select>
+      </div>
+
+      <!-- 5D 缓存复用开关 -->
+      <label class="hidden xl:flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 cursor-pointer select-none">
+        <input id="cache-toggle" type="checkbox" checked class="accent-blue-600 rounded" />
+        <span>⚡ 5D 缓存</span>
+      </label>
+
+      <!-- 右侧 Harness 检视器开关 -->
+      <button id="toggle-inspector-btn" onclick="toggleInspector()" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 transition" title="展开/收起右侧 Harness 上下文与 KV Cache 检视器">
+        <span>🧭</span><span class="hidden sm:inline">检视器</span>
+      </button>
     </div>
   </header>
 
-  <!-- ==================== TAB 1: 告警诊断 Agent ==================== -->
-  <main id="panel-agent" class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 max-w-[1680px] w-full mx-auto">
-    <!-- 左侧硬件控制与拓扑栏 -->
-    <aside class="lg:col-span-3 flex flex-col gap-3">
-      <!-- 10 组单板故障场景选择 -->
-      <section class="bg-surface-container-low rounded border border-outline-variant/30 p-3 flex flex-col gap-2.5">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[18px] text-primary">playlist_play</span>
-            <h2 class="text-xs font-semibold text-on-surface">单板故障仿真场景库</h2>
-          </div>
-          <span id="scenario-count" class="mono text-[11px] px-1.5 py-0.5 rounded bg-surface-container text-primary">10 组</span>
-        </div>
-        <div class="relative">
-          <span class="material-symbols-outlined absolute left-2 top-1/2 -translate-y-1/2 text-[15px] text-outline">search</span>
-          <input id="scenario-filter" oninput="renderScenarioList()" type="text" placeholder="过滤器件/告警 (如 PLL, FPGA, SPI)..." class="w-full pl-7 pr-2 py-1.5 rounded bg-surface-container-lowest border border-outline-variant/30 text-xs text-on-surface placeholder:text-outline focus:outline-none focus:border-primary" />
-        </div>
-        <div id="scenario-list" class="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto pr-1"></div>
-        <button id="btn-run-agent" onclick="runAgentDiagnosis()" class="w-full py-2.5 px-3 rounded bg-primary-container text-on-primary-container text-xs font-bold flex items-center justify-center gap-1.5 glow-btn hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer">
-          <span class="material-symbols-outlined text-[17px]">bolt</span>
-          <span>执行 LangGraph 状态机诊断</span>
+  <!-- ==================== 三栏主体（左：会话与插件 | 中：对话流 | 右：检视器） ==================== -->
+  <div class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- 左栏：多轮会话管理 + 标准双插件热开关 -->
+    <aside class="w-64 lg:w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col min-h-0">
+      <div class="p-3 border-b border-slate-100">
+        <button onclick="startNewSession()" class="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium shadow-sm flex items-center justify-center gap-2 transition">
+          <span>＋</span><span>新建多轮对话</span>
         </button>
-      </section>
+      </div>
 
-      <!-- 动态硬件依赖拓扑链 -->
-      <section class="bg-surface-container-low rounded border border-outline-variant/30 p-3 flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[17px] text-secondary">account_tree</span>
-            <h2 class="text-xs font-semibold text-on-surface">硬件启动依赖拓扑链</h2>
+      <!-- 历史多轮会话列表 -->
+      <div class="flex-1 overflow-y-auto scroll-thin px-2.5 py-2.5">
+        <div class="flex items-center justify-between px-1.5 mb-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">多轮历史会话</span>
+          <span id="session-count-badge" class="text-[11px] font-mono text-slate-400">0</span>
+        </div>
+        <div id="session-list" class="space-y-1"></div>
+      </div>
+
+      <!-- 标准双插件热插拔控制区 -->
+      <div class="border-t border-slate-200 p-3 bg-slate-50/70">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">已安装标准插件</span>
+          <span class="text-[10px] font-mono text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">热插拔生效</span>
+        </div>
+        <div id="plugin-list" class="space-y-2"></div>
+
+        <!-- 快捷 Slash 指令 -->
+        <div class="mt-3 pt-2.5 border-t border-slate-200/80">
+          <div class="text-[11px] font-medium text-slate-400 mb-1.5">快捷指令</div>
+          <div class="flex flex-wrap gap-1">
+            <button onclick="insertSlash('/diagnose spi_bus_lockout 并申请解锁修复')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/diagnose</button>
+            <button onclick="insertSlash('/rag ')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/rag</button>
+            <button onclick="insertSlash('/decode TI_LMK04828_PLL_STATUS 0x01')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/decode</button>
+            <button onclick="insertSlash('/multi 排查 dual_fault_out_of_order_pwr_first 并结合 ECN 与历史复盘分析')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/multi</button>
+            <button onclick="runCompact()" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-700 border border-slate-200 rounded-md transition">/compact</button>
           </div>
-          <span class="mono text-[10px] text-outline">4 节点级联</span>
         </div>
-        <div id="topology-chain" class="flex flex-col gap-1 p-2 rounded bg-surface-container-lowest border border-outline-variant/20 mono text-[11px]"></div>
-      </section>
-
-      <!-- 快捷寄存器位域精确解码工具 -->
-      <section class="bg-surface-container-low rounded border border-outline-variant/30 p-3 flex flex-col gap-2">
-        <div class="flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[17px] text-tertiary">developer_board</span>
-          <h2 class="text-xs font-semibold text-on-surface">快捷十六进制位域解析器</h2>
-        </div>
-        <select id="quick-reg-schema" class="w-full px-2 py-1.5 rounded bg-surface-container-lowest border border-outline-variant/30 mono text-[11px] text-on-surface"></select>
-        <div class="flex gap-1.5">
-          <input id="quick-reg-hex" value="0x5C" class="flex-1 px-2 py-1.5 rounded bg-surface-container-lowest border border-outline-variant/30 mono text-xs text-primary" placeholder="如 0x5C 或 0x00000103" />
-          <button onclick="runQuickRegisterDecode()" class="px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-container-highest text-xs font-medium text-on-surface border border-outline-variant/40 cursor-pointer">解码</button>
-        </div>
-        <div id="quick-reg-output" class="mono text-[11px] text-on-surface-variant bg-surface-container-lowest rounded p-2 border border-outline-variant/20 hidden"></div>
-      </section>
+      </div>
     </aside>
 
-    <!-- 右侧主诊断画布 -->
-    <section class="lg:col-span-9 flex flex-col gap-3">
-      <!-- 顶部 4 张 KPI 指标卡 -->
-      <div class="grid grid-cols-2 xl:grid-cols-4 gap-2.5">
-        <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3">
-          <div class="text-[11px] text-outline mb-1">告警风暴确定性降噪</div>
-          <div id="kpi-noise" class="mono text-base font-semibold text-primary">—</div>
-          <div id="kpi-noise-sub" class="text-[11px] text-on-surface-variant mt-0.5">选择场景自动预处理</div>
-        </div>
-        <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3">
-          <div class="text-[11px] text-outline mb-1">定位根因器件 (Root Device)</div>
-          <div id="kpi-device" class="mono text-base font-semibold text-error">—</div>
-          <div id="kpi-device-sub" class="text-[11px] text-on-surface-variant mt-0.5">待执行状态机诊断</div>
-        </div>
-        <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3">
-          <div class="text-[11px] text-outline mb-1">标准故障分类 (Category)</div>
-          <div id="kpi-category" class="mono text-sm font-semibold text-tertiary break-all">—</div>
-          <div id="kpi-category-sub" class="text-[11px] text-on-surface-variant mt-0.5">严格受控枚举</div>
-        </div>
-        <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3">
-          <div class="text-[11px] text-outline mb-1">Verifier 防幻觉核验</div>
-          <div id="kpi-verifier" class="mono text-base font-semibold text-secondary">—</div>
-          <div id="kpi-verifier-sub" class="text-[11px] text-on-surface-variant mt-0.5">4 项确定性防幻觉规则</div>
-        </div>
-      </div>
-
-      <!-- LangGraph 状态机执行轨迹步进条 -->
-      <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3">
-        <div class="flex items-center justify-between mb-2">
-          <div class="flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[17px] text-primary">route</span>
-            <span class="text-xs font-semibold">LangGraph 状态机执行轨迹</span>
-          </div>
-          <span id="agent-total-latency" class="mono text-[11px] text-outline">点击左侧按钮触发端到端诊断</span>
-        </div>
-        <div id="trace-stepper" class="grid grid-cols-1 md:grid-cols-5 gap-2"></div>
-      </div>
-
-      <!-- 双列分析明细 -->
-      <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 flex-1">
-        <!-- 左列：根因诊断报告 + 证据链 + 排查动作 -->
-        <div class="xl:col-span-6 bg-surface-container-low rounded border border-outline-variant/30 p-3.5 flex flex-col gap-3">
-          <div class="flex items-center justify-between border-b border-outline-variant/30 pb-2">
-            <h3 class="text-xs font-semibold flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-[17px] text-primary">assignment_turned_in</span>
-              根因诊断结论与排查动作清单
-            </h3>
-            <span id="diag-confidence-pill" class="mono text-[11px] px-2 py-0.5 rounded bg-surface-container text-outline">READY</span>
-          </div>
-          <div id="diag-report-body" class="flex flex-col gap-3 text-xs text-on-surface-variant">
-            <p class="text-outline">左侧已自动完成当前场景的确定性告警去噪与寄存器预解码。点击「⚡ 执行 LangGraph 状态机诊断」，将联动 V2a 芯片手册检索、大模型综合因果推理与防幻觉 Verifier 核验输出完整报告。</p>
-          </div>
-        </div>
-
-        <!-- 右列：精确位域解码器表 + 芯片手册引用片段 -->
-        <div class="xl:col-span-6 flex flex-col gap-3">
-          <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3.5 flex flex-col gap-2">
-            <div class="flex items-center justify-between border-b border-outline-variant/30 pb-2">
-              <h3 class="text-xs font-semibold flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[17px] text-tertiary">table_chart</span>
-                确定性寄存器位域解码表（零 LLM 位运算幻觉）
-              </h3>
-              <span id="reg-count-badge" class="mono text-[11px] text-outline">0 个寄存器</span>
+    <!-- 中栏：统一清爽多轮对话流 -->
+    <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas relative">
+      <!-- 对话滚动流 -->
+      <div id="chat-scroll" class="flex-1 overflow-y-auto scroll-thin px-4 sm:px-8 py-6">
+        <div id="chat-thread" class="max-w-[820px] mx-auto space-y-5">
+          <!-- 初始欢迎页（开始对话后自动隐藏） -->
+          <div id="welcome-view" class="pt-6 pb-4">
+            <div class="text-center mb-7">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-xs text-xs text-slate-600 mb-3">
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span id="welcome-status-text">分布式云原生 Harness 就绪 · 双标准插件已挂载</span>
+              </div>
+              <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">今天需要排查哪块单板或查阅哪颗芯片？</h1>
+              <p class="text-sm text-slate-500 mt-2">
+                直接用自然语言提问、粘贴十六进制寄存器、上传示波器波形，或触发对话内高危写审批与多 Agent 联合会诊。
+              </p>
             </div>
-            <div id="decoded-registers-box" class="flex flex-col gap-2.5 max-h-[320px] overflow-y-auto"></div>
-          </div>
 
-          <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3.5 flex flex-col gap-2 flex-1">
-            <div class="flex items-center justify-between border-b border-outline-variant/30 pb-2">
-              <h3 class="text-xs font-semibold flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[17px] text-secondary">description</span>
-                V2a 混合 RAG 召回芯片手册原文溯源
-              </h3>
-              <span id="rag-hit-count" class="mono text-[11px] text-outline">待诊断触发</span>
-            </div>
-            <div id="agent-datasheet-hits" class="flex flex-col gap-2 max-h-[260px] overflow-y-auto text-xs text-outline">
-              执行诊断后将展示本轮 Verifier 核验通过的芯片手册原文片段与页码。
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button onclick="sendStarter('帮我排查 spi_bus_lockout 场景，如果确认是 SPI 写保护锁问题，请申请解锁修复。')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">诊断 + 对话内审批</span>
+                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">HITL →</span>
+                </div>
+                <div class="text-sm font-semibold text-slate-800">排查 LMK04828 SPI 写保护锁并申请解锁</div>
+                <p class="text-xs text-slate-500 mt-1">自动走告警去噪 → MCP 位域解码 → Verifier 4/4 → 弹出对话内审批卡片</p>
+              </button>
+
+              <button onclick="sendStarter('LMK04828 的 0x182 寄存器有哪些关键位域？')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">多源 RAG + 5D 缓存</span>
+                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">Qdrant V3 →</span>
+                </div>
+                <div class="text-sm font-semibold text-slate-800">检索 LMK04828 0x182 寄存器位域定义</div>
+                <p class="text-xs text-slate-500 mt-1">Qdrant 原生 Dense+Sparse(IDF) 混合检索 + 页码溯源，二次提问秒级命中 5D 缓存</p>
+              </button>
+
+              <button onclick="sendStarter('/multi 排查 dual_fault_out_of_order_pwr_first 并发双故障，并结合 2026 ECN 与历史复盘给出排查建议。')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="text-xs font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">轻量多 Agent 并行</span>
+                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">Fan-Out →</span>
+                </div>
+                <div class="text-sm font-semibold text-slate-800">并行双子代理会诊：乱序双故障 + ECN 调研</div>
+                <p class="text-xs text-slate-500 mt-1">并发拉起隔离上下文 rag-researcher 与 hw-triage-agent，协同汇总不污染主窗口</p>
+              </button>
+
+              <button onclick="sendStarter('2026 年硬件勘误 ECN_2026_Hardware_Errata 中关于 Rev.B 整改的具体内容是什么？')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">Chunk 级 ACL 隔离</span>
+                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">L0 vs L2 →</span>
+                </div>
+                <div class="text-sm font-semibold text-slate-800">测试机密 ECN 勘误检索（切 guest 验证 0 泄漏）</div>
+                <p class="text-xs text-slate-500 mt-1">在顶栏切换 L0 外部访客 vs L2 研发专家，实时体验检索前置密级隔离</p>
+              </button>
             </div>
           </div>
         </div>
       </div>
-    </section>
-  </main>
 
-  <!-- ==================== TAB 2: 芯片手册 V2 问答 ==================== -->
-  <main id="panel-rag" class="hidden flex-1 max-w-[1440px] w-full mx-auto p-4 flex-col gap-3">
-    <div class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="text-sm font-semibold text-on-surface">企业级多源知识库 V2.1 混合检索（9 颗 TI 器件 798 页 PDF + Excel/CSV/Word/MD/YAML/JSON/Log）</h2>
-          <p class="text-xs text-outline mt-0.5">2,680 切片 SHA-256 增量索引 + 芯片实体对齐与文档意图软路由 RRF + 元数据过滤 + 硬件实体双门控语义缓存</p>
-        </div>
-        <div class="flex flex-wrap items-center gap-3 mono text-xs">
-          <select id="rag-doc-type" class="px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant/40 text-xs text-primary">
-            <option value="">全格式检索 (7类)</option>
-            <option value="datasheet_pdf">仅 PDF 芯片手册</option>
-            <option value="docx">仅 ECN 变更单 (.docx)</option>
-            <option value="markdown">仅 排障 SOP (.md)</option>
-            <option value="excel">仅 寄存器台账 (.xlsx)</option>
-            <option value="csv">仅 BOM/总线表 (.csv)</option>
-            <option value="log_txt">仅 历史复盘 (.txt)</option>
-          </select>
-          <label class="flex items-center gap-1.5 text-secondary cursor-pointer">
-            <input id="rag-use-cache" type="checkbox" checked class="accent-teal-400" />
-            <span>硬件实体门控缓存</span>
-          </label>
-          <label class="flex items-center gap-1.5 text-on-surface-variant cursor-pointer">
-            <input id="rag-use-reranker" type="checkbox" class="accent-cyan-400" />
-            <span>BGE-Reranker</span>
-          </label>
-          <label class="flex items-center gap-1.5 text-on-surface-variant">
-            <span>Top-K:</span>
-            <input id="rag-topk" type="number" min="1" max="10" value="5" class="w-14 px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant/40 text-center" />
-          </label>
-        </div>
-      </div>
+      <!-- 底部悬浮输入框（类似 Claude / Antigravity） -->
+      <div class="shrink-0 px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas to-transparent">
+        <div class="max-w-[820px] mx-auto relative">
+          <!-- 附件 / 预设图预览条 -->
+          <div id="composer-attachments" class="hidden mb-2 flex items-center gap-2 flex-wrap"></div>
 
-      <!-- 快捷工程样例题（覆盖 PDF 寄存器 + ECN/SOP/BOM/Postmortem + 防幻觉拒答） -->
-      <div class="flex flex-wrap gap-1.5">
-        <button onclick="askSampleRag('TPS546D24A PMBus 寄存器 STATUS_WORD (79h) 的 Bit15、Bit14、Bit11 分别代表什么？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">PMBus: TPS546D24A 79h</button>
-        <button onclick="askSampleRag('DP83867IR 的 PHYSTS (0x0011) 寄存器中 Bit15:14 和 Bit10 分别表示什么？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-primary cursor-pointer">PHY: DP83867IR 0x0011</button>
-        <button onclick="askSampleRag('根据 ECN_2026_Hardware_Errata，DP83867IR 千兆丢包对应的 RGMIIDCTL (0x0086) 修复值是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-secondary cursor-pointer">ECN Word: 0x0086 纠偏</button>
-        <button onclick="askSampleRag('根据 BOM 表，TPS546D24A 的 PMBus 7-bit 从地址和归属总线是什么？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-secondary cursor-pointer">BOM CSV: 总线地址</button>
-        <button onclick="askSampleRag('TCA9548A 在出现 I2C 死锁时，值班 SOP 要求如何恢复以及 RESET 脉冲最小脉宽是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-tertiary cursor-pointer">SOP+PDF 跨格式</button>
-        <button onclick="askSampleRag('LMX2594 支持的 I2C 从设备 7-bit 默认地址是多少？')" class="text-[11px] px-2.5 py-1 rounded bg-error-container/50 hover:bg-error-container border border-error/30 text-error cursor-pointer">防幻觉拒答测试</button>
-      </div>
+          <!-- Slash 指令浮层 -->
+          <div id="slash-menu" class="hidden absolute bottom-full left-0 mb-2 w-80 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30"></div>
 
-      <div class="flex gap-2">
-        <input id="rag-question-input" type="text" placeholder="输入跨文档硬件工程问题（支持 79h/0x0011/0x184、ECN 变更单、SOP、BOM、历史工单）..." class="flex-1 px-3 py-2.5 rounded bg-surface-container-lowest border border-outline-variant/40 text-sm text-on-surface focus:outline-none focus:border-primary" onkeydown="if(event.key==='Enter') runRagQuery()" />
-        <button id="btn-rag-ask" onclick="runRagQuery()" class="px-5 py-2.5 rounded bg-primary-container text-on-primary-container text-xs font-bold glow-btn hover:brightness-110 cursor-pointer">执行 V2.1 多源检索问答</button>
-      </div>
-    </div>
+          <div class="bg-white border border-slate-200 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 rounded-2xl shadow-sm transition">
+            <textarea id="chat-input" rows="2" placeholder="输入硬件问题、粘贴十六进制值，或键入 / 唤起快捷指令（Enter 发送，Shift+Enter 换行）..." class="w-full px-4 pt-3 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-40"></textarea>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1">
-      <div class="lg:col-span-7 bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-2">
-        <div class="flex items-center justify-between border-b border-outline-variant/30 pb-2">
-          <span class="text-xs font-semibold text-primary">大模型溯源回答</span>
-          <span id="rag-meta-stats" class="mono text-[11px] text-outline">—</span>
-        </div>
-        <div id="rag-answer-box" class="text-sm leading-relaxed text-on-surface whitespace-pre-wrap">点击上方快捷问题或输入自定义问题开始测试。</div>
-      </div>
-      <div class="lg:col-span-5 bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-2">
-        <div class="flex items-center justify-between border-b border-outline-variant/30 pb-2">
-          <span class="text-xs font-semibold text-secondary">命中参考切片与页码依据</span>
-          <span id="rag-citations-count" class="mono text-[11px] text-outline">0 条</span>
-        </div>
-        <div id="rag-citations-box" class="flex flex-col gap-2 max-h-[540px] overflow-y-auto text-xs text-outline">检索命中片段将在此展示。</div>
-      </div>
-    </div>
-  </main>
+            <div class="px-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <input id="image-file-input" type="file" accept="image/*" class="hidden" onchange="onImageSelected(event)" />
+                <button onclick="document.getElementById('image-file-input').click()" class="px-2.5 py-1 rounded-lg text-xs text-slate-600 hover:bg-slate-100 flex items-center gap-1 transition" title="上传示波器波形或原理图">
+                  <span>📎</span><span>传图</span>
+                </button>
 
-  <!-- ==================== TAB 3: 多模态图纸 / 波形分析 ==================== -->
-  <main id="panel-multimodal" class="hidden flex-1 max-w-[1440px] w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-3">
-    <div class="lg:col-span-5 bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3">
-      <div>
-        <h2 class="text-sm font-semibold text-on-surface">内置芯片手册经典图表页（PDF 实时高清渲染）</h2>
-        <p class="text-xs text-outline mt-0.5">解决纯文本解析器无法读懂 SPI 时序图、PLL 框图与状态机流程图的痛点</p>
-      </div>
-      <div id="mm-preset-list" class="flex flex-col gap-1.5"></div>
+                <select id="preset-diagram-picker" onchange="onPresetDiagramPick(this)" class="px-2 py-1 rounded-lg text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer max-w-[140px]">
+                  <option value="">📐 内置时序图…</option>
+                </select>
 
-      <div class="border-t border-outline-variant/30 pt-3 flex flex-col gap-2">
-        <h3 class="text-xs font-semibold text-tertiary">或上传本地示波器波形 / 原理图截图</h3>
-        <input id="mm-file-input" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewUploadedImage(event)" class="text-xs text-on-surface-variant file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-surface-container-high file:text-on-surface hover:file:bg-surface-container-highest" />
-      </div>
+                <select id="scenario-picker" onchange="onScenarioPick(this)" class="px-2 py-1 rounded-lg text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer max-w-[155px]">
+                  <option value="">🎛️ 注入故障场景…</option>
+                </select>
 
-      <div class="flex flex-col gap-1.5">
-        <label class="text-xs text-on-surface-variant">多模态分析问题：</label>
-        <textarea id="mm-question" rows="3" class="w-full p-2.5 rounded bg-surface-container-lowest border border-outline-variant/40 text-xs text-on-surface focus:outline-none focus:border-primary"></textarea>
-      </div>
+                <button onclick="runCompact()" class="px-2 py-1 rounded-lg text-xs text-slate-600 hover:bg-amber-50 hover:text-amber-700 transition" title="压缩当前多轮对话历史，释放上下文预算">
+                  🗜️ 压缩上下文
+                </button>
+              </div>
 
-      <button id="btn-mm-run" onclick="runMultimodalAnalysis()" class="w-full py-2.5 rounded bg-primary-container text-on-primary-container text-xs font-bold glow-btn hover:brightness-110 cursor-pointer">
-        调用视觉模型解读图表 / 波形（支持 Gemini 4 / 本机 llava）
-      </button>
-    </div>
-
-    <div class="lg:col-span-7 flex flex-col gap-3">
-      <div class="bg-surface-container-low rounded border border-outline-variant/30 p-3 flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-primary">图纸 / 波形高清预览</span>
-          <span id="mm-preview-label" class="mono text-[11px] text-outline">—</span>
-        </div>
-        <div class="bg-surface-container-lowest rounded border border-outline-variant/20 p-2 flex items-center justify-center min-h-[260px] max-h-[420px] overflow-auto">
-          <img id="mm-preview-img" class="max-w-full max-h-[390px] rounded shadow" alt="硬件图表预览" />
+              <div class="flex items-center gap-2">
+                <span id="composer-hint" class="text-[11px] font-mono text-slate-400 hidden sm:inline">KV Prefix Ready</span>
+                <button id="send-btn" onclick="sendCurrentMessage()" class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition">
+                  <span>发送</span><span>↵</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+    </main>
 
-      <div class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-2 flex-1">
-        <div class="flex items-center justify-between border-b border-outline-variant/30 pb-2">
-          <span class="text-xs font-semibold text-secondary">多模态工程解读输出</span>
-          <span id="mm-stats" class="mono text-[11px] text-outline">—</span>
+    <!-- 右栏：可收起的 Harness 上下文、KV Cache 与插件约束实时检视器 -->
+    <aside id="inspector-rail" class="w-72 shrink-0 bg-white border-l border-slate-200 hidden xl:flex flex-col min-h-0 overflow-y-auto scroll-thin p-3.5 space-y-4">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold text-slate-800 flex items-center gap-1.5"><span>🧭</span><span>Harness 运行态检视</span></span>
+        <span id="insp-instance-pill" class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">api-local</span>
+      </div>
+
+      <!-- 上下文窗口预算条 -->
+      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-semibold text-slate-700">上下文窗口预算</span>
+          <span id="ctx-pct" class="font-mono font-semibold text-blue-600">0%</span>
         </div>
-        <div id="mm-result-box" class="text-xs leading-relaxed text-on-surface whitespace-pre-wrap">选择左侧内置 TI 芯片手册图表页或上传示波器截图后点击分析。</div>
-      </div>
-    </div>
-  </main>
+        <div class="h-2 rounded-full bg-slate-200 overflow-hidden flex">
+          <div id="bar-layer0" class="bg-blue-500 h-full transition-all" style="width: 15%"></div>
+          <div id="bar-layer1" class="bg-teal-500 h-full transition-all" style="width: 0%"></div>
+          <div id="bar-layer2" class="bg-amber-400 h-full transition-all" style="width: 0%"></div>
+        </div>
+        <div class="grid grid-cols-3 gap-1 text-[10px] font-mono text-slate-500">
+          <div><span class="inline-block w-2 h-2 rounded-full bg-blue-500 mr-1"></span>L0 <span id="ctx-l0">0</span>字</div>
+          <div><span class="inline-block w-2 h-2 rounded-full bg-teal-500 mr-1"></span>L1 <span id="ctx-l1">0</span>字</div>
+          <div><span class="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1"></span>L2 <span id="ctx-l2">0</span>字</div>
+        </div>
+        <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
+          <span>估算 Token：<strong id="ctx-tokens" class="font-mono text-slate-700">~0</strong></span>
+          <button onclick="runCompact()" class="text-blue-600 hover:underline font-medium">/compact</button>
+        </div>
+      </section>
 
-  <!-- ==================== TAB 4: 评测消融看板 ==================== -->
-  <main id="panel-eval" class="hidden flex-1 max-w-[1440px] w-full mx-auto p-4 flex-col gap-4">
-    <div class="flex items-center justify-between">
-      <div>
-        <h2 class="text-base font-semibold text-on-surface">BoardOps-Agent v2.0 企业级全栈评测与消融实验看板</h2>
-        <p class="text-xs text-outline">实时读取 <span class="mono text-primary">eval/reports/*.json</span>（120 题多源 RAG + 848 样本零泄露 QLoRA 微调 + 真实 Linux vLLM 压测 + 30 场景五方对比 + 20 题防遗忘）</p>
-      </div>
-      <button onclick="loadEvalReports()" class="px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-container-highest text-xs border border-outline-variant/40 cursor-pointer">刷新实测数据</button>
-    </div>
+      <!-- KV Cache 稳定前缀遥测 -->
+      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-semibold text-slate-700">KV Cache 稳定前缀</span>
+          <span class="text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">字节不可变</span>
+        </div>
+        <div class="text-[11px] space-y-1 text-slate-600">
+          <div class="flex justify-between"><span>Prefix Hash</span><code id="kv-hash" class="font-mono text-blue-700">--</code></div>
+          <div class="flex justify-between"><span>KB Version</span><code id="kv-kbv" class="font-mono text-slate-800">v1</code></div>
+          <div class="flex justify-between"><span>Cached Tokens</span><code id="kv-cached" class="font-mono text-emerald-700">0</code></div>
+          <div class="flex justify-between"><span>多轮安全缓存</span><span id="kv-cache-mode" class="text-emerald-700 font-medium">5D 隔离已启用</span></div>
+        </div>
+      </section>
 
-    <div id="eval-v2-rag120-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-v2-finetune-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-v2-vllm-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-rag-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-agent-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-arch-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-concurrency-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-gemini-ultra-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-    <div id="eval-traces-section" class="bg-surface-container-low rounded border border-outline-variant/30 p-4 flex flex-col gap-3"></div>
-  </main>
+      <!-- 当前生效 Rules / Skills / Hooks -->
+      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+        <div class="text-xs font-semibold text-slate-700">生效约束（Rules & Hooks）</div>
+        <div id="insp-constraints" class="space-y-1.5 text-[11px]"></div>
+      </section>
+
+      <!-- 按需加载 Skills -->
+      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+        <div class="text-xs font-semibold text-slate-700">渐进披露 Skills</div>
+        <div id="insp-skills" class="flex flex-wrap gap-1 text-[11px] text-slate-500">
+          <span>尚未命中特定技能（仅注入索引目录）</span>
+        </div>
+      </section>
+    </aside>
+  </div>
 
   <script>
-    let currentProvider = "local";
-    let scenarios = [];
-    let activeScenarioId = null;
-    let mmPresets = [];
-    let activePresetId = null;
-    let uploadedFile = null;
+    const STATE = {
+      sessionId: null,
+      sessions: [],
+      plugins: [],
+      enabledPlugins: ['boardops-rag', 'boardops-diagnostics'],
+      scenarios: [],
+      presets: [],
+      pendingImageBase64: null,
+      pendingImageMime: 'image/png',
+      pendingImageName: '',
+      pendingPresetId: null,
+      streaming: false,
+    };
 
-    // 顶部 Tab 切换
-    document.querySelectorAll("#main-tabs .tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const target = btn.dataset.tab;
-        document.querySelectorAll("#main-tabs .tab-btn").forEach((b) => {
-          const active = b.dataset.tab === target;
-          b.className = active
-            ? "tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 bg-primary/15 text-primary border border-primary/35"
-            : "tab-btn px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container";
-        });
-        ["agent", "rag", "multimodal", "eval"].forEach((name) => {
-          const el = document.getElementById(`panel-${name}`);
-          if (name === target) {
-            el.classList.remove("hidden");
-            if (name === "rag" || name === "eval") el.classList.add("flex");
-          } else {
-            el.classList.add("hidden");
-          }
-        });
-        if (target === "eval") loadEvalReports();
-      });
-    });
+    const SLASH_ITEMS = [
+      { cmd: '/diagnose spi_bus_lockout 并申请解锁修复', desc: '单板故障诊断 + 对话内高危写审批' },
+      { cmd: '/rag LMK04828 0x182 位域定义是什么？', desc: '多源知识库检索（支持 5D 缓存与 ACL）' },
+      { cmd: '/decode TI_LMK04828_PLL_STATUS 0x01', desc: '确定性十六进制寄存器位域精确解码' },
+      { cmd: '/multi 排查 dual_fault_out_of_order_pwr_first 并结合 ECN 分析', desc: '并发双子代理会诊（隔离上下文）' },
+      { cmd: '/compact', desc: '一键压缩当前多轮历史为精炼上下文锚点' },
+    ];
 
-    function setProvider(p) {
-      currentProvider = p;
-      document.getElementById("btn-provider-local").className =
-        p === "local" ? "px-2 py-1 rounded bg-primary text-on-primary-container font-semibold" : "px-2 py-1 rounded text-on-surface-variant hover:text-on-surface";
-      document.getElementById("btn-provider-gemini").className =
-        p === "gemini" ? "px-2 py-1 rounded bg-primary text-on-primary-container font-semibold" : "px-2 py-1 rounded text-on-surface-variant hover:text-on-surface";
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
-    function escapeHtml(str) {
-      return String(str ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-    }
-
-    async function initDashboard() {
-      // 1. 拉取运行健康状态
-      try {
-        const h = await (await fetch("/health")).json();
-        const badge = document.getElementById("badge-runtime");
-        if (h.demo_mode) {
-          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span><span>Cloud Run Live Demo · Gemini 4 + V2.1 2,680-Chunk RAG</span>`;
-          setProvider("gemini");
-          const localBtn = document.getElementById("btn-provider-local");
-          const localSel = document.getElementById("local-model-select");
-          if (localBtn) {
-            localBtn.disabled = true;
-            localBtn.classList.add("opacity-40", "cursor-not-allowed");
-            localBtn.title = "云端 Serverless 演示模式默认路由 Gemini 4；本地 RTX 5090D 私有化模式见 GitHub Docker Compose";
-          }
-          if (localSel) localSel.classList.add("hidden");
+    function renderMarkdown(md) {
+      let s = esc(md || '');
+      s = s.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+      s = s.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
+      s = s.replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>');
+      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      s = s.replace(/^\*([^*]+)\*$/gm, '<p class="text-xs italic text-slate-500">$1</p>');
+      const lines = s.split('\n');
+      let out = [];
+      let inUl = false;
+      let inOl = false;
+      for (const ln of lines) {
+        if (/^- (.+)$/.test(ln)) {
+          if (!inUl) { out.push('<ul>'); inUl = true; }
+          out.push('<li>' + ln.replace(/^- /, '') + '</li>');
+        } else if (/^\d+\. (.+)$/.test(ln)) {
+          if (!inOl) { out.push('<ol>'); inOl = true; }
+          out.push('<li>' + ln.replace(/^\d+\. /, '') + '</li>');
         } else {
-          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span><span>RTX 5090D · ${escapeHtml(h.local_model)} | Gemini: ${h.gemini_configured ? "READY" : "LOCAL-ONLY"}</span>`;
+          if (inUl) { out.push('</ul>'); inUl = false; }
+          if (inOl) { out.push('</ol>'); inOl = false; }
+          if (ln.startsWith('<h3>') || ln.startsWith('<blockquote>') || ln.startsWith('<p ')) {
+            out.push(ln);
+          } else if (ln.trim()) {
+            out.push('<p>' + ln + '</p>');
+          }
         }
-      } catch (e) {
-        document.getElementById("badge-runtime").textContent = "后端离线";
       }
-
-      // 2. 拉取 10 组故障场景
-      scenarios = await (await fetch("/sim/scenarios")).json();
-      document.getElementById("scenario-count").textContent = `${scenarios.length} 组用例`;
-      if (scenarios.length > 0) {
-        activeScenarioId = scenarios[0].scenario_id;
-        renderScenarioList();
-        await selectScenario(activeScenarioId);
-      }
-
-      // 3. 拉取快捷寄存器 Schema
-      const schemas = await (await fetch("/tools/register-schemas")).json();
-      const sel = document.getElementById("quick-reg-schema");
-      sel.innerHTML = schemas.map((s) => `<option value="${escapeHtml(s.schema_id)}">${escapeHtml(s.schema_id)} (${s.bit_width}-bit)</option>`).join("");
-
-      // 4. 拉取多模态图表预设
-      mmPresets = await (await fetch("/multimodal/presets")).json();
-      if (mmPresets.length > 0) {
-        selectMmPreset(mmPresets[0].preset_id);
-      }
-      loadEvalReports();
+      if (inUl) out.push('</ul>');
+      if (inOl) out.push('</ol>');
+      return out.join('');
     }
 
-    function renderScenarioList() {
-      const q = (document.getElementById("scenario-filter").value || "").toLowerCase();
-      const box = document.getElementById("scenario-list");
-      const filtered = scenarios.filter((s) => `${s.scenario_id} ${s.title} ${s.description}`.toLowerCase().includes(q));
-      box.innerHTML = filtered.map((s) => {
-        const isActive = s.scenario_id === activeScenarioId;
-        const isTrap = s.scenario_id.includes("ambiguous");
-        const tag = isTrap
-          ? `<span class="mono text-[10px] px-1 rounded bg-secondary-container text-on-secondary-container font-bold">TRAP</span>`
-          : `<span class="mono text-[10px] px-1 rounded bg-error-container text-on-error-container font-bold">FAULT</span>`;
-        return `
-          <div onclick="selectScenario('${escapeHtml(s.scenario_id)}')" class="p-2 rounded cursor-pointer transition-colors ${isActive ? "bg-surface-container glow-cyan" : "bg-surface-container-lowest hover:bg-surface-container"}">
-            <div class="flex items-center justify-between gap-1 mb-0.5">
-              <div class="flex items-center gap-1.5 min-w-0">
-                ${tag}
-                <span class="text-xs font-medium truncate ${isActive ? "text-primary" : "text-on-surface"}">${escapeHtml(s.title)}</span>
+    function getAclHeaders() {
+      const val = document.getElementById('acl-picker').value;
+      const [dept, clearance, role] = val.split('|');
+      return {
+        'X-Tenant-Id': 'boardops-default',
+        'X-User-Dept': dept,
+        'X-Security-Clearance': clearance,
+        'X-User-Role': role,
+      };
+    }
+
+    function getSelectedModel() {
+      const raw = document.getElementById('model-picker').value || 'local|boardops-qwen3-8b:v2-dpo';
+      const idx = raw.indexOf('|');
+      return {
+        provider: raw.slice(0, idx),
+        model: raw.slice(idx + 1),
+      };
+    }
+
+    function toggleInspector() {
+      const el = document.getElementById('inspector-rail');
+      el.classList.toggle('hidden');
+      el.classList.toggle('flex');
+    }
+
+    async function bootstrap() {
+      const [healthRes, modelsRes, pluginsRes, scenRes, presetRes, sessRes] = await Promise.all([
+        fetch('/health').then(r => r.json()).catch(() => ({})),
+        fetch('/models').then(r => r.json()).catch(() => ({ models: [] })),
+        fetch('/plugins').then(r => r.json()).catch(() => ({ plugins: [], default_enabled: [] })),
+        fetch('/sim/scenarios').then(r => r.json()).catch(() => []),
+        fetch('/multimodal/presets').then(r => r.json()).catch(() => []),
+        fetch('/chat/sessions').then(r => r.json()).catch(() => []),
+      ]);
+
+      // 顶部状态与检视器元信息
+      document.getElementById('insp-instance-pill').textContent = healthRes.instance_id || 'api-local';
+      document.getElementById('kv-kbv').textContent = 'v' + (healthRes.kb_version || 1);
+      const modeDesc = healthRes.demo_mode
+        ? 'Cloud Run 托管演示模式 · 双标准插件已挂载'
+        : `分布式云原生 Harness 就绪（${healthRes.instance_id || 'local'} · Qdrant V3=${healthRes.native_hybrid ? 'ON' : 'V2'} · PG=${healthRes.pg_enabled ? 'ON' : 'SQLite'}）`;
+      document.getElementById('welcome-status-text').textContent = modeDesc;
+
+      // 填充可选模型下拉器
+      const mp = document.getElementById('model-picker');
+      mp.innerHTML = '';
+      const defKey = `${modelsRes.default_provider || 'local'}|${modelsRes.default_model || ''}`;
+      for (const m of (modelsRes.models || [])) {
+        const opt = document.createElement('option');
+        opt.value = `${m.provider}|${m.id}`;
+        const availTag = m.available ? '' : ' (未连接)';
+        opt.textContent = `${m.label} · ${m.badge}${availTag}`;
+        if (opt.value === defKey) opt.selected = true;
+        mp.appendChild(opt);
+      }
+
+      // 填充双标准插件开关
+      STATE.plugins = pluginsRes.plugins || [];
+      STATE.enabledPlugins = [...(pluginsRes.default_enabled || STATE.plugins.map(p => p.name))];
+      renderPlugins();
+      renderInspectorConstraints();
+
+      // 填充内置场景与时序图快捷选择器
+      STATE.scenarios = Array.isArray(scenRes) ? scenRes : [];
+      const sp = document.getElementById('scenario-picker');
+      for (const sc of STATE.scenarios.slice(0, 12)) {
+        const o = document.createElement('option');
+        o.value = sc.scenario_id;
+        o.textContent = `${sc.scenario_id} (${sc.raw_event_count}条)`;
+        sp.appendChild(o);
+      }
+      STATE.presets = Array.isArray(presetRes) ? presetRes : [];
+      const dp = document.getElementById('preset-diagram-picker');
+      for (const pr of STATE.presets) {
+        const o = document.createElement('option');
+        o.value = pr.preset_id;
+        o.textContent = pr.title;
+        dp.appendChild(o);
+      }
+
+      // 渲染历史会话
+      STATE.sessions = Array.isArray(sessRes) ? sessRes : [];
+      renderSessionList();
+    }
+
+    function renderPlugins() {
+      const box = document.getElementById('plugin-list');
+      box.innerHTML = '';
+      for (const p of STATE.plugins) {
+        const checked = STATE.enabledPlugins.includes(p.name);
+        const isRO = p.access_mode === 'read-only';
+        const badgeCls = isRO
+          ? 'bg-blue-50 text-blue-700 border-blue-200'
+          : 'bg-amber-50 text-amber-700 border-amber-200';
+        const badgeText = isRO ? '只读' : '受控读写';
+        const card = document.createElement('label');
+        card.className = `block p-2.5 rounded-xl border cursor-pointer transition ${
+          checked ? 'bg-white border-slate-200 shadow-2xs' : 'bg-slate-100/60 border-slate-200/60 opacity-65'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-mono font-semibold text-slate-800 truncate">${esc(p.name)}</span>
+                <span class="text-[10px] px-1.5 py-0.2 border rounded ${badgeCls}">${badgeText}</span>
               </div>
-              <span class="mono text-[10px] text-outline shrink-0">${s.raw_event_count}条</span>
+              <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-1.5">
+                <span>${p.skills.length} Skills</span>·<span>${p.rules.length} Rules</span>·<span>${p.hooks.length} Hooks</span>
+              </div>
             </div>
-            <div class="mono text-[10px] text-outline truncate">${escapeHtml(s.scenario_id)}</div>
-          </div>`;
-      }).join("");
+            <input type="checkbox" ${checked ? 'checked' : ''} onchange="togglePlugin('${esc(p.name)}', this.checked)" class="mt-0.5 accent-blue-600 h-4 w-4 rounded cursor-pointer" />
+          </div>
+        `;
+        box.appendChild(card);
+      }
     }
 
-    function renderTopology(rootDevice = null, impactedDevices = []) {
-      const nodes = [
-        { id: "PMIC_U1", label: "PMIC_U1 (Core Power Rails)" },
-        { id: "PLL_LMK04828", label: "PLL_LMK04828 (Dual-Loop Clock)" },
-        { id: "FPGA_XC7K", label: "FPGA_XC7K (Config & Logic)" },
-        { id: "SERDES_CH0", label: "SERDES_CH0 (High-Speed Link)" }
-      ];
-      const box = document.getElementById("topology-chain");
-      box.innerHTML = nodes.map((n, idx) => {
-        let cls = "bg-surface-container-high text-on-surface-variant";
-        let statusBadge = `<span class="text-secondary">OK</span>`;
-        let dot = "bg-secondary";
-        if (rootDevice === n.id) {
-          cls = "bg-error-container text-on-error-container glow-err font-semibold";
-          statusBadge = `<span class="px-1 rounded bg-error text-on-error-container font-bold text-[10px]">ROOT 根因</span>`;
-          dot = "bg-error animate-ping";
-        } else if (impactedDevices.includes(n.id)) {
-          cls = "bg-tertiary-container/70 text-tertiary";
-          statusBadge = `<span class="text-tertiary text-[10px]">CASCADE 级联</span>`;
-          dot = "bg-tertiary";
-        }
-        const arrow = idx < nodes.length - 1 ? `<div class="text-center text-outline text-[10px]">↓</div>` : "";
-        return `<div class="flex items-center justify-between px-2 py-1.5 rounded ${cls}">
-          <div class="flex items-center gap-1.5 truncate"><span class="w-1.5 h-1.5 rounded-full ${dot}"></span><span class="truncate">${n.label}</span></div>
-          ${statusBadge}
-        </div>${arrow}`;
-      }).join("");
+    function togglePlugin(name, on) {
+      if (on && !STATE.enabledPlugins.includes(name)) STATE.enabledPlugins.push(name);
+      if (!on) STATE.enabledPlugins = STATE.enabledPlugins.filter(x => x !== name);
+      renderPlugins();
+      renderInspectorConstraints();
     }
 
-    function renderDecodedRegisters(regs) {
-      document.getElementById("reg-count-badge").textContent = `${regs.length} 个寄存器`;
-      const box = document.getElementById("decoded-registers-box");
-      if (!regs.length) {
-        box.innerHTML = `<div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/20 text-xs text-outline">当前场景未捕获到寄存器快照（若底层器件均正常，将触发防幻觉证据不足保护）。</div>`;
+    function renderInspectorConstraints() {
+      const box = document.getElementById('insp-constraints');
+      const active = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
+      if (!active.length) {
+        box.innerHTML = '<div class="text-amber-600">⚠️ 当前未启用任何领域插件（纯通用模式）</div>';
         return;
       }
-      box.innerHTML = regs.map((r) => `
-        <div class="rounded bg-surface-container-lowest border border-outline-variant/25 overflow-hidden">
-          <div class="px-2.5 py-1.5 bg-surface-container flex flex-wrap items-center justify-between gap-1 mono text-[11px]">
-            <span class="text-primary font-semibold">${escapeHtml(r.schema_id)} (${escapeHtml(r.address)})</span>
-            <span class="text-tertiary">${escapeHtml(r.input_hex)} · 0b${escapeHtml(r.binary_padded)}</span>
-          </div>
-          <table class="w-full text-left mono text-[11px]">
-            <thead class="bg-surface-container-low text-outline border-b border-outline-variant/20">
-              <tr><th class="px-2 py-1">Bit</th><th class="px-2 py-1">Field</th><th class="px-2 py-1">Bin</th><th class="px-2 py-1">Meaning</th><th class="px-2 py-1">Status</th></tr>
-            </thead>
-            <tbody>
-              ${r.fields.map((f) => `
-                <tr class="border-b border-outline-variant/15 ${f.is_abnormal ? "bg-error-container/35 text-on-error-container" : "text-on-surface-variant"}">
-                  <td class="px-2 py-1">${escapeHtml(f.bit_range)}</td>
-                  <td class="px-2 py-1 font-medium">${escapeHtml(f.name)}</td>
-                  <td class="px-2 py-1">${escapeHtml(f.raw_binary)}</td>
-                  <td class="px-2 py-1">${escapeHtml(f.meaning)}</td>
-                  <td class="px-2 py-1">${f.is_abnormal ? '<span class="px-1 rounded bg-error text-on-primary-container font-bold text-[10px]">FAULT</span>' : '<span class="text-secondary text-[10px]">OK</span>'}</td>
-                </tr>`).join("")}
-            </tbody>
-          </table>
-        </div>`).join("");
-    }
-
-    async function selectScenario(sid) {
-      activeScenarioId = sid;
-      renderScenarioList();
-      const pre = await (await fetch(`/sim/scenarios/${sid}/preprocess`)).json();
-      const s = pre.storm_summary;
-      document.getElementById("kpi-noise").textContent = `${s.raw_event_count} → ${s.unique_cluster_count} 簇`;
-      document.getElementById("kpi-noise-sub").textContent = `降噪 ${s.noise_reduction_pct}% · 首因: ${s.first_abnormal_event ? s.first_abnormal_event.device : "无"}`;
-      document.getElementById("kpi-device").textContent = s.first_abnormal_event ? s.first_abnormal_event.device : "—";
-      document.getElementById("kpi-device-sub").textContent = "预处理首现异常器件（待 Agent 确诊）";
-      document.getElementById("kpi-category").textContent = "待诊断";
-      document.getElementById("kpi-verifier").textContent = "READY";
-      document.getElementById("diag-confidence-pill").textContent = "PREPROCESSED";
-
-      const impacted = s.clusters.slice(1).map((c) => c.device);
-      renderTopology(s.first_abnormal_event ? s.first_abnormal_event.device : null, impacted);
-      renderDecodedRegisters(pre.decoded_registers);
-
-      document.getElementById("trace-stepper").innerHTML = [
-        "1. triage_and_denoise",
-        "2. inspect_hardware_state",
-        "3. retrieve_datasheet",
-        "4. synthesize_diagnosis",
-        "5. verify_diagnosis"
-      ].map((step) => `<div class="p-2 rounded bg-surface-container-lowest border border-outline-variant/25 mono text-[11px] text-outline">${step}<div class="text-[10px] mt-1">待执行</div></div>`).join("");
-    }
-
-    // 通用 POST SSE 解析器（用于实时消费 LangGraph 节点事件与 RAG 逐字 Token 流）
-    async function consumeSsePost(url, bodyObj, onEvent) {
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bodyObj)
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.detail || `HTTP ${resp.status}`);
-      }
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buf = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const blocks = buf.split("\n\n");
-        buf = blocks.pop() || "";
-        for (const block of blocks) {
-          let ev = "message";
-          let dataLine = "";
-          for (const line of block.split("\n")) {
-            if (line.startsWith("event:")) ev = line.slice(6).trim();
-            if (line.startsWith("data:")) dataLine += line.slice(5).trim();
-          }
-          if (dataLine) onEvent(ev, JSON.parse(dataLine));
+      const items = [];
+      for (const p of active) {
+        for (const r of p.rules) {
+          items.push(`<div class="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(r.id)}">${esc(r.id)}</span><span class="text-[10px] text-blue-600 shrink-0">Rule</span></div>`);
+        }
+        for (const h of p.hooks) {
+          items.push(`<div class="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(h.id)}">${esc(h.id)}</span><span class="text-[10px] text-emerald-700 font-medium shrink-0">${esc(h.event)}</span></div>`);
         }
       }
+      box.innerHTML = items.join('');
     }
 
-    function renderTraceSteps(steps) {
-      document.getElementById("trace-stepper").innerHTML = steps.map((t) => {
-        const badgeCls = t.status === "ok" ? "text-secondary border-secondary/40" : t.status === "retry" ? "text-tertiary border-tertiary/40" : "text-error border-error/40";
-        return `<div class="p-2 rounded bg-surface-container-lowest border ${badgeCls} flex flex-col gap-1">
-          <div class="flex items-center justify-between mono text-[10px]">
-            <span class="font-semibold truncate">${escapeHtml(t.node)}</span>
-            <span>${t.latency_ms}ms</span>
-          </div>
-          <div class="text-[11px] text-on-surface-variant line-clamp-2" title="${escapeHtml(t.summary)}">${escapeHtml(t.summary)}</div>
-        </div>`;
-      }).join("");
-    }
-
-    async function runAgentDiagnosis() {
-      if (!activeScenarioId) return;
-      const btn = document.getElementById("btn-run-agent");
-      btn.disabled = true;
-      btn.innerHTML = `<span class="material-symbols-outlined text-[17px] animate-spin">progress_activity</span><span>SSE 实时流式执行状态机中...</span>`;
-      const liveTrace = [];
-      document.getElementById("trace-stepper").innerHTML = "";
-
-      try {
-        let finalReport = null;
-        let finalTraceId = "";
-        const selectedModel = currentProvider === "local" ? (document.getElementById("local-model-select")?.value || null) : null;
-        await consumeSsePost(
-          "/agent/diagnose/stream",
-          { scenario_id: activeScenarioId, session_id: activeScenarioId, provider: currentProvider, model: selectedModel, max_retries: 2 },
-          (ev, payload) => {
-            if (ev === "node_update" && payload.trace_step) {
-              liveTrace.push(payload.trace_step);
-              renderTraceSteps(liveTrace);
-              document.getElementById("agent-total-latency").textContent = `已完成节点: ${payload.node} (${payload.trace_step.latency_ms}ms)`;
-            } else if (ev === "done") {
-              finalReport = payload.report;
-              finalTraceId = payload.trace_id || "";
-            }
-          }
-        );
-        if (!finalReport) throw new Error("未收到完整诊断报告");
-        const data = finalReport;
-        const d = data.diagnosis;
-        const s = data.alarm_summary;
-        document.getElementById("kpi-noise").textContent = `${s.raw_event_count} → ${s.unique_cluster_count} 簇`;
-        document.getElementById("kpi-noise-sub").textContent = `降噪 ${s.noise_reduction_pct}%`;
-        document.getElementById("kpi-device").textContent = d.root_device;
-        document.getElementById("kpi-device-sub").textContent = `${data.provider} / ${data.model}`;
-        document.getElementById("kpi-category").textContent = d.root_category;
-        document.getElementById("kpi-category-sub").textContent = d.escalate_to_human ? "已触发人工复测降级" : "确定性因果闭环定位";
-
-        const verEl = document.getElementById("kpi-verifier");
-        verEl.textContent = data.verified ? `PASSED (重试 ${data.retry_count})` : `ESCALATED`;
-        verEl.className = `mono text-base font-semibold ${data.verified ? "text-secondary" : "text-tertiary"}`;
-        document.getElementById("kpi-verifier-sub").textContent = data.verified ? `4/4 通过 · Trace ${finalTraceId}` : (data.verification_errors.join("; ") || "已转人工");
-        document.getElementById("agent-total-latency").textContent = `SSE 全链路耗时 ${data.total_latency_ms} ms`;
-
-        renderTopology(d.root_device, data.fault_tree_hint.downstream_impacted || []);
-        renderDecodedRegisters(data.decoded_registers || []);
-        renderTraceSteps(data.trace);
-
-        document.getElementById("diag-confidence-pill").textContent = `CONFIDENCE: ${d.confidence}`;
-        document.getElementById("diag-report-body").innerHTML = `
-          <div class="p-3 rounded ${d.escalate_to_human ? "bg-tertiary-container/40 border border-tertiary/40" : "bg-surface-container border border-primary/30"}">
-            <div class="mono text-[10px] text-primary mb-1">ROOT CAUSE SUMMARY</div>
-            <div class="text-sm font-medium text-on-surface">${escapeHtml(d.root_cause_summary)}</div>
-          </div>
-          <div>
-            <div class="mono text-[11px] text-secondary mb-1.5">CAUSAL EVIDENCE CHAIN（因果证据链）</div>
-            <ol class="list-decimal pl-4 flex flex-col gap-1 text-on-surface-variant">
-              ${(d.evidence_chain || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}
-            </ol>
-          </div>
-          <div>
-            <div class="mono text-[11px] text-tertiary mb-1.5">ACTIONABLE CHECKLIST（实测与修复步骤）</div>
-            <ul class="flex flex-col gap-1.5">
-              ${(d.action_steps || []).map((x) => `<li class="flex items-start gap-1.5"><span class="text-primary">▸</span><span>${escapeHtml(x)}</span></li>`).join("")}
-            </ul>
-          </div>
-          <div>
-            <div class="mono text-[11px] text-outline mb-1">VERIFIED DATASHEET CITATIONS（核验通过引用）</div>
-            <div class="flex flex-wrap gap-1.5">
-              ${(d.citations && d.citations.length)
-                ? d.citations.map((c) => `<span class="mono text-[11px] px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">${escapeHtml(c)}</span>`).join("")
-                : `<span class="mono text-[11px] text-outline">无外部手册引用（纯寄存器/故障树或证据不足降级）</span>`}
+    function renderSessionList() {
+      const box = document.getElementById('session-list');
+      document.getElementById('session-count-badge').textContent = String(STATE.sessions.length);
+      if (!STATE.sessions.length) {
+        box.innerHTML = '<div class="text-xs text-slate-400 px-2 py-3 text-center">暂无历史对话，直接提问即可自动持久化</div>';
+        return;
+      }
+      box.innerHTML = STATE.sessions.map(s => {
+        const active = s.session_id === STATE.sessionId;
+        return `
+          <div class="group flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg cursor-pointer transition ${
+            active ? 'bg-blue-50 text-blue-800 font-medium border border-blue-200/80' : 'hover:bg-slate-100 text-slate-700'
+          }" onclick="loadSession('${esc(s.session_id)}')">
+            <div class="min-w-0 flex-1">
+              <div class="text-xs truncate">${esc(s.title || '新对话')}</div>
+              <div class="text-[10px] text-slate-400 font-mono mt-0.5">${s.message_count || 0} 条消息</div>
             </div>
+            <button onclick="event.stopPropagation(); deleteSession('${esc(s.session_id)}')" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 px-1 text-xs" title="删除会话">✕</button>
           </div>
-          <div class="border-t border-outline-variant/30 pt-2.5 flex flex-col gap-2">
-            <div class="mono text-[11px] text-primary">MULTI-TURN FOLLOW-UP（基于 SQLite 长短期记忆继续追问）</div>
-            <div id="followup-history" class="flex flex-col gap-1.5 max-h-36 overflow-y-auto text-xs"></div>
-            <div class="flex gap-1.5">
-              <input id="followup-input" type="text" placeholder="追问后续排查（如：如果换完器件还是报错，示波器优先测哪几个脚？）" class="flex-1 px-2.5 py-1.5 rounded bg-surface-container-lowest border border-outline-variant/40 text-xs text-on-surface focus:outline-none focus:border-primary" onkeydown="if(event.key==='Enter') sendAgentFollowup()" />
-              <button onclick="sendAgentFollowup()" class="px-3 py-1.5 rounded bg-secondary-container text-on-secondary-container text-xs font-semibold cursor-pointer">追问</button>
-            </div>
-          </div>`;
+        `;
+      }).join('');
+    }
 
-        const hits = data.datasheet_hits || [];
-        document.getElementById("rag-hit-count").textContent = `命中 ${hits.length} 页`;
-        document.getElementById("agent-datasheet-hits").innerHTML = hits.length
-          ? hits.map((h) => `
-              <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/25">
-                <div class="flex items-center justify-between mono text-[11px] text-primary mb-1">
-                  <span>[${escapeHtml(h.source_file)} P.${h.page}]</span>
-                  <span class="text-secondary">score: ${h.score}</span>
-                </div>
-                <pre class="mono text-[11px] text-on-surface-variant">${escapeHtml(h.excerpt)}</pre>
-              </div>`).join("")
-          : `<div class="text-xs text-outline">本场景无需外部手册检索。</div>`;
-      } catch (err) {
-        alert("诊断执行失败: " + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = `<span class="material-symbols-outlined text-[17px]">bolt</span><span>执行 LangGraph 状态机诊断</span>`;
+    async function refreshSessions() {
+      STATE.sessions = await fetch('/chat/sessions').then(r => r.json()).catch(() => []);
+      renderSessionList();
+    }
+
+    function startNewSession() {
+      STATE.sessionId = null;
+      const thread = document.getElementById('chat-thread');
+      const welcome = document.getElementById('welcome-view');
+      Array.from(thread.children).forEach(ch => { if (ch.id !== 'welcome-view') ch.remove(); });
+      if (welcome) welcome.classList.remove('hidden');
+      renderSessionList();
+      document.getElementById('chat-input').focus();
+    }
+
+    async function deleteSession(sid) {
+      await fetch(`/chat/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+      if (STATE.sessionId === sid) startNewSession();
+      await refreshSessions();
+    }
+
+    async function loadSession(sid) {
+      const data = await fetch(`/chat/sessions/${encodeURIComponent(sid)}/messages`).then(r => r.json());
+      STATE.sessionId = sid;
+      if (data.session && Array.isArray(data.session.enabled_plugins)) {
+        STATE.enabledPlugins = data.session.enabled_plugins;
+        renderPlugins();
+        renderInspectorConstraints();
       }
-    }
+      const thread = document.getElementById('chat-thread');
+      const welcome = document.getElementById('welcome-view');
+      if (welcome) welcome.classList.add('hidden');
+      Array.from(thread.children).forEach(ch => { if (ch.id !== 'welcome-view') ch.remove(); });
 
-    async function sendAgentFollowup() {
-      const inp = document.getElementById("followup-input");
-      const q = (inp?.value || "").trim();
-      if (!q || !activeScenarioId) return;
-      inp.value = "";
-      const box = document.getElementById("followup-history");
-      box.innerHTML += `<div class="p-2 rounded bg-surface-container text-primary"><b>你：</b>${escapeHtml(q)}</div>`;
-      try {
-        const resp = await fetch("/agent/followup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: activeScenarioId, question: q, provider: currentProvider })
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "追问失败");
-        box.innerHTML += `<div class="p-2 rounded bg-surface-container-lowest border border-outline-variant/25 text-on-surface whitespace-pre-wrap"><b>Agent (记忆轮次 ${data.history_turns_used} · ${data.latency_ms}ms)：</b>\n${escapeHtml(data.answer)}</div>`;
-        box.scrollTop = box.scrollHeight;
-      } catch (e) {
-        box.innerHTML += `<div class="p-2 rounded bg-error-container text-on-error-container">${escapeHtml(e.message)}</div>`;
-      }
-    }
-
-    async function runQuickRegisterDecode() {
-      const schema_id = document.getElementById("quick-reg-schema").value;
-      const hex_value = document.getElementById("quick-reg-hex").value;
-      const out = document.getElementById("quick-reg-output");
-      out.classList.remove("hidden");
-      try {
-        const resp = await fetch("/tools/parse-register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ schema_id, hex_value })
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail);
-        out.innerHTML = `<div class="text-primary font-semibold mb-1">${escapeHtml(data.input_hex)} = 0b${escapeHtml(data.binary_padded)}</div>` +
-          (data.anomalies.length
-            ? `<div class="text-error">异常位: ${escapeHtml(data.anomalies.join(" | "))}</div>`
-            : `<div class="text-secondary">所有位域正常，无异常标志</div>`);
-      } catch (e) {
-        out.innerHTML = `<span class="text-error">${escapeHtml(e.message)}</span>`;
-      }
-    }
-
-    // ==================== TAB 2: V2 RAG ====================
-    function askSampleRag(q) {
-      document.getElementById("rag-question-input").value = q;
-      runRagQuery();
-    }
-
-    async function runRagQuery() {
-      const q = document.getElementById("rag-question-input").value.trim();
-      if (!q) return;
-      const btn = document.getElementById("btn-rag-ask");
-      const ansBox = document.getElementById("rag-answer-box");
-      btn.disabled = true;
-      btn.textContent = "SSE 流式生成中...";
-      ansBox.textContent = "";
-      document.getElementById("rag-meta-stats").textContent = "检索与流式连接中...";
-      try {
-        const docType = document.getElementById("rag-doc-type")?.value || "";
-        const selectedModel = currentProvider === "local" ? (document.getElementById("local-model-select")?.value || null) : null;
-        await consumeSsePost(
-          "/rag/v2/query/stream",
-          {
-            question: q,
-            top_k: Number(document.getElementById("rag-topk").value || 5),
-            use_reranker: document.getElementById("rag-use-reranker").checked,
-            use_cache: document.getElementById("rag-use-cache").checked,
-            doc_types: docType ? [docType] : null,
-            provider: currentProvider,
-            model: selectedModel
-          },
-          (ev, data) => {
-            if (ev === "citations") {
-              document.getElementById("rag-citations-count").textContent = `${data.citations.length} 条`;
-              document.getElementById("rag-citations-box").innerHTML = data.citations.map((c, i) => `
-                <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/25">
-                  <div class="flex items-center justify-between mono text-[11px] text-primary mb-1">
-                    <span>#${i + 1} [${escapeHtml(c.source_file)} P.${c.page}]</span>
-                    <span class="text-secondary">score ${c.score}</span>
-                  </div>
-                  <pre class="mono text-[11px] text-on-surface-variant max-h-40 overflow-y-auto">${escapeHtml(c.text)}</pre>
-                </div>`).join("");
-            } else if (ev === "token") {
-              ansBox.textContent += data.delta;
-            } else if (ev === "done") {
-              const cacheTag = data.cache_hit ? `⚡ 语义缓存命中 (sim=${data.cache_similarity})` : `TTFT ${data.ttft_ms}ms · 生成 ${data.generate_ms}ms`;
-              document.getElementById("rag-meta-stats").textContent = `${data.provider}/${data.model} · 检索 ${data.retrieve_ms}ms · ${cacheTag} · ${data.trace_id || ""}`;
-            }
-          }
-        );
-      } catch (e) {
-        ansBox.textContent = "请求失败：" + e.message;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "执行 V2 混合检索问答";
-      }
-    }
-
-    // ==================== TAB 3: 多模态 ====================
-    function selectMmPreset(pid) {
-      activePresetId = pid;
-      uploadedFile = null;
-      const preset = mmPresets.find((p) => p.preset_id === pid);
-      if (!preset) return;
-      document.getElementById("mm-preset-list").innerHTML = mmPresets.map((p) => `
-        <button onclick="selectMmPreset('${escapeHtml(p.preset_id)}')" class="text-left p-2.5 rounded border transition-colors cursor-pointer ${p.preset_id === pid ? "bg-surface-container glow-cyan text-primary" : "bg-surface-container-lowest border-outline-variant/25 text-on-surface-variant hover:bg-surface-container"}">
-          <div class="text-xs font-medium">${escapeHtml(p.title)}</div>
-          <div class="mono text-[10px] text-outline mt-0.5">${escapeHtml(p.pdf_file)} · P.${p.page}</div>
-        </button>`).join("");
-      document.getElementById("mm-question").value = preset.suggested_question;
-      document.getElementById("mm-preview-label").textContent = `${preset.pdf_file} P.${preset.page}`;
-      document.getElementById("mm-preview-img").src = `/multimodal/presets/${pid}/image`;
-    }
-
-    function previewUploadedImage(ev) {
-      const f = ev.target.files?.[0];
-      if (!f) return;
-      uploadedFile = f;
-      activePresetId = null;
-      document.getElementById("mm-preview-label").textContent = `本地上传: ${f.name}`;
-      document.getElementById("mm-preview-img").src = URL.createObjectURL(f);
-      document.getElementById("mm-question").value = "请解读该示波器波形/硬件图纸中的关键信号特征、潜在异常以及排查建议。";
-    }
-
-    async function runMultimodalAnalysis() {
-      const btn = document.getElementById("btn-mm-run");
-      btn.disabled = true;
-      btn.textContent = "视觉模型分析中...";
-      const q = document.getElementById("mm-question").value;
-      try {
-        let resp;
-        if (uploadedFile) {
-          const fd = new FormData();
-          fd.append("file", uploadedFile);
-          fd.append("question", q);
-          fd.append("provider", currentProvider);
-          resp = await fetch("/multimodal/analyze-upload", { method: "POST", body: fd });
+      for (const m of (data.messages || [])) {
+        if (m.role === 'user') {
+          appendUserBubble(m.content, m.blocks || []);
         } else {
-          resp = await fetch("/multimodal/analyze-preset", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ preset_id: activePresetId, question: q, provider: currentProvider })
-          });
+          const turn = createAssistantTurn();
+          hydrateSavedAssistantTurn(turn, m);
         }
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "分析失败");
-        document.getElementById("mm-stats").textContent = `${data.provider}/${data.model} · ${data.latency_ms}ms · ${data.total_tokens} tok`;
-        const warn = data.warnings?.length ? `⚠️ ${data.warnings.join("\n")}\n\n` : "";
-        document.getElementById("mm-result-box").textContent = warn + data.analysis_markdown;
-      } catch (e) {
-        document.getElementById("mm-result-box").textContent = "分析失败：" + e.message;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "调用视觉模型解读图表 / 波形（支持 Gemini 4 / 本机 llava）";
       }
+      if (data.context_telemetry) updateContextInspector(data.context_telemetry);
+      renderSessionList();
+      scrollToBottom();
     }
 
-    // ==================== TAB 4: 评测消融看板 ====================
-    async function loadEvalReports() {
-      const reports = await (await fetch("/eval/reports")).json();
-
-      // 0A. v2.0 120题企业级多源 RAG 消融 (V2.0 vs V2.1)
-      const rag120Box = document.getElementById("eval-v2-rag120-section");
-      if (reports.rag_v2_120q) {
-        const v21 = reports.rag_v2_120q.summary || {};
-        const v20 = reports.rag_v2_120q_base?.summary || null;
-        const cats = v21.category_recall || {};
-        rag120Box.innerHTML = `
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-primary">v2.0 企业级多源 RAG 120 题消融（9 颗 TI 器件 798 页 PDF + 6 类研发文档 · 2,680 切片）</h3>
-            <div class="flex flex-wrap gap-2 mono text-xs">
-              <span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">V2.1 Recall@5: ${v21.page_recall_at_k_pct}% ${v20 ? `(V2.0: ${v20.page_recall_at_k_pct}%)` : ""}</span>
-              <span class="px-2 py-0.5 rounded bg-primary/15 text-primary">V2.1 MRR: ${v21.mrr} ${v20 ? `(V2.0: ${v20.mrr})` : ""}</span>
-              <span class="px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">P95: ${v21.retrieve_p95_ms}ms · 增量同步 0.31s (1835x)</span>
-            </div>
-          </div>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 mono text-xs">
-            ${Object.entries(cats).map(([k, v]) => `
-              <div class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant/30">
-                <div class="text-outline text-[11px]">${escapeHtml(k)}</div>
-                <div class="text-primary font-bold text-sm mt-0.5">${v.recall_pct}% (${v.hit ?? v.hits}/${v.total})</div>
-              </div>`).join("")}
-          </div>`;
-      } else {
-        rag120Box.innerHTML = `<div class="text-xs text-outline">等待 rag_v2_enterprise_120q.json...</div>`;
+    function updateContextInspector(tel) {
+      if (!tel) return;
+      document.getElementById('ctx-pct').textContent = `${tel.utilization_pct || 0}%`;
+      document.getElementById('ctx-tokens').textContent = `~${tel.estimated_tokens || 0}`;
+      document.getElementById('ctx-l0').textContent = tel.layer0_stable_prefix_chars || 0;
+      document.getElementById('ctx-l1').textContent = (tel.layer1_anchor_chars || 0) + (tel.layer1_history_chars || 0);
+      document.getElementById('ctx-l2').textContent = tel.layer2_dynamic_chars || 0;
+      const b = Math.max(1, tel.budget_chars || 6400);
+      document.getElementById('bar-layer0').style.width = `${Math.min(100, (tel.layer0_stable_prefix_chars || 0) / b * 100)}%`;
+      document.getElementById('bar-layer1').style.width = `${Math.min(100, ((tel.layer1_anchor_chars || 0) + (tel.layer1_history_chars || 0)) / b * 100)}%`;
+      document.getElementById('bar-layer2').style.width = `${Math.min(100, (tel.layer2_dynamic_chars || 0) / b * 100)}%`;
+      if (tel.stable_prefix_hash) {
+        document.getElementById('kv-hash').textContent = tel.stable_prefix_hash;
+        document.getElementById('composer-hint').textContent = `KV Prefix #${tel.stable_prefix_hash}`;
       }
-
-      // 0B. v2.1 两阶段后训练（QLoRA SFT -> DPO 偏好对齐）+ 六方 30 场景对比 + 防遗忘
-      const ftBox = document.getElementById("eval-v2-finetune-section");
-      const ql = reports.qlora_metrics;
-      const dp = reports.dpo_metrics;
-      const dq = reports.dpo_dataset_quality;
-      const fa = reports.finetune_ablation;
-      const sq = reports.sft_dataset_quality;
-      const rsg = reports.raw_sft_gain?.results || [];
-      if (ql || dp || fa || sq) {
-        const rawBase = rsg.find((x) => x.model === "qwen3:8b");
-        const rawFt = rsg.find((x) => x.model === "boardops-qwen3-8b:v2-dpo") || rsg.find((x) => x.model === "boardops-qwen3-8b:v1");
-        const hasCurves = reports.has_qlora_loss_curve || reports.has_dpo_curve;
-        ftBox.innerHTML = `
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-secondary">v2.1 专有小模型 SFT → DPO 两阶段后训练（Qwen3-8B）与 30 场景 Hold-out + 20 题防遗忘实测</h3>
-            <div class="flex flex-wrap gap-1.5 mono text-xs">
-              ${ql ? `<span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">SFT (${escapeHtml(ql.gpu)}) · Train ${ql.initial_train_loss}→${ql.final_train_loss} · Best Val ${ql.best_eval_loss}</span>` : ""}
-              ${dp ? `<span class="px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">DPO (${dp.dpo_train_pairs + dp.dpo_val_pairs} 对) · Loss ${dp.initial_dpo_loss}→${dp.final_dpo_loss} · Eval Acc ${(dp.best_eval_rewards_accuracy * 100).toFixed(1)}% · Margin +${dp.best_eval_rewards_margin}</span>` : ""}
-              ${rawBase && rawFt ? `<span class="px-2 py-0.5 rounded bg-primary/15 text-primary">无脚手架纯模型增量: Device ${rawBase.raw_root_device_top1_pct}%→${rawFt.raw_root_device_top1_pct}% · Cat ${rawBase.raw_root_category_top1_pct}%→${rawFt.raw_root_category_top1_pct}%</span>` : ""}
-            </div>
-          </div>
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-            ${hasCurves ? `<div class="lg:col-span-5 flex flex-col gap-2">
-              ${reports.has_qlora_loss_curve ? `<div class="bg-surface-container-lowest rounded border border-outline-variant/30 p-2 flex flex-col gap-1">
-                <div class="mono text-[11px] text-outline">Stage 1: QLoRA SFT Train / Eval Loss (${sq ? `${sq.final_clean_total} 零泄露样本` : "SFT"})</div>
-                <img src="/eval/reports/qlora_loss_curve.png" alt="QLoRA Loss Curve" class="w-full rounded border border-outline-variant/20" />
-              </div>` : ""}
-              ${reports.has_dpo_curve ? `<div class="bg-surface-container-lowest rounded border border-outline-variant/30 p-2 flex flex-col gap-1">
-                <div class="mono text-[11px] text-outline">Stage 2: True π_ref DPO Loss & Reward Margin (${dq ? `${dq.train_pairs + dq.val_pairs} 零泄露偏好对` : "DPO"})</div>
-                <img src="/eval/reports/dpo_training_curve.png" alt="DPO Alignment Curve" class="w-full rounded border border-outline-variant/20" />
-              </div>` : ""}
-            </div>` : ""}
-            <div class="${hasCurves ? "lg:col-span-7" : "lg:col-span-12"} overflow-x-auto">
-              ${fa && fa.models?.length ? `<table class="w-full text-left mono text-[11px]">
-                <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
-                  <tr><th class="p-2">模型</th><th class="p-2">Device Top-1</th><th class="p-2">Cat Top-1</th><th class="p-2">零重试一次通过</th><th class="p-2">最终 Verifier</th><th class="p-2">防瞎编拒答</th><th class="p-2">P95 耗时</th><th class="p-2">20题防遗忘</th></tr>
-                </thead>
-                <tbody>
-                  ${fa.models.map((m) => `
-                    <tr class="border-b border-outline-variant/15 ${m.model.includes("v2-dpo") ? "bg-tertiary/15 font-bold" : (m.model.includes("boardops") ? "bg-secondary/10 font-semibold" : "")}">
-                      <td class="p-2 text-primary">${escapeHtml(m.model)}</td>
-                      <td class="p-2 text-secondary">${m.root_device_top1_pct}%</td>
-                      <td class="p-2">${m.root_category_top1_pct}%</td>
-                      <td class="p-2 text-tertiary font-bold">${m.zero_retry_verifier_pass_pct}%</td>
-                      <td class="p-2">${m.final_verifier_pass_pct}%</td>
-                      <td class="p-2">${m.escalation_accuracy_pct}%</td>
-                      <td class="p-2">${(m.p95_latency_ms / 1000).toFixed(2)}s</td>
-                      <td class="p-2">${m.general_forgetting?.avg_decision_accuracy_prob ?? "—"}</td>
-                    </tr>`).join("")}
-                </tbody>
-              </table>` : `<div class="text-xs text-outline p-2">微调对比评测运行中/待生成 finetune_ablation_report.json...</div>`}
-            </div>
-          </div>`;
-      } else {
-        ftBox.innerHTML = `<div class="text-xs text-outline">等待 Stage 4/6 QLoRA 微调与多方对比报告...</div>`;
+      if (tel.kv_cache) {
+        document.getElementById('kv-cached').textContent = `${tel.kv_cache.cached_tokens || 0} (${tel.kv_cache.hit_ratio_pct || 0}%)`;
       }
+      const skBox = document.getElementById('insp-skills');
+      const loaded = tel.loaded_skills || [];
+      skBox.innerHTML = loaded.length
+        ? loaded.map(s => `<span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
+        : '<span>按需渐进加载（未展开正文）</span>';
+    }
 
-      // 0C. v2.0 真实 Linux vLLM 并发压测 + GPU Reranker FP16
-      const vllmBox = document.getElementById("eval-v2-vllm-section");
-      const vb = reports.vllm_benchmark;
-      const gr = reports.gpu_rerank;
-      if (vb || gr) {
-        const noPc = vb?.benchmarks?.vllm_no_prefix_cache || [];
-        const withPc = vb?.benchmarks?.vllm_prefix_cache || [];
-        const guided = vb?.benchmarks?.vllm_guided_json || [];
-        vllmBox.innerHTML = `
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-tertiary">v2.0 生产级 Linux vLLM 推理压测（No Cache vs Prefix Cache vs Guided JSON）+ GPU Reranker FP16</h3>
-            ${gr ? `<span class="mono text-xs px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">GPU Reranker P95: ${gr.p95_ms}ms vs CPU ${gr.cpu_baseline_p95_ms}ms（提速 ${gr.speedup_vs_cpu_x}x）</span>` : ""}
-          </div>
-          ${vb ? `<div class="overflow-x-auto"><table class="w-full text-left mono text-[11px]">
-            <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
-              <tr><th class="p-2">并发度</th><th class="p-2">No-Cache QPS / tok/s</th><th class="p-2">No-Cache TTFT P95</th><th class="p-2">Prefix-Cache QPS / tok/s</th><th class="p-2">Prefix-Cache TTFT P95</th><th class="p-2">Guided JSON 合法率</th></tr>
-            </thead>
-            <tbody>
-              ${noPc.map((r, i) => {
-                const p = withPc[i] || {};
-                const g = guided.find((x) => x.concurrency === r.concurrency);
-                return `<tr class="border-b border-outline-variant/15">
-                  <td class="p-2 text-primary font-semibold">C=${r.concurrency}</td>
-                  <td class="p-2">${r.qps} QPS · ${r.output_tokens_per_sec} tok/s</td>
-                  <td class="p-2 text-error">${r.ttft_p95_ms} ms</td>
-                  <td class="p-2 text-secondary font-semibold">${p.qps ?? "—"} QPS · ${p.output_tokens_per_sec ?? "—"} tok/s</td>
-                  <td class="p-2 text-secondary font-semibold">${p.ttft_p95_ms ?? "—"} ms</td>
-                  <td class="p-2 text-tertiary">${g ? `${g.valid_json_pct}% (TTFT ${g.ttft_p95_ms}ms)` : "—"}</td>
-                </tr>`;
-              }).join("")}
-            </tbody>
-          </table></div>` : ""}`;
-      } else {
-        vllmBox.innerHTML = `<div class="text-xs text-outline">等待 Stage 5 vLLM 与 GPU Reranker 实测报告...</div>`;
-      }
+    function appendUserBubble(text, attachments = []) {
+      const welcome = document.getElementById('welcome-view');
+      if (welcome) welcome.classList.add('hidden');
+      const thread = document.getElementById('chat-thread');
+      const wrap = document.createElement('div');
+      wrap.className = 'flex justify-end';
+      const attHtml = attachments.map(a =>
+        `<div class="text-[11px] font-mono bg-blue-700/20 text-blue-50 px-2 py-0.5 rounded inline-block mb-1 mr-1">📎 ${esc(a.preset_id || a.name || a.type)}</div>`
+      ).join('');
+      wrap.innerHTML = `
+        <div class="max-w-[78%] rounded-2xl rounded-tr-sm bg-blue-600 text-white px-4 py-2.5 text-sm shadow-xs leading-relaxed">
+          ${attHtml ? `<div>${attHtml}</div>` : ''}
+          <div class="whitespace-pre-wrap">${esc(text)}</div>
+        </div>
+      `;
+      thread.appendChild(wrap);
+      scrollToBottom();
+    }
 
-      // 1. RAG V1 vs V2a vs V2b
-      const ragBox = document.getElementById("eval-rag-section");
-      if (reports.rag_ablation) {
-        const rows = Object.entries(reports.rag_ablation).map(([k, v]) => v.summary);
-        ragBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-primary">1. 芯片手册 RAG 三路消融实验（V1 vs V2a vs V2b · 204 页 TI 手册）</h3>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-            ${rows.map((s) => {
-              const er = s.category_recall?.exact_register?.recall_pct ?? 0;
-              return `<div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30 flex flex-col gap-2">
-                <div class="mono text-xs font-semibold text-on-surface">${escapeHtml(s.version)}</div>
-                <div class="flex justify-between text-xs"><span class="text-outline">Page Recall@5</span><span class="mono text-primary font-bold">${s.page_recall_at_k_pct}%</span></div>
-                <div class="w-full h-2 rounded bg-surface-container"><div class="h-2 rounded bg-primary" style="width:${s.page_recall_at_k_pct}%"></div></div>
-                <div class="flex justify-between text-xs"><span class="text-outline">exact_register</span><span class="mono text-secondary font-bold">${er}%</span></div>
-                <div class="w-full h-2 rounded bg-surface-container"><div class="h-2 rounded bg-secondary" style="width:${er}%"></div></div>
-                <div class="flex justify-between mono text-[11px] text-on-surface-variant pt-1 border-t border-outline-variant/20">
-                  <span>MRR: ${s.mrr}</span><span>P95: ${s.retrieve_p95_ms}ms</span>
-                </div>
-              </div>`;
-            }).join("")}
-          </div>`;
-      } else {
-        ragBox.innerHTML = `<div class="text-xs text-outline">暂未找到 rag_v1_vs_v2_report.json，请运行 eval/run_rag_eval.py --version compare。</div>`;
-      }
+    function createAssistantTurn() {
+      const thread = document.getElementById('chat-thread');
+      const wrap = document.createElement('div');
+      wrap.className = 'flex items-start gap-3';
+      wrap.innerHTML = `
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 shadow-xs">BO</div>
+        <div class="flex-1 min-w-0 bg-white border border-slate-200 rounded-2xl rounded-tl-sm px-4 py-3.5 shadow-2xs space-y-3">
+          <div class="meta-strip flex items-center flex-wrap gap-1.5 text-[11px]"></div>
+          <div class="subagents-box hidden grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          <details class="steps-details hidden rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2">
+            <summary class="flex items-center justify-between text-xs font-medium text-slate-600">
+              <span class="steps-summary-label">⚙️ Harness 执行轨迹与 Hook 核验</span>
+              <span class="text-[11px] text-slate-400">点击展开</span>
+            </summary>
+            <div class="steps-list mt-2 space-y-1.5 text-xs"></div>
+          </details>
+          <div class="reg-table-box hidden space-y-2"></div>
+          <div class="prose-msg text-sm text-slate-800"></div>
+          <div class="cites-box hidden pt-2 border-t border-slate-100 flex flex-wrap gap-1.5"></div>
+          <div class="approval-box hidden"></div>
+        </div>
+      `;
+      thread.appendChild(wrap);
+      scrollToBottom();
+      return {
+        root: wrap,
+        meta: wrap.querySelector('.meta-strip'),
+        subagents: wrap.querySelector('.subagents-box'),
+        stepsDetails: wrap.querySelector('.steps-details'),
+        stepsLabel: wrap.querySelector('.steps-summary-label'),
+        stepsList: wrap.querySelector('.steps-list'),
+        regBox: wrap.querySelector('.reg-table-box'),
+        body: wrap.querySelector('.prose-msg'),
+        citesBox: wrap.querySelector('.cites-box'),
+        approvalBox: wrap.querySelector('.approval-box'),
+        stepCount: 0,
+        rawText: '',
+      };
+    }
 
-      // 2. Agent V3 10 场景实测
-      const agBox = document.getElementById("eval-agent-section");
-      if (reports.agent_v3) {
-        const s = reports.agent_v3.summary;
-        const details = reports.agent_v3.details || [];
-        agBox.innerHTML = `
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-secondary">2. V3 LangGraph 诊断 Agent 10 场景实测（${escapeHtml(s.model)}）</h3>
-            <div class="flex flex-wrap gap-2 mono text-xs">
-              <span class="px-2 py-0.5 rounded bg-secondary/15 text-secondary">Device Top-1: ${s.root_device_top1_pct}%</span>
-              <span class="px-2 py-0.5 rounded bg-primary/15 text-primary">Category Top-1: ${s.root_category_top1_pct}%</span>
-              <span class="px-2 py-0.5 rounded bg-tertiary/15 text-tertiary">Verifier: ${s.verifier_pass_rate_pct}% (自修复=${s.self_repaired_count})</span>
-              <span class="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">P95: ${(s.p95_latency_ms / 1000).toFixed(2)}s</span>
+    function addStepToTurn(turn, html) {
+      turn.stepCount += 1;
+      turn.stepsDetails.classList.remove('hidden');
+      turn.stepsLabel.textContent = `⚙️ Harness 执行轨迹与确定性 Hooks（${turn.stepCount} 步）`;
+      const row = document.createElement('div');
+      row.innerHTML = html;
+      turn.stepsList.appendChild(row);
+    }
+
+    function renderRegisterTables(turn, registers) {
+      if (!registers || !registers.length) return;
+      turn.regBox.classList.remove('hidden');
+      turn.regBox.innerHTML = registers.map(reg => {
+        const rows = (reg.fields || []).map(f => `
+          <tr class="${f.is_abnormal ? 'bg-rose-50/70 text-rose-900 font-medium' : 'text-slate-700'} border-t border-slate-100">
+            <td class="px-2.5 py-1 font-mono text-[11px]">${esc(f.bits || '')}</td>
+            <td class="px-2.5 py-1 font-mono text-[11px] font-semibold">${esc(f.name)}</td>
+            <td class="px-2.5 py-1 font-mono text-[11px]">${esc(f.raw_value)}</td>
+            <td class="px-2.5 py-1 text-xs">${esc(f.meaning)}</td>
+          </tr>
+        `).join('');
+        return `
+          <div class="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40">
+            <div class="px-3 py-1.5 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-800">${esc(reg.device)} · <code class="font-mono text-blue-700">${esc(reg.register_name)}</code></span>
+              <span class="font-mono text-[11px] text-slate-600">${esc(reg.address)} = <strong>${esc(reg.input_hex)}</strong> (${esc(reg.binary_padded)})</span>
             </div>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left mono text-[11px]">
-              <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
-                <tr><th class="p-2">Scenario</th><th class="p-2">Predicted Device</th><th class="p-2">Predicted Category</th><th class="p-2">Verifier</th><th class="p-2">Retries</th><th class="p-2">Latency</th></tr>
+            <table class="w-full text-left">
+              <thead class="text-[10px] uppercase text-slate-400 bg-white">
+                <tr><th class="px-2.5 py-1">Bit</th><th class="px-2.5 py-1">字段</th><th class="px-2.5 py-1">值</th><th class="px-2.5 py-1">位域含义</th></tr>
               </thead>
-              <tbody>
-                ${details.map((d) => `
-                  <tr class="border-b border-outline-variant/15 hover:bg-surface-container/60">
-                    <td class="p-2 text-primary">${escapeHtml(d.scenario_id)}</td>
-                    <td class="p-2 ${d.device_correct ? "text-secondary" : "text-error"}">${escapeHtml(d.predicted_root_device)}</td>
-                    <td class="p-2 ${d.category_correct ? "text-on-surface" : "text-error"}">${escapeHtml(d.predicted_root_category)}</td>
-                    <td class="p-2">${d.verified ? '<span class="text-secondary">PASS</span>' : '<span class="text-error">ESCALATED</span>'}</td>
-                    <td class="p-2">${d.retry_count}</td>
-                    <td class="p-2">${Math.round(d.total_latency_ms)}ms</td>
-                  </tr>`).join("")}
-              </tbody>
+              <tbody>${rows}</tbody>
             </table>
-          </div>`;
-      } else {
-        agBox.innerHTML = `<div class="text-xs text-outline">暂未找到 agent_v3_report.json。</div>`;
-      }
+          </div>
+        `;
+      }).join('');
+    }
 
-      // 3. 三路架构对照（Local V2a RAG vs Cloud Gemini RAG vs Gemini Long-Context）
-      const archBox = document.getElementById("eval-arch-section");
-      if (reports.architecture_comparison) {
-        const sums = reports.architecture_comparison.summaries || [];
-        archBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-tertiary">3. 端到端架构选型实测（Local RAG vs Cloud RAG vs Gemini Long-Context）</h3>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left mono text-xs">
-              <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
-                <tr><th class="p-2">架构路线</th><th class="p-2">数据隐私</th><th class="p-2">关键词命中率</th><th class="p-2">引用规范率</th><th class="p-2">无答案拒答率</th><th class="p-2">Avg 耗时</th><th class="p-2">Avg Token</th></tr>
-              </thead>
-              <tbody>
-                ${sums.map((s) => `
-                  <tr class="border-b border-outline-variant/15">
-                    <td class="p-2 text-primary font-semibold">${escapeHtml(s.track)}</td>
-                    <td class="p-2 text-secondary">${escapeHtml(s.data_privacy)}</td>
-                    <td class="p-2">${s.avg_keyword_hit_pct}%</td>
-                    <td class="p-2">${s.citation_compliance_pct}%</td>
-                    <td class="p-2">${s.unanswerable_refusal_pct}%</td>
-                    <td class="p-2">${s.avg_latency_ms} ms</td>
-                    <td class="p-2">${s.avg_tokens_per_query}</td>
-                  </tr>`).join("")}
-              </tbody>
-            </table>
-          </div>`;
-      } else {
-        archBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-tertiary">3. 端到端架构选型对照（Local V2a RAG vs Cloud Gemini RAG vs Long-Context）</h3>
-          <p class="text-xs text-outline">尚未生成 architecture_comparison.json。运行 <span class="mono text-primary">uv run python eval/compare_architectures.py --tracks local_rag</span>（或配置 GEMINI_API_KEY 后运行 <span class="mono text-primary">--tracks all</span>）后刷新即可查看。</p>`;
-      }
+    function renderCitations(turn, citations) {
+      if (!citations || !citations.length) return;
+      turn.citesBox.classList.remove('hidden');
+      turn.citesBox.innerHTML = citations.map(c => `
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-mono" title="${esc((c.text || '').slice(0, 260))}">
+          📄 ${esc(c.source_file)} P.${esc(c.page)}
+        </span>
+      `).join('');
+    }
 
-      // 4. 分层并发压测与语义缓存基准
-      const concBox = document.getElementById("eval-concurrency-section");
-      if (reports.concurrency_bench) {
-        const cb = reports.concurrency_bench;
-        concBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-primary">4. 分层并发压测、SSE 首字延迟 (TTFT) 与硬件防误命中语义缓存实测</h3>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mono text-xs">
-            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30">
-              <div class="text-outline mb-1">硬件实体门控语义缓存</div>
-              <div class="text-secondary font-bold">命中耗时: ${cb.semantic_cache.cache_hit_ms} ms（提速 ${cb.semantic_cache.speedup_x}x）</div>
-              <div class="text-primary mt-1">0x182 vs 0x184 误命中拦截: ${cb.semantic_cache.false_hit_blocked ? "PASS (零误命中)" : "FAIL"}</div>
+    function renderApprovalCard(turn, pending, sessionId, alreadyResolved = false) {
+      turn.approvalBox.classList.remove('hidden');
+      const tid = pending.thread_id;
+      const risk = pending.risk_level || 'HIGH';
+      turn.approvalBox.innerHTML = `
+        <div class="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-mono font-bold">${esc(risk)} RISK · HITL 审批</span>
+              <span class="text-xs font-semibold text-amber-950">PreToolUse Hook 已拦截高危硬件写工具</span>
             </div>
-            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30">
-              <div class="text-outline mb-1">SSE 真流式首字延迟 (TTFT)</div>
-              <div class="text-primary font-bold">TTFT: ${cb.sse_streaming.ttft_ms} ms vs 整句 ${cb.sse_streaming.total_ms} ms</div>
-              <div class="text-on-surface-variant mt-1">感知等待降低 ${cb.sse_streaming.perceived_wait_reduction_pct}%</div>
+            <span class="text-[10px] font-mono text-amber-700">${esc(tid)}</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-white/80 rounded-lg p-2.5 border border-amber-200/80">
+            <div><span class="text-slate-500">目标器件：</span><code class="font-mono font-semibold text-slate-900">${esc(pending.target_device)}</code></div>
+            <div><span class="text-slate-500">写操作工具：</span><code class="font-mono font-semibold text-blue-700">${esc(pending.action_name)}</code></div>
+            <div class="sm:col-span-2 text-slate-700"><span class="text-slate-500">动作说明：</span>${esc(pending.description)}</div>
+          </div>
+          ${alreadyResolved ? '<div class="text-xs text-amber-800 font-medium">该审批卡片已在下方生成执行回执。</div>' : `
+          <div class="flex items-center justify-between gap-2 flex-wrap pt-1" id="approval-actions-${esc(tid)}">
+            <input id="reject-reason-${esc(tid)}" type="text" placeholder="可选：输入拒绝理由或备注..." class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:border-amber-400" />
+            <div class="flex items-center gap-2">
+              <button onclick="submitInChatApproval('${esc(sessionId)}', '${esc(tid)}', false)" class="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold transition">✕ 拒绝</button>
+              <button onclick="submitInChatApproval('${esc(sessionId)}', '${esc(tid)}', true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition">✓ 批准并执行</button>
             </div>
-            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30">
-              <div class="text-outline mb-1">确定性位域工具 (16并发)</div>
-              <div class="text-secondary font-bold">吞吐: ${cb.deterministic_tools_c16.qps} QPS · P95: ${cb.deterministic_tools_c16.p95_ms} ms</div>
-              <div class="text-on-surface-variant mt-1">Ollama GPU 排队 (1 vs 4并发): ${cb.ollama_gpu_queue.c1_p95_ms}ms → ${cb.ollama_gpu_queue.c4_p95_ms}ms</div>
-            </div>
-          </div>`;
-      } else {
-        concBox.innerHTML = `<div class="text-xs text-outline">尚未生成 concurrency_bench.json，运行 <span class="mono text-primary">uv run python eval/bench_concurrency.py</span> 后刷新可见。</div>`;
-      }
+          </div>`}
+        </div>
+      `;
+    }
 
-      // 5. Google AI Ultra / Gemini 4 专项实测（Decisions API 校准裁判 + 多模态时序图 PK）
-      const ultraBox = document.getElementById("eval-gemini-ultra-section");
-      if (reports.gemini_ultra) {
-        const gu = reports.gemini_ultra;
-        const judge = gu.decisions_api_judge || {};
-        const mm = gu.multimodal_spi_timing_pk || {};
-        const mmLocal = mm.local || {};
-        const mmGem = mm.gemini || {};
-        ultraBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-tertiary">5. Google AI Ultra / Gemini 4 专项实测（${escapeHtml(gu.decision_judge_model || "gemini-decision-1")} 校准裁判 + 多模态 SPI 时序图 PK）</h3>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mono text-xs">
-            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30 flex flex-col gap-1.5">
-              <div class="text-outline font-semibold">Decisions API 独立无偏校准评分（P(引用规范) / P(解答清晰)）</div>
-              ${Object.entries(judge).map(([k, v]) => `
-                <div class="flex justify-between">
-                  <span class="text-primary">${escapeHtml(k)}</span>
-                  <span class="text-secondary">${v.avg_p_grounded_citation ?? "—"} / ${v.avg_p_technical_clarity ?? "—"}</span>
-                </div>`).join("")}
-            </div>
-            <div class="p-3 rounded bg-surface-container-lowest border border-outline-variant/30 flex flex-col gap-1.5">
-              <div class="text-outline font-semibold">TI LMK04828 P.25 SPI 时序图多模态 PK（零文本输入）</div>
-              <div class="flex justify-between"><span class="text-error">Local ${escapeHtml(mmLocal.model || "llava")}</span><span>${mmLocal.latency_ms ?? "—"} ms · ${(mmLocal.analysis_markdown || "").length} chars（退化复读）</span></div>
-              <div class="flex justify-between"><span class="text-secondary">Cloud ${escapeHtml(mmGem.model || "gemini-4-hydrogen")}</span><span>${mmGem.latency_ms ?? "—"} ms · ${(mmGem.analysis_markdown || "").length} chars（精准提取 ns 参数）</span></div>
-            </div>
-          </div>`;
-      } else {
-        ultraBox.innerHTML = `<div class="text-xs text-outline">尚未生成 gemini_ultra_eval.json，运行 <span class="mono text-primary">uv run python eval/run_gemini_judge_and_multimodal.py</span> 后刷新可见。</div>`;
-      }
+    async function submitInChatApproval(sessionId, threadId, approved) {
+      const box = document.getElementById(`approval-actions-${threadId}`);
+      const reasonInput = document.getElementById(`reject-reason-${threadId}`);
+      const reason = reasonInput ? reasonInput.value.trim() : '';
+      if (box) box.innerHTML = `<span class="text-xs text-amber-800 font-medium">正在通过 PG Checkpoint + 独立 MCP 执行审批决定...</span>`;
 
-      // 6. SQLite 持久化 Trace 审计日志
-      const trBox = document.getElementById("eval-traces-section");
       try {
-        const traces = await (await fetch("/ops/traces?limit=10")).json();
-        trBox.innerHTML = `
-          <h3 class="text-sm font-semibold text-secondary">6. SQLite 持久化请求审计日志（最近 ${traces.length} 条 · .local_data/boardops.db）</h3>
-          ${traces.length ? `<div class="overflow-x-auto"><table class="w-full text-left mono text-[11px]">
-            <thead class="bg-surface-container text-outline border-b border-outline-variant/30">
-              <tr><th class="p-2">Trace ID</th><th class="p-2">Endpoint</th><th class="p-2">Model</th><th class="p-2">Cache</th><th class="p-2">Verified</th><th class="p-2">Latency</th><th class="p-2">Input</th></tr>
-            </thead>
-            <tbody>${traces.map((t) => `<tr class="border-b border-outline-variant/15">
-              <td class="p-2 text-primary">${escapeHtml(t.trace_id)}</td>
-              <td class="p-2">${escapeHtml(t.endpoint)}</td>
-              <td class="p-2 text-on-surface-variant">${escapeHtml(t.model)}</td>
-              <td class="p-2">${t.cache_hit ? '<span class="text-secondary">HIT</span>' : "MISS"}</td>
-              <td class="p-2">${t.verified === null ? "—" : t.verified ? '<span class="text-secondary">PASS</span>' : '<span class="text-error">ESC</span>'}</td>
-              <td class="p-2">${t.latency_ms}ms</td>
-              <td class="p-2 truncate max-w-xs">${escapeHtml(t.input_summary)}</td>
-            </tr>`).join("")}</tbody></table></div>` : `<div class="text-xs text-outline">暂无历史审计 Trace，触发一次问答或诊断后将自动落盘 SQLite。</div>`}`;
-      } catch (e) {
-        trBox.innerHTML = `<div class="text-xs text-outline">加载 Trace 审计日志失败。</div>`;
+        const resp = await fetch(`/chat/sessions/${encodeURIComponent(sessionId)}/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getAclHeaders() },
+          body: JSON.stringify({
+            thread_id: threadId,
+            approved,
+            approver: document.getElementById('acl-picker').value.split('|')[0] || 'oncall_admin',
+            reason,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          if (box) box.innerHTML = `<span class="text-xs text-rose-700 font-semibold">⚠️ ${esc(data.detail || '审批失败')}</span>`;
+          return;
+        }
+        if (box) {
+          box.innerHTML = approved
+            ? '<span class="text-xs font-semibold text-emerald-700">✅ 已批准并完成独立 MCP 写工具受控执行</span>'
+            : '<span class="text-xs font-semibold text-slate-600">已拒绝自动写操作</span>';
+        }
+        const receiptTurn = createAssistantTurn();
+        receiptTurn.meta.innerHTML = approved
+          ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✅ HITL 审批已执行</span><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono">HMAC Verified · Idempotent</span>'
+          : '<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">已拒绝自动写操作</span>';
+        receiptTurn.body.innerHTML = renderMarkdown(data.reply || '');
+        scrollToBottom();
+      } catch (err) {
+        if (box) box.innerHTML = `<span class="text-xs text-rose-700">请求异常：${esc(err.message)}</span>`;
       }
     }
 
-    initDashboard();
+    function hydrateSavedAssistantTurn(turn, msg) {
+      const m = msg.meta || {};
+      const badges = [];
+      if (m.model) badges.push(`<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono">${esc(m.model)}</span>`);
+      if (m.cache_hit) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">⚡ 5D Cache 命中</span>`);
+      if (m.multi_agent) badges.push(`<span class="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 font-semibold">🤝 Multi-Agent 并行</span>`);
+      if (m.verified === true) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✓ Verifier 4/4 PASS</span>`);
+      if (m.latency_ms) badges.push(`<span class="text-slate-400 font-mono">${m.latency_ms} ms</span>`);
+      turn.meta.innerHTML = badges.join('');
+      turn.body.innerHTML = renderMarkdown(msg.content || '');
+
+      for (const blk of (msg.blocks || [])) {
+        if (blk.type === 'steps') {
+          for (const st of (blk.items || [])) {
+            addStepToTurn(turn, `<div class="flex justify-between gap-2"><span><code class="font-mono text-blue-700">${esc(st.tool)}</code> · ${esc(st.summary)}</span><span class="font-mono text-slate-400 shrink-0">${st.latency_ms || 0}ms</span></div>`);
+          }
+        } else if (blk.type === 'subagents') {
+          turn.subagents.classList.remove('hidden');
+          turn.subagents.innerHTML = (blk.items || []).map(sa => `
+            <div class="p-2.5 rounded-xl bg-teal-50/60 border border-teal-200 text-xs">
+              <div class="flex justify-between font-mono font-semibold text-teal-800"><span>🤖 ${esc(sa.subagent)}</span><span>${sa.latency_ms || 0}ms</span></div>
+              <div class="text-slate-600 mt-1">${esc(sa.summary)}</div>
+            </div>
+          `).join('');
+        } else if (blk.type === 'register_table') {
+          renderRegisterTables(turn, blk.registers);
+        } else if (blk.type === 'citations') {
+          renderCitations(turn, blk.citations);
+        } else if (blk.type === 'approval_card' && blk.pending_approval) {
+          renderApprovalCard(turn, blk.pending_approval, msg.session_id, true);
+        }
+      }
+    }
+
+    function renderAttachmentBar() {
+      const bar = document.getElementById('composer-attachments');
+      const chips = [];
+      if (STATE.pendingImageName) {
+        chips.push(`<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs">📎 ${esc(STATE.pendingImageName)} <button onclick="clearAttachments()" class="hover:text-rose-600">✕</button></span>`);
+      }
+      if (STATE.pendingPresetId) {
+        chips.push(`<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs">📐 预设图: ${esc(STATE.pendingPresetId)} <button onclick="clearAttachments()" class="hover:text-rose-600">✕</button></span>`);
+      }
+      bar.innerHTML = chips.join('');
+      bar.classList.toggle('hidden', chips.length === 0);
+    }
+
+    function clearAttachments() {
+      STATE.pendingImageBase64 = null;
+      STATE.pendingImageName = '';
+      STATE.pendingPresetId = null;
+      document.getElementById('image-file-input').value = '';
+      document.getElementById('preset-diagram-picker').value = '';
+      renderAttachmentBar();
+    }
+
+    function onImageSelected(ev) {
+      const f = ev.target.files[0];
+      if (!f) return;
+      STATE.pendingPresetId = null;
+      STATE.pendingImageMime = f.type || 'image/png';
+      STATE.pendingImageName = f.name;
+      const reader = new FileReader();
+      reader.onload = () => {
+        STATE.pendingImageBase64 = String(reader.result || '');
+        renderAttachmentBar();
+      };
+      reader.readAsDataURL(f);
+    }
+
+    function onPresetDiagramPick(sel) {
+      if (!sel.value) return;
+      STATE.pendingImageBase64 = null;
+      STATE.pendingImageName = '';
+      STATE.pendingPresetId = sel.value;
+      renderAttachmentBar();
+      const inp = document.getElementById('chat-input');
+      if (!inp.value.trim()) inp.value = '请解读这张芯片手册时序图的关键信号参数与设计约束。';
+    }
+
+    function onScenarioPick(sel) {
+      if (!sel.value) return;
+      const inp = document.getElementById('chat-input');
+      inp.value = `/diagnose ${sel.value} 请给出根因证据链和排查步骤`;
+      sel.value = '';
+      inp.focus();
+    }
+
+    function insertSlash(cmd) {
+      const inp = document.getElementById('chat-input');
+      inp.value = cmd;
+      document.getElementById('slash-menu').classList.add('hidden');
+      inp.focus();
+    }
+
+    function sendStarter(text) {
+      document.getElementById('chat-input').value = text;
+      sendCurrentMessage();
+    }
+
+    function runCompact() {
+      document.getElementById('chat-input').value = '/compact';
+      sendCurrentMessage();
+    }
+
+    function scrollToBottom() {
+      const sc = document.getElementById('chat-scroll');
+      sc.scrollTop = sc.scrollHeight;
+    }
+
+    async function sendCurrentMessage() {
+      if (STATE.streaming) return;
+      const inp = document.getElementById('chat-input');
+      const text = inp.value.trim();
+      if (!text && !STATE.pendingImageBase64 && !STATE.pendingPresetId) return;
+
+      const msgText = text || '请分析这张硬件图片。';
+      inp.value = '';
+      document.getElementById('slash-menu').classList.add('hidden');
+
+      const attachSummary = [];
+      if (STATE.pendingImageName) attachSummary.push({ type: 'image', name: STATE.pendingImageName });
+      if (STATE.pendingPresetId) attachSummary.push({ type: 'preset', preset_id: STATE.pendingPresetId });
+      appendUserBubble(msgText, attachSummary);
+
+      const { provider, model } = getSelectedModel();
+      const payload = {
+        session_id: STATE.sessionId,
+        message: msgText,
+        enabled_plugins: STATE.enabledPlugins,
+        provider,
+        model,
+        use_cache: document.getElementById('cache-toggle').checked,
+        image_base64: STATE.pendingImageBase64,
+        image_mime: STATE.pendingImageMime,
+        preset_diagram_id: STATE.pendingPresetId,
+      };
+      clearAttachments();
+
+      const turn = createAssistantTurn();
+      turn.meta.innerHTML = `<span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-mono animate-pulse">● 推理流进行中...</span>`;
+
+      STATE.streaming = true;
+      document.getElementById('send-btn').disabled = true;
+
+      const subagentMap = {};
+      try {
+        const resp = await fetch('/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getAclHeaders() },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) {
+          const errTxt = await resp.text();
+          turn.body.innerHTML = `<div class="text-rose-600 text-xs font-mono">HTTP ${resp.status}: ${esc(errTxt)}</div>`;
+          return;
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split('\n\n');
+          buf = frames.pop() || '';
+          for (const frame of frames) {
+            let evName = 'message';
+            let dataStr = '';
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event: ')) evName = line.slice(7).trim();
+              else if (line.startsWith('data: ')) dataStr += line.slice(6).trim();
+            }
+            if (!dataStr) continue;
+            const ev = JSON.parse(dataStr);
+
+            if (evName === 'session') {
+              STATE.sessionId = ev.session_id;
+              if (ev.stable_prefix_hash) {
+                document.getElementById('kv-hash').textContent = ev.stable_prefix_hash;
+                document.getElementById('composer-hint').textContent = `KV Prefix #${ev.stable_prefix_hash}`;
+              }
+            } else if (evName === 'hook') {
+              const cls = ev.decision === 'block' ? 'text-rose-700' : (ev.decision === 'interrupt' ? 'text-amber-700' : 'text-emerald-700');
+              addStepToTurn(turn, `<div class="flex justify-between gap-2"><span><span class="font-semibold ${cls}">[${esc(ev.event)} Hook]</span> ${esc(ev.hook_id)}: ${esc(ev.message)}</span></div>`);
+            } else if (evName === 'step') {
+              addStepToTurn(turn, `<div class="flex justify-between gap-2"><span><code class="font-mono text-blue-700">${esc(ev.tool || ev.plugin)}</code> · ${esc(ev.summary)}</span><span class="font-mono text-slate-400 shrink-0">${ev.latency_ms ? ev.latency_ms + 'ms' : ''}</span></div>`);
+            } else if (evName === 'subagent_update') {
+              turn.subagents.classList.remove('hidden');
+              subagentMap[ev.subagent] = ev;
+              turn.subagents.innerHTML = Object.values(subagentMap).map(sa => `
+                <div class="p-2.5 rounded-xl border text-xs ${sa.status === 'done' ? 'bg-teal-50/70 border-teal-200' : 'bg-blue-50/60 border-blue-200 animate-pulse'}">
+                  <div class="flex justify-between font-mono font-semibold ${sa.status === 'done' ? 'text-teal-800' : 'text-blue-700'}">
+                    <span>🤖 ${esc(sa.subagent)}</span><span>${sa.status === 'done' ? (sa.latency_ms + 'ms') : '运行中'}</span>
+                  </div>
+                  <div class="text-slate-600 mt-1">${esc(sa.summary)}</div>
+                </div>
+              `).join('');
+            } else if (evName === 'register_table') {
+              renderRegisterTables(turn, ev.registers);
+            } else if (evName === 'citations') {
+              renderCitations(turn, ev.citations);
+              if (ev.kb_version) document.getElementById('kv-kbv').textContent = 'v' + ev.kb_version;
+            } else if (evName === 'token') {
+              turn.rawText += (ev.delta || '');
+              turn.body.innerHTML = renderMarkdown(turn.rawText);
+              scrollToBottom();
+            } else if (evName === 'approval_required') {
+              renderApprovalCard(turn, ev.pending_approval, ev.session_id || STATE.sessionId, false);
+              scrollToBottom();
+            } else if (evName === 'context_telemetry') {
+              updateContextInspector(ev.telemetry);
+            } else if (evName === 'done') {
+              const badges = [];
+              if (ev.model) badges.push(`<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono">${esc(ev.model)}</span>`);
+              if (ev.cache_hit) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">⚡ 5D Cache 命中 (${ev.latency_ms}ms)</span>`);
+              if (ev.verified === true) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✓ Verifier 4/4 PASS</span>`);
+              if (Object.keys(subagentMap).length > 0) badges.push(`<span class="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 font-semibold">🤝 Multi-Agent 并行</span>`);
+              if (ev.latency_ms) badges.push(`<span class="text-slate-400 font-mono">${ev.latency_ms} ms</span>`);
+              turn.meta.innerHTML = badges.join('') || '<span class="text-slate-400">完成</span>';
+              if (ev.context_telemetry) updateContextInspector(ev.context_telemetry);
+              await refreshSessions();
+            }
+          }
+        }
+      } catch (err) {
+        turn.body.innerHTML += `<div class="text-rose-600 text-xs mt-2">流式连接异常：${esc(err.message)}</div>`;
+      } finally {
+        STATE.streaming = false;
+        document.getElementById('send-btn').disabled = false;
+        scrollToBottom();
+      }
+    }
+
+    // 键盘交互：Enter 发送，输入 / 弹出指令补全
+    const chatInput = document.getElementById('chat-input');
+    chatInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendCurrentMessage();
+      }
+    });
+    chatInput.addEventListener('input', () => {
+      const val = chatInput.value;
+      const menu = document.getElementById('slash-menu');
+      if (val.startsWith('/') && !val.includes(' ')) {
+        const filtered = SLASH_ITEMS.filter(x => x.cmd.toLowerCase().startsWith(val.toLowerCase()));
+        if (filtered.length) {
+          menu.innerHTML = filtered.map(x => `
+            <button onclick="insertSlash('${esc(x.cmd)}')" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 transition">
+              <div class="text-xs font-mono font-semibold text-blue-700">${esc(x.cmd.split(' ')[0])}</div>
+              <div class="text-[11px] text-slate-500">${esc(x.desc)}</div>
+            </button>
+          `).join('');
+          menu.classList.remove('hidden');
+          return;
+        }
+      }
+      menu.classList.add('hidden');
+    });
+
+    bootstrap();
   </script>
 </body>
 </html>

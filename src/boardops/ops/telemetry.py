@@ -90,6 +90,21 @@ if _PROM_AVAILABLE:
         "Time to first token (seconds) for streaming RAG/Agent responses",
         buckets=(0.02, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
     )
+    KV_CACHE_TOKENS_TOTAL = Counter(
+        "boardops_kv_cache_tokens_total",
+        "Total prompt vs KV-cache-reused tokens observed across LLM requests",
+        ["kind"],
+    )
+    HARNESS_PLUGIN_EXECUTIONS_TOTAL = Counter(
+        "boardops_harness_plugin_executions_total",
+        "Total executions routed through BoardOps Harness plugins",
+        ["plugin", "skill"],
+    )
+    MULTI_AGENT_FANOUTS_TOTAL = Counter(
+        "boardops_multi_agent_fanouts_total",
+        "Total parallel multi-agent fan-out orchestrations triggered",
+        ["mode"],
+    )
 
 
 def init_telemetry(
@@ -222,3 +237,21 @@ def record_mcp_tool_call(tool_name: str, mode: str, status: str) -> None:
 def observe_llm_ttft(seconds: float) -> None:
     if _PROM_AVAILABLE and seconds >= 0:
         LLM_TTFT_SECONDS.observe(seconds)
+
+
+def observe_kv_cache_tokens(prompt_tokens: int, cached_tokens: int) -> None:
+    if _PROM_AVAILABLE:
+        if prompt_tokens > 0:
+            KV_CACHE_TOKENS_TOTAL.labels(kind="prompt").inc(prompt_tokens)
+        if cached_tokens > 0:
+            KV_CACHE_TOKENS_TOTAL.labels(kind="cached").inc(cached_tokens)
+
+
+def record_plugin_execution(plugin: str, skill: str = "default") -> None:
+    if _PROM_AVAILABLE:
+        HARNESS_PLUGIN_EXECUTIONS_TOTAL.labels(plugin=plugin, skill=skill).inc()
+
+
+def record_multi_agent_fanout(mode: str) -> None:
+    if _PROM_AVAILABLE:
+        MULTI_AGENT_FANOUTS_TOTAL.labels(mode=mode).inc()

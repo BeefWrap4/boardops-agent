@@ -32,5 +32,7 @@ gcloud run deploy "${SERVICE_NAME}" \
 
 URL="$(gcloud run services describe "${SERVICE_NAME}" --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')"
 echo "=== DEPLOYED LIVE DEMO URL: ${URL} ==="
-curl -sS "${URL}/health"
-echo ""
+curl -sS "${URL}/health"; echo ""
+curl -sS "${URL}/plugins" | head -c 300; echo ""
+curl -sS -o /dev/null -w "GET / -> HTTP %{http_code}\n" "${URL}/"
+curl -sS -o /dev/null -w "GET /admin -> HTTP %{http_code}\n" "${URL}/admin"

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "boardops-rag-readonly": {
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8010/mcp",
+      "allowedTools": [
+        "search_hardware_datasheet"
+      ],
+      "readOnly": true
+    }
+  }
+}

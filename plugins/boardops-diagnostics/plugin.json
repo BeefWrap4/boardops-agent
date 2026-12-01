@@ -1,0 +1,45 @@
+{
+  "name": "boardops-diagnostics",
+  "displayName": "BoardOps Alarm Triage & Guarded Remediation",
+  "version": "3.1.0",
+  "category": "diagnostics",
+  "accessMode": "read-write-guarded",
+  "description": "有状态单板告警风暴去噪、十六进制寄存器位域精确解码、故障树拓扑定位、4 项确定性 Verifier 核验与对话内 HITL 高危写审批插件。",
+  "recommends": [
+    "boardops-rag"
+  ],
+  "rules": [
+    "rules/no-mental-bitmath.md",
+    "rules/verifier-4-rules.md"
+  ],
+  "skills": [
+    "skills/board-alarm-triage/SKILL.md",
+    "skills/safe-remediation/SKILL.md"
+  ],
+  "mcpConfig": "mcp_config.json",
+  "hooksConfig": "hooks.json",
+  "readTools": [
+    "query_board_alarms",
+    "parse_register_bits",
+    "lookup_fault_tree"
+  ],
+  "writeTools": [
+    "sim_unlock_spi_lock",
+    "sim_reset_power_rail",
+    "sim_retimer_cdr_retrain"
+  ],
+  "slashCommands": [
+    {
+      "command": "/diagnose",
+      "description": "运行单板告警根因诊断（例：/diagnose spi_bus_lockout；若要同时请求修复审批可说明“并修复”）"
+    },
+    {
+      "command": "/decode",
+      "description": "确定性解析十六进制芯片寄存器位域（例：/decode TI_LMK04828_PLL_STATUS 0x01）"
+    },
+    {
+      "command": "/multi",
+      "description": "启动轻量多 Agent 并行会诊（并行隔离 RAG 调研子代理 + 单板排障子代理 / 双故障域并行仲裁）"
+    }
+  ]
+}

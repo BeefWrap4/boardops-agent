@@ -1,0 +1,18 @@
+{
+  "hooks": [
+    {
+      "event": "PreInput",
+      "id": "rag_input_guardrail",
+      "handler": "input_guardrail_and_redaction",
+      "mode": "blocking",
+      "description": "拦截中英文 Prompt Injection 攻击并在路由云端模型前自动脱敏内网 IP/MAC/SN/密钥"
+    },
+    {
+      "event": "PostResponse",
+      "id": "rag_citation_grounding_check",
+      "handler": "verify_rag_citations",
+      "mode": "advisory",
+      "description": "核验回答中出现的 [*.pdf P.N] 引用是否全部存在于本轮检索命中切片，标记并剥离越权引用"
+    }
+  ]
+}

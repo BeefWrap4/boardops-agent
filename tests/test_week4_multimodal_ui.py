@@ -14,13 +14,18 @@ def test_stitch_console_ui_and_eval_reports_served() -> None:
     home = client.get("/")
     assert home.status_code == 200
     assert "BoardOps-Agent" in home.text
-    assert "LangGraph" in home.text
+    assert "Harness" in home.text
+
+    admin = client.get("/admin")
+    assert admin.status_code == 200
+    assert "BoardOps-Agent" in admin.text
 
     reports = client.get("/eval/reports")
     assert reports.status_code == 200
     data = reports.json()
     assert "rag_ablation" in data
     assert "agent_v3" in data
+    assert "distributed_v3" in data
 
 
 def test_multimodal_presets_and_real_pdf_diagram_rendering() -> None:
