@@ -151,6 +151,8 @@ class TraceAndMemoryStore:
 
                 CREATE TABLE IF NOT EXISTS chat_sessions (
                     session_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL DEFAULT 'u_oncall',
                     title TEXT NOT NULL,
                     enabled_plugins_json TEXT NOT NULL,
                     model_provider TEXT NOT NULL DEFAULT 'local',
@@ -166,6 +168,8 @@ class TraceAndMemoryStore:
                 CREATE TABLE IF NOT EXISTS chat_messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL DEFAULT 'u_oncall',
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
                     blocks_json TEXT NOT NULL DEFAULT '[]',
@@ -173,8 +177,130 @@ class TraceAndMemoryStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
+
+                CREATE TABLE IF NOT EXISTS tenants (
+                    tenant_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    quota_rpm INTEGER NOT NULL DEFAULT 120,
+                    quota_daily_tokens INTEGER NOT NULL DEFAULT 500000,
+                    allowed_models_json TEXT NOT NULL DEFAULT '["*"]',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    username TEXT UNIQUE NOT NULL,
+                    display_name TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'viewer',
+                    dept TEXT NOT NULL DEFAULT 'general',
+                    security_clearance INTEGER NOT NULL DEFAULT 0,
+                    quota_daily_tokens INTEGER,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    last_login_at TEXT NOT NULL DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id, username);
+
+                CREATE TABLE IF NOT EXISTS api_keys (
+                    key_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    name TEXT NOT NULL,
+                    key_prefix TEXT NOT NULL,
+                    key_hash TEXT UNIQUE NOT NULL,
+                    scopes_json TEXT NOT NULL DEFAULT '["chat","rag","tools:read"]',
+                    expires_at TEXT NOT NULL DEFAULT '',
+                    revoked_at TEXT NOT NULL DEFAULT '',
+                    last_used_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(tenant_id, user_id);
+
+                CREATE TABLE IF NOT EXISTS iam_audit_logs (
+                    audit_id TEXT PRIMARY KEY,
+                    actor_user_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    action TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    detail_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_iam_audit_created ON iam_audit_logs(created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS user_memories (
+                    memory_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    source_session_id TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_memories_owner ON user_memories(tenant_id, owner_user_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS tool_approval_checkpoints (
+                    checkpoint_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    plugin TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    arguments_json TEXT NOT NULL DEFAULT '{}',
+                    risk_level TEXT NOT NULL DEFAULT 'write',
+                    tainted INTEGER NOT NULL DEFAULT 0,
+                    idempotency_key TEXT NOT NULL,
+                    loop_messages_json TEXT NOT NULL DEFAULT '[]',
+                    pending_call_id TEXT NOT NULL DEFAULT '',
+                    acl_json TEXT NOT NULL DEFAULT '{}',
+                    reviewer TEXT NOT NULL DEFAULT '',
+                    decision_comment TEXT NOT NULL DEFAULT '',
+                    result_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_tool_ckpts_owner ON tool_approval_checkpoints(tenant_id, owner_user_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS runtime_mcp_servers (
+                    server_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    transport TEXT NOT NULL DEFAULT 'streamable-http',
+                    owner_scope TEXT NOT NULL DEFAULT 'user',
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL,
+                    default_risk_level TEXT NOT NULL DEFAULT 'read',
+                    encrypted_headers TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_runtime_mcp_owner ON runtime_mcp_servers(tenant_id, owner_user_id);
+
+                CREATE TABLE IF NOT EXISTS message_feedback (
+                    feedback_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    user_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    rating INTEGER NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    model_name TEXT NOT NULL DEFAULT '',
+                    plugins_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_msg_feedback_created ON message_feedback(created_at DESC);
                 """
             )
+            # 兼容既有 SQLite 文件：补齐 chat_sessions / chat_messages 归属列
+            for tbl in ("chat_sessions", "chat_messages"):
+                cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "tenant_id" not in cols:
+                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
+                if "owner_user_id" not in cols:
+                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'u_oncall'")
             self._conn.commit()
 
     def close(self) -> None:
@@ -671,15 +797,17 @@ class TraceAndMemoryStore:
         model_name: str = "",
         acl: dict[str, Any] | None = None,
         summary_text: str | None = None,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO chat_sessions (
-                    session_id, title, enabled_plugins_json, model_provider, model_name,
-                    acl_json, summary_text, message_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    session_id, tenant_id, owner_user_id, title, enabled_plugins_json,
+                    model_provider, model_name, acl_json, summary_text, message_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
                     title = CASE WHEN chat_sessions.title = '新对话' AND excluded.title != '新对话'
                                  THEN excluded.title ELSE chat_sessions.title END,
@@ -692,6 +820,8 @@ class TraceAndMemoryStore:
                 """,
                 (
                     session_id,
+                    tenant_id,
+                    owner_user_id,
                     title[:80],
                     json.dumps(enabled_plugins, ensure_ascii=False),
                     model_provider,
@@ -706,16 +836,12 @@ class TraceAndMemoryStore:
             self._conn.commit()
         return self.get_chat_session(session_id) or {"session_id": session_id, "title": title}
 
-    def get_chat_session(self, session_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            r = self._conn.execute(
-                "SELECT * FROM chat_sessions WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()
-        if not r:
-            return None
+    @staticmethod
+    def _row_to_session(r: sqlite3.Row) -> dict[str, Any]:
         return {
             "session_id": r["session_id"],
+            "tenant_id": r["tenant_id"],
+            "owner_user_id": r["owner_user_id"],
             "title": r["title"],
             "enabled_plugins": json.loads(r["enabled_plugins_json"]),
             "model_provider": r["model_provider"],
@@ -727,29 +853,68 @@ class TraceAndMemoryStore:
             "updated_at": r["updated_at"],
         }
 
-    def list_chat_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+    def get_chat_session(
+        self,
+        session_id: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM chat_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        if not r:
+            return None
+        if tenant_id is not None and r["tenant_id"] != tenant_id:
+            return None
+        if owner_user_id is not None and role != "platform_admin" and r["owner_user_id"] != owner_user_id:
+            return None
+        return self._row_to_session(r)
+
+    def list_chat_sessions(
+        self,
+        limit: int = 50,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if tenant_id is not None:
+            clauses.append("tenant_id = ?")
+            params.append(tenant_id)
+        if owner_user_id is not None and role != "platform_admin":
+            clauses.append("owner_user_id = ?")
+            params.append(owner_user_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT ?",
-                (limit,),
+                f"SELECT * FROM chat_sessions {where} ORDER BY updated_at DESC LIMIT ?",
+                tuple(params),
             ).fetchall()
-        return [
-            {
-                "session_id": r["session_id"],
-                "title": r["title"],
-                "enabled_plugins": json.loads(r["enabled_plugins_json"]),
-                "model_provider": r["model_provider"],
-                "model_name": r["model_name"],
-                "acl": json.loads(r["acl_json"]),
-                "summary_text": r["summary_text"],
-                "message_count": int(r["message_count"]),
-                "created_at": r["created_at"],
-                "updated_at": r["updated_at"],
-            }
-            for r in rows
-        ]
+        return [self._row_to_session(r) for r in rows]
 
-    def delete_chat_session(self, session_id: str) -> bool:
+    def delete_chat_session(
+        self,
+        session_id: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> bool:
+        existing = self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if existing is None:
+            return False
         with self._lock:
             cur = self._conn.execute("DELETE FROM chat_sessions WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
@@ -765,16 +930,20 @@ class TraceAndMemoryStore:
         *,
         blocks: list[dict[str, Any]] | None = None,
         meta: dict[str, Any] | None = None,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
     ) -> int:
         now = datetime.now(UTC).isoformat()
         with self._lock:
             cur = self._conn.execute(
                 """
-                INSERT INTO chat_messages (session_id, role, content, blocks_json, meta_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO chat_messages (session_id, tenant_id, owner_user_id, role, content, blocks_json, meta_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
+                    tenant_id,
+                    owner_user_id,
                     role,
                     content,
                     json.dumps(blocks or [], ensure_ascii=False),
@@ -832,6 +1001,760 @@ class TraceAndMemoryStore:
                 "summary_text": summary_text,
             }
 
+    # ==================== v4.0 IAM / 多租户 / API Key / 审计 ====================
+
+    def upsert_tenant(
+        self,
+        *,
+        tenant_id: str,
+        name: str,
+        quota_rpm: int = 120,
+        quota_daily_tokens: int = 500_000,
+        allowed_models: list[str] | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO tenants (tenant_id, name, quota_rpm, quota_daily_tokens, allowed_models_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id) DO UPDATE SET
+                    name = excluded.name,
+                    quota_rpm = excluded.quota_rpm,
+                    quota_daily_tokens = excluded.quota_daily_tokens,
+                    allowed_models_json = excluded.allowed_models_json
+                """,
+                (
+                    tenant_id,
+                    name,
+                    quota_rpm,
+                    quota_daily_tokens,
+                    json.dumps(allowed_models or ["*"], ensure_ascii=False),
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return self.get_tenant(tenant_id) or {"tenant_id": tenant_id, "name": name}
+
+    def get_tenant(self, tenant_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM tenants WHERE tenant_id = ?", (tenant_id,)).fetchone()
+        if not r:
+            return None
+        return {
+            "tenant_id": r["tenant_id"],
+            "name": r["name"],
+            "quota_rpm": int(r["quota_rpm"]),
+            "quota_daily_tokens": int(r["quota_daily_tokens"]),
+            "allowed_models": json.loads(r["allowed_models_json"]),
+            "created_at": r["created_at"],
+        }
+
+    def create_user(
+        self,
+        *,
+        user_id: str,
+        tenant_id: str,
+        username: str,
+        display_name: str,
+        password_hash: str,
+        role: str,
+        dept: str,
+        security_clearance: int,
+        quota_daily_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO users (
+                    user_id, tenant_id, username, display_name, password_hash,
+                    role, dept, security_clearance, quota_daily_tokens, is_active, created_at, last_login_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '')
+                """,
+                (
+                    user_id,
+                    tenant_id,
+                    username,
+                    display_name,
+                    password_hash,
+                    role,
+                    dept,
+                    int(security_clearance),
+                    quota_daily_tokens,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        u = self.get_user_by_id(user_id) or {}
+        u.pop("password_hash", None)
+        return u
+
+    @staticmethod
+    def _row_to_user(r: sqlite3.Row, *, include_hash: bool = True) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "user_id": r["user_id"],
+            "tenant_id": r["tenant_id"],
+            "username": r["username"],
+            "display_name": r["display_name"],
+            "role": r["role"],
+            "dept": r["dept"],
+            "security_clearance": int(r["security_clearance"]),
+            "quota_daily_tokens": int(r["quota_daily_tokens"]) if r["quota_daily_tokens"] is not None else None,
+            "is_active": bool(r["is_active"]),
+            "created_at": r["created_at"],
+            "last_login_at": r["last_login_at"],
+        }
+        if include_hash:
+            d["password_hash"] = r["password_hash"]
+        return d
+
+    def get_user_by_username(self, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        return self._row_to_user(r, include_hash=True) if r else None
+
+    def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        return self._row_to_user(r, include_hash=True) if r else None
+
+    def list_users(self, tenant_id: str = "default") -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM users WHERE tenant_id = ? ORDER BY created_at ASC",
+                (tenant_id,),
+            ).fetchall()
+        return [self._row_to_user(r, include_hash=False) for r in rows]
+
+    def update_user(
+        self,
+        *,
+        user_id: str,
+        tenant_id: str,
+        role: str | None = None,
+        dept: str | None = None,
+        security_clearance: int | None = None,
+        quota_daily_tokens: int | None = None,
+        is_active: bool | None = None,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        vals: list[Any] = []
+        if role is not None:
+            sets.append("role = ?")
+            vals.append(role)
+        if dept is not None:
+            sets.append("dept = ?")
+            vals.append(dept)
+        if security_clearance is not None:
+            sets.append("security_clearance = ?")
+            vals.append(int(security_clearance))
+        if quota_daily_tokens is not None:
+            sets.append("quota_daily_tokens = ?")
+            vals.append(int(quota_daily_tokens))
+        if is_active is not None:
+            sets.append("is_active = ?")
+            vals.append(1 if is_active else 0)
+        if not sets:
+            u = self.get_user_by_id(user_id)
+            if u:
+                u.pop("password_hash", None)
+            return u
+        vals.extend([user_id, tenant_id])
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE users SET {', '.join(sets)} WHERE user_id = ? AND tenant_id = ?",
+                tuple(vals),
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        u = self.get_user_by_id(user_id)
+        if u:
+            u.pop("password_hash", None)
+        return u
+
+    def touch_user_login(self, user_id: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?", (now, user_id))
+            self._conn.commit()
+
+    def create_api_key(
+        self,
+        *,
+        key_id: str,
+        user_id: str,
+        tenant_id: str,
+        name: str,
+        key_prefix: str,
+        key_hash: str,
+        scopes: list[str],
+        expires_at: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO api_keys (
+                    key_id, user_id, tenant_id, name, key_prefix, key_hash, scopes_json,
+                    expires_at, revoked_at, last_used_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+                """,
+                (
+                    key_id,
+                    user_id,
+                    tenant_id,
+                    name,
+                    key_prefix,
+                    key_hash,
+                    json.dumps(scopes, ensure_ascii=False),
+                    expires_at,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return {
+            "key_id": key_id,
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+            "name": name,
+            "key_prefix": key_prefix,
+            "scopes": scopes,
+            "expires_at": expires_at,
+            "revoked_at": "",
+            "last_used_at": "",
+            "created_at": now,
+        }
+
+    def get_api_key_by_hash(self, key_hash: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
+        if not r:
+            return None
+        return {
+            "key_id": r["key_id"],
+            "user_id": r["user_id"],
+            "tenant_id": r["tenant_id"],
+            "name": r["name"],
+            "key_prefix": r["key_prefix"],
+            "scopes": json.loads(r["scopes_json"]),
+            "expires_at": r["expires_at"],
+            "revoked_at": r["revoked_at"],
+            "last_used_at": r["last_used_at"],
+            "created_at": r["created_at"],
+        }
+
+    def list_api_keys(self, *, tenant_id: str = "default", user_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if user_id is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM api_keys WHERE tenant_id = ? AND user_id = ? ORDER BY created_at DESC",
+                    (tenant_id, user_id),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM api_keys WHERE tenant_id = ? ORDER BY created_at DESC",
+                    (tenant_id,),
+                ).fetchall()
+        return [
+            {
+                "key_id": r["key_id"],
+                "user_id": r["user_id"],
+                "tenant_id": r["tenant_id"],
+                "name": r["name"],
+                "key_prefix": r["key_prefix"],
+                "scopes": json.loads(r["scopes_json"]),
+                "expires_at": r["expires_at"],
+                "revoked_at": r["revoked_at"],
+                "last_used_at": r["last_used_at"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def revoke_api_key(
+        self,
+        *,
+        key_id: str,
+        tenant_id: str = "default",
+        owner_user_id: str | None = None,
+    ) -> bool:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            if owner_user_id is not None:
+                cur = self._conn.execute(
+                    "UPDATE api_keys SET revoked_at = ? WHERE key_id = ? AND tenant_id = ? AND user_id = ?",
+                    (now, key_id, tenant_id, owner_user_id),
+                )
+            else:
+                cur = self._conn.execute(
+                    "UPDATE api_keys SET revoked_at = ? WHERE key_id = ? AND tenant_id = ?",
+                    (now, key_id, tenant_id),
+                )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def touch_api_key_used(self, key_id: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute("UPDATE api_keys SET last_used_at = ? WHERE key_id = ?", (now, key_id))
+            self._conn.commit()
+
+    def record_iam_audit(
+        self,
+        *,
+        actor_user_id: str,
+        tenant_id: str,
+        action: str,
+        target_id: str,
+        detail: dict[str, Any] | None = None,
+    ) -> str:
+        aid = f"iam_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO iam_audit_logs (audit_id, actor_user_id, tenant_id, action, target_id, detail_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (aid, actor_user_id, tenant_id, action, target_id, json.dumps(detail or {}, ensure_ascii=False), now),
+            )
+            self._conn.commit()
+        return aid
+
+    def list_iam_audit_logs(self, *, tenant_id: str = "default", limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM iam_audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
+                (tenant_id, limit),
+            ).fetchall()
+        return [
+            {
+                "audit_id": r["audit_id"],
+                "actor_user_id": r["actor_user_id"],
+                "tenant_id": r["tenant_id"],
+                "action": r["action"],
+                "target_id": r["target_id"],
+                "detail": json.loads(r["detail_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    # ==================== v4.0 跨会话长期记忆、通用审批检查点、外部 MCP 与反馈 ====================
+
+    def save_user_memory(
+        self,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        content: str,
+        tags: list[str] | None = None,
+        source_session_id: str = "",
+    ) -> dict[str, Any]:
+        mid = f"mem_{uuid.uuid4().hex[:10]}"
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO user_memories (memory_id, tenant_id, owner_user_id, content, tags_json, source_session_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    mid,
+                    tenant_id,
+                    owner_user_id,
+                    content.strip()[:2000],
+                    json.dumps(tags or [], ensure_ascii=False),
+                    source_session_id,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return {
+            "memory_id": mid,
+            "tenant_id": tenant_id,
+            "owner_user_id": owner_user_id,
+            "content": content.strip()[:2000],
+            "tags": tags or [],
+            "source_session_id": source_session_id,
+            "created_at": now,
+        }
+
+    def search_user_memories(
+        self,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        query: str = "",
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM user_memories WHERE tenant_id = ? AND owner_user_id = ? ORDER BY created_at DESC LIMIT 80",
+                (tenant_id, owner_user_id),
+            ).fetchall()
+        q_tokens = [tok for tok in query.lower().split() if tok]
+        scored: list[tuple[int, dict[str, Any]]] = []
+        for r in rows:
+            item = {
+                "memory_id": r["memory_id"],
+                "content": r["content"],
+                "tags": json.loads(r["tags_json"]),
+                "source_session_id": r["source_session_id"],
+                "created_at": r["created_at"],
+            }
+            if not q_tokens:
+                scored.append((1, item))
+                continue
+            hay = (item["content"] + " " + " ".join(item["tags"])).lower()
+            hits = sum(1 for tok in q_tokens if tok in hay)
+            if hits > 0:
+                scored.append((hits, item))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [it for _, it in scored[:limit]]
+
+    def create_tool_checkpoint(
+        self,
+        *,
+        checkpoint_id: str,
+        session_id: str,
+        tenant_id: str,
+        owner_user_id: str,
+        plugin: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+        risk_level: str,
+        tainted: bool,
+        idempotency_key: str,
+        loop_messages: list[dict[str, Any]],
+        pending_call_id: str,
+        acl: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO tool_approval_checkpoints (
+                    checkpoint_id, session_id, tenant_id, owner_user_id, status, plugin, tool_name,
+                    arguments_json, risk_level, tainted, idempotency_key, loop_messages_json,
+                    pending_call_id, acl_json, reviewer, decision_comment, result_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', NULL, ?, ?)
+                """,
+                (
+                    checkpoint_id,
+                    session_id,
+                    tenant_id,
+                    owner_user_id,
+                    plugin,
+                    tool_name,
+                    json.dumps(arguments, ensure_ascii=False),
+                    risk_level,
+                    1 if tainted else 0,
+                    idempotency_key,
+                    json.dumps(loop_messages, ensure_ascii=False),
+                    pending_call_id,
+                    json.dumps(acl, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return self.get_tool_checkpoint(checkpoint_id) or {"checkpoint_id": checkpoint_id}
+
+    @staticmethod
+    def _row_to_checkpoint(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "checkpoint_id": r["checkpoint_id"],
+            "session_id": r["session_id"],
+            "tenant_id": r["tenant_id"],
+            "owner_user_id": r["owner_user_id"],
+            "status": r["status"],
+            "plugin": r["plugin"],
+            "tool_name": r["tool_name"],
+            "arguments": json.loads(r["arguments_json"]),
+            "risk_level": r["risk_level"],
+            "tainted": bool(r["tainted"]),
+            "idempotency_key": r["idempotency_key"],
+            "loop_messages": json.loads(r["loop_messages_json"]),
+            "pending_call_id": r["pending_call_id"],
+            "acl": json.loads(r["acl_json"]),
+            "reviewer": r["reviewer"],
+            "decision_comment": r["decision_comment"],
+            "result": json.loads(r["result_json"]) if r["result_json"] else None,
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def get_tool_checkpoint(
+        self,
+        checkpoint_id: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM tool_approval_checkpoints WHERE checkpoint_id = ?",
+                (checkpoint_id,),
+            ).fetchone()
+        if not r:
+            return None
+        if tenant_id is not None and r["tenant_id"] != tenant_id:
+            return None
+        if owner_user_id is not None and role not in {"platform_admin", "oncall_admin"} and r["owner_user_id"] != owner_user_id:
+            return None
+        return self._row_to_checkpoint(r)
+
+    def update_tool_checkpoint(
+        self,
+        checkpoint_id: str,
+        *,
+        status: str,
+        reviewer: str | None = None,
+        decision_comment: str | None = None,
+        result: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE tool_approval_checkpoints
+                SET status = ?,
+                    reviewer = COALESCE(?, reviewer),
+                    decision_comment = COALESCE(?, decision_comment),
+                    result_json = COALESCE(?, result_json),
+                    updated_at = ?
+                WHERE checkpoint_id = ?
+                """,
+                (
+                    status,
+                    reviewer,
+                    decision_comment,
+                    json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    now,
+                    checkpoint_id,
+                ),
+            )
+            self._conn.commit()
+        return self.get_tool_checkpoint(checkpoint_id)
+
+    def list_tool_checkpoints(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if tenant_id is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM tool_approval_checkpoints WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT ?",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM tool_approval_checkpoints ORDER BY updated_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        out = []
+        for r in rows:
+            item = self._row_to_checkpoint(r)
+            item.pop("loop_messages", None)  # 列表接口不暴露大消息栈
+            out.append(item)
+        return out
+
+    def upsert_runtime_mcp_server(
+        self,
+        *,
+        server_id: str,
+        name: str,
+        url: str,
+        transport: str = "streamable-http",
+        owner_scope: str = "user",
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        default_risk_level: str = "read",
+        encrypted_headers: str = "",
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO runtime_mcp_servers (
+                    server_id, name, url, transport, owner_scope, tenant_id, owner_user_id,
+                    default_risk_level, encrypted_headers, enabled, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(server_id) DO UPDATE SET
+                    name = excluded.name,
+                    url = excluded.url,
+                    default_risk_level = excluded.default_risk_level,
+                    encrypted_headers = CASE WHEN excluded.encrypted_headers != ''
+                                             THEN excluded.encrypted_headers ELSE runtime_mcp_servers.encrypted_headers END,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    server_id,
+                    name,
+                    url,
+                    transport,
+                    owner_scope,
+                    tenant_id,
+                    owner_user_id,
+                    default_risk_level,
+                    encrypted_headers,
+                    1 if enabled else 0,
+                    now,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        row = self.get_runtime_mcp_server(server_id) or {}
+        row.pop("encrypted_headers", None)
+        return row
+
+    def get_runtime_mcp_server(self, server_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM runtime_mcp_servers WHERE server_id = ?",
+                (server_id,),
+            ).fetchone()
+        if not r:
+            return None
+        return {
+            "server_id": r["server_id"],
+            "name": r["name"],
+            "url": r["url"],
+            "transport": r["transport"],
+            "owner_scope": r["owner_scope"],
+            "tenant_id": r["tenant_id"],
+            "owner_user_id": r["owner_user_id"],
+            "default_risk_level": r["default_risk_level"],
+            "encrypted_headers": r["encrypted_headers"],
+            "has_auth_headers": bool(r["encrypted_headers"]),
+            "enabled": bool(r["enabled"]),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def list_runtime_mcp_servers(
+        self,
+        *,
+        tenant_id: str = "default",
+        user_id: str | None = None,
+        include_all_tenant: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            if include_all_tenant or user_id is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM runtime_mcp_servers WHERE tenant_id = ? ORDER BY created_at DESC",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM runtime_mcp_servers
+                    WHERE tenant_id = ? AND (owner_scope = 'tenant' OR owner_user_id = ?)
+                    ORDER BY created_at DESC
+                    """,
+                    (tenant_id, user_id),
+                ).fetchall()
+        return [
+            {
+                "server_id": r["server_id"],
+                "name": r["name"],
+                "url": r["url"],
+                "transport": r["transport"],
+                "owner_scope": r["owner_scope"],
+                "tenant_id": r["tenant_id"],
+                "owner_user_id": r["owner_user_id"],
+                "default_risk_level": r["default_risk_level"],
+                "has_auth_headers": bool(r["encrypted_headers"]),
+                "enabled": bool(r["enabled"]),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def delete_runtime_mcp_server(
+        self,
+        server_id: str,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str | None = None,
+        is_admin: bool = False,
+    ) -> bool:
+        with self._lock:
+            if is_admin:
+                cur = self._conn.execute(
+                    "DELETE FROM runtime_mcp_servers WHERE server_id = ? AND tenant_id = ?",
+                    (server_id, tenant_id),
+                )
+            else:
+                cur = self._conn.execute(
+                    "DELETE FROM runtime_mcp_servers WHERE server_id = ? AND tenant_id = ? AND owner_user_id = ?",
+                    (server_id, tenant_id, owner_user_id or ""),
+                )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def save_message_feedback(
+        self,
+        *,
+        tenant_id: str,
+        user_id: str,
+        session_id: str,
+        message_id: str,
+        rating: int,
+        reason: str = "",
+        model_name: str = "",
+        plugins: list[str] | None = None,
+    ) -> dict[str, Any]:
+        fid = f"fb_{uuid.uuid4().hex[:10]}"
+        now = datetime.now(UTC).isoformat()
+        clamped = 1 if rating >= 0 else -1
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO message_feedback (
+                    feedback_id, tenant_id, user_id, session_id, message_id,
+                    rating, reason, model_name, plugins_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fid,
+                    tenant_id,
+                    user_id,
+                    session_id,
+                    str(message_id),
+                    clamped,
+                    reason[:400],
+                    model_name,
+                    json.dumps(plugins or [], ensure_ascii=False),
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return {"feedback_id": fid, "rating": clamped, "created_at": now}
+
+    def get_feedback_summary(self, tenant_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if tenant_id:
+                rows = self._conn.execute(
+                    "SELECT rating FROM message_feedback WHERE tenant_id = ?",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute("SELECT rating FROM message_feedback").fetchall()
+        pos = sum(1 for r in rows if int(r["rating"]) > 0)
+        neg = sum(1 for r in rows if int(r["rating"]) < 0)
+        tot = pos + neg
+        return {
+            "positive": pos,
+            "negative": neg,
+            "total": tot,
+            "satisfaction_pct": round(pos / tot * 100.0, 1) if tot else 100.0,
+        }
+
     def get_ops_overview_stats(self) -> dict[str, Any]:
         """汇总只读可观测性监控后台所需的全链路聚合指标。"""
         with self._lock:
@@ -841,6 +1764,9 @@ class TraceAndMemoryStore:
             approvals = self._conn.execute(
                 "SELECT status, COUNT(*) AS cnt FROM approval_tickets GROUP BY status"
             ).fetchall()
+            tool_ckpts = self._conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM tool_approval_checkpoints GROUP BY status"
+            ).fetchall()
             incidents = self._conn.execute(
                 "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records"
             ).fetchone()
@@ -848,6 +1774,8 @@ class TraceAndMemoryStore:
                 "SELECT status, COUNT(*) AS cnt FROM ingest_jobs GROUP BY status"
             ).fetchall()
             sess_cnt = self._conn.execute("SELECT COUNT(*) AS cnt FROM chat_sessions").fetchone()
+            users_cnt = self._conn.execute("SELECT COUNT(*) AS cnt FROM users WHERE is_active = 1").fetchone()
+            mcp_cnt = self._conn.execute("SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = 1").fetchone()
 
         total_req = len(traces)
         cache_hits = sum(1 for r in traces if r["cache_hit"])
@@ -856,6 +1784,9 @@ class TraceAndMemoryStore:
         lats = sorted(float(r["latency_ms"]) for r in traces)
         p95_ms = round(lats[int(0.95 * (len(lats) - 1))], 2) if lats else 0.0
         avg_ms = round(sum(lats) / len(lats), 2) if lats else 0.0
+        appr_map: dict[str, int] = {r["status"]: int(r["cnt"]) for r in approvals}
+        for r in tool_ckpts:
+            appr_map[r["status"]] = appr_map.get(r["status"], 0) + int(r["cnt"])
 
         return {
             "total_requests": total_req,
@@ -866,10 +1797,13 @@ class TraceAndMemoryStore:
             "avg_latency_ms": avg_ms,
             "p95_latency_ms": p95_ms,
             "total_tokens": sum(int(r["total_tokens"] or 0) for r in traces),
-            "approvals_by_status": {r["status"]: int(r["cnt"]) for r in approvals},
+            "approvals_by_status": appr_map,
             "incidents_count": int(incidents["cnt"] or 0) if incidents else 0,
             "incidents_raw_events": int(incidents["raw_sum"] or 0) if incidents else 0,
             "incidents_avg_noise_reduction_pct": round(float(incidents["avg_nr"] or 0.0), 2) if incidents else 0.0,
             "ingest_jobs_by_status": {r["status"]: int(r["cnt"]) for r in ingests},
             "active_sessions": int(sess_cnt["cnt"] or 0) if sess_cnt else 0,
+            "active_users": int(users_cnt["cnt"] or 0) if users_cnt else 0,
+            "runtime_mcp_count": int(mcp_cnt["cnt"] or 0) if mcp_cnt else 0,
+            "feedback": self.get_feedback_summary(),
         }

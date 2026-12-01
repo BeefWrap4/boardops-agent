@@ -105,6 +105,26 @@ if _PROM_AVAILABLE:
         "Total parallel multi-agent fan-out orchestrations triggered",
         ["mode"],
     )
+    LLM_FALLBACK_TOTAL = Counter(
+        "boardops_llm_fallback_total",
+        "Total automatic LLM fallback transitions on primary provider errors",
+        ["from_model", "to_model"],
+    )
+    FINOPS_TOKENS_TOTAL = Counter(
+        "boardops_finops_tokens_total",
+        "Total tokens accounted per tenant and model for FinOps quota monitoring",
+        ["tenant_id", "model", "direction"],
+    )
+    PROMPT_INJECTION_WARNINGS_TOTAL = Counter(
+        "boardops_prompt_injection_warnings_total",
+        "Total indirect prompt injection signatures flagged on external tool outputs",
+        ["source"],
+    )
+    TOOL_EXECUTIONS_TOTAL = Counter(
+        "boardops_tool_executions_total",
+        "Total universal harness tool executions by plugin, tool, and status",
+        ["plugin", "tool", "status"],
+    )
 
 
 def init_telemetry(
@@ -255,3 +275,26 @@ def record_plugin_execution(plugin: str, skill: str = "default") -> None:
 def record_multi_agent_fanout(mode: str) -> None:
     if _PROM_AVAILABLE:
         MULTI_AGENT_FANOUTS_TOTAL.labels(mode=mode).inc()
+
+
+def record_llm_fallback(from_model: str, to_model: str) -> None:
+    if _PROM_AVAILABLE:
+        LLM_FALLBACK_TOTAL.labels(from_model=from_model, to_model=to_model).inc()
+
+
+def record_finops_tokens(tenant_id: str, model: str, input_tokens: int, output_tokens: int) -> None:
+    if _PROM_AVAILABLE:
+        if input_tokens > 0:
+            FINOPS_TOKENS_TOTAL.labels(tenant_id=tenant_id, model=model, direction="input").inc(input_tokens)
+        if output_tokens > 0:
+            FINOPS_TOKENS_TOTAL.labels(tenant_id=tenant_id, model=model, direction="output").inc(output_tokens)
+
+
+def record_prompt_injection_warning(source: str) -> None:
+    if _PROM_AVAILABLE:
+        PROMPT_INJECTION_WARNINGS_TOTAL.labels(source=source).inc()
+
+
+def record_tool_execution(plugin: str, tool: str, status: str) -> None:
+    if _PROM_AVAILABLE:
+        TOOL_EXECUTIONS_TOTAL.labels(plugin=plugin, tool=tool, status=status).inc()

@@ -1,0 +1,185 @@
+"""统一工具注册与延迟发现总线（ToolHub）：聚合内置原语、领域插件适配器与动态外部 MCP 工具。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from boardops.auth.models import Principal, RiskLevel
+from boardops.auth.rbac import can_use_plugin
+from boardops.harness.mcp_hub import MCPHub, slugify_server_name
+from boardops.ops.telemetry import record_tool_execution
+
+ToolHandler = Callable[[dict[str, Any], dict[str, Any]], Any]
+
+
+class ToolDescriptor(BaseModel):
+    """跨内置原语、插件适配器与远程 MCP Server 的统一工具描述契约。"""
+
+    full_name: str
+    plugin: str
+    short_name: str
+    description: str
+    input_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    risk_level: RiskLevel = "read"
+    trust_boundary: Literal["internal", "external"] = "internal"
+    defer_load: bool = False
+    ui_renderer: str | None = None
+    source_kind: Literal["builtin", "local_adapter", "mcp_http", "mcp_stdio"] = "local_adapter"
+    server_id: str | None = None
+
+    def to_openai_tool(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.full_name,
+                "description": self.description,
+                "parameters": self.input_schema,
+            },
+        }
+
+
+class ToolHub:
+    """微内核统一工具总线：负责工具注册、RBAC 可见性过滤、延迟发现与统一调用派发。"""
+
+    DEFER_THRESHOLD = 20
+
+    def __init__(self, mcp_hub: MCPHub | None = None) -> None:
+        self.mcp_hub = mcp_hub
+        self._descriptors: dict[str, ToolDescriptor] = {}
+        self._handlers: dict[str, ToolHandler] = {}
+
+    def register(self, descriptor: ToolDescriptor, handler: ToolHandler) -> None:
+        """注册单个内置原语或插件工具处理器。"""
+        self._descriptors[descriptor.full_name] = descriptor
+        self._handlers[descriptor.full_name] = handler
+
+    def get(self, full_name: str) -> ToolDescriptor | None:
+        return self._descriptors.get(full_name)
+
+    def list_visible_tools(
+        self,
+        *,
+        principal: Principal,
+        enabled_plugins: set[str],
+        plugin_access_modes: dict[str, str],
+        store: Any | None = None,
+    ) -> list[ToolDescriptor]:
+        """收集当前主体 RBAC 许可且在会话中启用的全部工具（含已持久化的外部 MCP 动态工具）。"""
+        visible: list[ToolDescriptor] = []
+        for desc in self._descriptors.values():
+            if desc.plugin == "builtin":
+                visible.append(desc)
+                continue
+            if desc.plugin not in enabled_plugins:
+                continue
+            access_mode = plugin_access_modes.get(desc.plugin, "read-only")
+            if not can_use_plugin(principal, desc.plugin, access_mode):
+                continue
+            visible.append(desc)
+
+        # 动态挂载当前租户/用户可见的外部 Runtime MCP 工具
+        if self.mcp_hub is not None and store is not None:
+            servers = store.list_runtime_mcp_servers(
+                tenant_id=principal.tenant_id,
+                user_id=principal.user_id,
+            )
+            for srv in servers:
+                if not srv.get("enabled"):
+                    continue
+                plugin_id = f"mcp-{slugify_server_name(srv['name'])}"
+                if enabled_plugins and plugin_id not in enabled_plugins and srv["server_id"] not in enabled_plugins:
+                    # 外部已启用 MCP 默认对授权用户开放，除非显式关闭
+                    pass
+                raw_tools = self.mcp_hub.list_tools_for_runtime_server(srv["server_id"])
+                for rt in raw_tools:
+                    short = str(rt.get("name") or "").strip()
+                    if not short:
+                        continue
+                    fname = f"{plugin_id}__{short}"
+                    risk_val = str(srv.get("default_risk_level") or "read")
+                    risk: RiskLevel = (
+                        risk_val if risk_val in ("read", "write", "destructive") else "read"  # type: ignore[assignment]
+                    )
+                    visible.append(
+                        ToolDescriptor(
+                            full_name=fname,
+                            plugin=plugin_id,
+                            short_name=short,
+                            description=f"[External MCP: {srv['name']}] {rt.get('description') or short}",
+                            input_schema=dict(rt.get("inputSchema") or {"type": "object", "properties": {}}),
+                            risk_level=risk,
+                            trust_boundary="external",
+                            defer_load=len(raw_tools) > 8,
+                            source_kind="mcp_http",
+                            server_id=srv["server_id"],
+                        )
+                    )
+
+        visible.sort(key=lambda d: d.full_name)
+        return visible
+
+    def select_prompt_tools(
+        self,
+        visible_tools: list[ToolDescriptor],
+        *,
+        activated_deferred: set[str] | None = None,
+    ) -> tuple[list[ToolDescriptor], list[ToolDescriptor]]:
+        """按延迟加载策略拆分为 (立即暴露给 LLM 的工具, 被隐藏待 search_tools 激活的工具)。"""
+        activated = activated_deferred or set()
+        force_defer = len(visible_tools) > self.DEFER_THRESHOLD
+        immediate: list[ToolDescriptor] = []
+        deferred: list[ToolDescriptor] = []
+        for desc in visible_tools:
+            if desc.plugin == "builtin" or desc.full_name in activated:
+                immediate.append(desc)
+            elif desc.defer_load or (force_defer and len(immediate) >= self.DEFER_THRESHOLD):
+                deferred.append(desc)
+            else:
+                immediate.append(desc)
+        return immediate, deferred
+
+    def resolve_descriptor(
+        self,
+        full_name: str,
+        visible_tools: list[ToolDescriptor],
+    ) -> ToolDescriptor | None:
+        for d in visible_tools:
+            if d.full_name == full_name or d.short_name == full_name:
+                return d
+        return self._descriptors.get(full_name)
+
+    def invoke(
+        self,
+        descriptor: ToolDescriptor,
+        arguments: dict[str, Any],
+        context: dict[str, Any],
+    ) -> Any:
+        """统一执行入口：内置/本地适配器走注册处理器，外部 MCP 走 MCPHub 加密凭据透传调用。"""
+        try:
+            if descriptor.source_kind == "mcp_http" and descriptor.server_id:
+                if self.mcp_hub is None:
+                    raise RuntimeError("MCPHub not configured")
+                principal: Principal = context["principal"]
+                res = self.mcp_hub.invoke_runtime_server_tool(
+                    descriptor.server_id,
+                    descriptor.short_name,
+                    arguments,
+                    tenant_id=principal.tenant_id,
+                    user_id=principal.user_id,
+                )
+                record_tool_execution(descriptor.plugin, descriptor.short_name, "ok")
+                return res
+
+            handler = self._handlers.get(descriptor.full_name)
+            if handler is None:
+                record_tool_execution(descriptor.plugin, descriptor.short_name, "not_found")
+                raise ValueError(f"Tool handler not registered: {descriptor.full_name}")
+            res = handler(arguments, context)
+            record_tool_execution(descriptor.plugin, descriptor.short_name, "ok")
+            return res
+        except Exception:
+            record_tool_execution(descriptor.plugin, descriptor.short_name, "error")
+            raise

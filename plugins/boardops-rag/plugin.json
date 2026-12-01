@@ -1,7 +1,7 @@
 {
   "name": "boardops-rag",
   "displayName": "BoardOps Hardware Knowledge & Vision (RAG)",
-  "version": "3.1.0",
+  "version": "4.0.0",
   "category": "knowledge",
   "accessMode": "read-only",
   "description": "只读硬件多源知识库混合检索（Qdrant 原生 Dense+Sparse+Chunk 级 ACL）与示波器波形/原理图多模态理解插件。",
@@ -28,6 +28,25 @@
     {
       "command": "/diagram",
       "description": "调用多模态模型解析示波器波形截图或内置芯片手册时序图（如 LMK04828 P.25 SPI 时序）"
+    }
+  ],
+  "composerSlots": [
+    {
+      "type": "image_upload",
+      "label": "🖼️ 图纸/波形"
+    },
+    {
+      "type": "preset_picker",
+      "endpoint": "/multimodal/presets",
+      "placeholder": "📐 预置时序图..."
+    }
+  ],
+  "starterPrompts": [
+    {
+      "icon": "📘",
+      "title": "芯片寄存器手册多源检索",
+      "subtitle": "boardops-rag · 5D 隔离缓存 + Chunk 级 ACL",
+      "prompt": "LMK04828 的 0x182 寄存器各位域定义是什么？如果读出 0x05 代表什么异常？"
     }
   ]
 }

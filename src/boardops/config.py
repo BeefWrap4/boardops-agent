@@ -73,6 +73,22 @@ class Settings(BaseSettings):
     upload_staging_dir: Path = Path("./.local_data/uploads")
     distributed_rate_limit_per_min: int = 120
 
+    # ==================== v4.0 通用微内核 Harness + 企业级 IAM/RBAC + FinOps 加固配置 ====================
+    auth_mode: Literal["required", "demo_impersonate"] = "demo_impersonate"
+    jwt_secret: str = "boardops-v4-dev-jwt-secret-change-in-prod"
+    jwt_expire_hours: int = 24
+    secret_encryption_key: str = "boardops-v4-dev-envelope-key-32b"
+    allow_stdio_mcp: bool = False
+    llm_fallback_chain: str = ""  # 逗号分隔主备链，如 "gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo"
+    default_tenant_daily_tokens: int = 500_000
+    default_user_daily_tokens: int = 120_000
+    agent_max_steps: int = 8
+    agent_max_tool_calls: int = 12
+    agent_max_turn_tokens: int = 32_000
+    workspace_sandbox_dir: Path = Path("./.local_data/workspaces")
+    oidc_issuer_url: str = ""
+    siem_webhook_url: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

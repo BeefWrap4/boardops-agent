@@ -1,0 +1,39 @@
+{
+  "name": "core-workspace-sandbox",
+  "displayName": "Core Workspace & Python Calc Sandbox",
+  "version": "4.0.0",
+  "category": "universal",
+  "accessMode": "read-write-guarded",
+  "description": "零硬件耦合的通用多用户隔离工作区文件读写与受限 AST 白名单 Python 数据计算沙箱（文件写入强制触发对话内 HITL 审批卡）。",
+  "recommends": [],
+  "rules": [
+    "rules/sandbox-safety.md"
+  ],
+  "skills": [
+    "skills/data-analysis-report/SKILL.md"
+  ],
+  "hooksConfig": "hooks.json",
+  "readTools": [
+    "list_workspace_files",
+    "read_workspace_file",
+    "run_python_calc"
+  ],
+  "writeTools": [
+    "write_workspace_file"
+  ],
+  "slashCommands": [
+    {
+      "command": "/sandbox",
+      "description": "使用通用计算与隔离工作区沙箱（例：/sandbox 计算 [12,18,25,31,44] 均值方差并写入 report.md）"
+    }
+  ],
+  "composerSlots": [],
+  "starterPrompts": [
+    {
+      "icon": "🧮",
+      "title": "通用数据分析计算 + 对话内写文件审批",
+      "subtitle": "core-workspace-sandbox · AST 沙箱 + 跨插件通用审批",
+      "prompt": "请使用 Python 沙箱计算样本 [12.4, 15.8, 14.9, 19.2, 16.5] 的均值、中位数和标准差，并将分析报告写入工作区文件 stats_report.md。"
+    }
+  ]
+}

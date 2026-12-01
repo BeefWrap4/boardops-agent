@@ -439,6 +439,34 @@
   - 本地 13 容器分布式实机全链路验证通过（5D 缓存命中 `0.21 ms`、多轮指代继承解码、对话内审批跨副本回读 `PLL_LOCKED`、双子代理并发会诊、`/compact` 压缩 `266` 字硬件锚点）；
   - 通过无头 Edge Playwright 实机捕获高清截图并由只读视觉子代理审查，修复 4 项真实渲染细节（Tailwind `teal` 调色板覆盖、转义后 `blockquote` 正则、Rules/Hooks 徽章防碰撞、Chart.js 4 柱折双轴 `order` 图层遮挡及 inline SVG favicon 消除控制台 404），最终两张截图（`docs/screenshots/01_v31_bright_chat_harness.png` 与 `docs/screenshots/02_v31_bright_telemetry_admin.png`）均以 **0 Console Errors / 0 Page Errors / Visual QA PASS** 验收通过。
 
+---
+
+## 里程碑 14：v4.0 通用微内核插件化 Agent Harness、企业级 IAM/五维 RBAC/PG 16 RLS 与生产硬化（`v4.0.0` · 2026-12-01）
+
+将 `v3.1` 绑定硬件双插件的垂直 Harness 全面重构为**零业务硬编码的通用微内核插件化 Agent Harness**，并补齐面向真实企业多用户部署的**双模真鉴权、五维 RBAC、PostgreSQL 16 内核级 Row-Level Security、FinOps 配额熔断、模型 Fallback 容灾、跨副本级联 Cancel、外源间接提示词注入隔离与动态外部 MCP 热接入**，同时严格保持**运行态审批 100% 留在对话内、后台 `/admin` 零代审批按钮**的架构治理红线。
+
+### 1. 通用微内核与多插件生态解耦（M1–M4）
+- **零领域硬编码微内核（`src/boardops/harness/`）**：
+  - `ToolHub` 与 `MCPHub`（`tool_hub.py` / `mcp_hub.py`）：统一聚合内置零插件原语、4 大本地声明式插件与运行时动态挂接的远程 Streamable HTTP MCP Server；对远程 MCP 强制实施 DNS/私有网段 SSRF 拦截、AES-256-GCM 鉴权头加密存储、TTL 工具目录缓存与 Fail-Open 故障隔离；当总工具数超过阈值（`20`）时自动启用延迟加载（`builtin__search_tools`）；
+  - `UniversalAgentLoop`（`loop.py`）与统一多后端 Function Calling（`llm/client.py`）：兼容本地 Ollama/vLLM OpenAI `tools` 协议与云端 Gemini Interactions API `tools=[{"type": "function", ...}]`，支持 KV-Cache 确定性排序与模型自动 Fallback 容灾链；直接对话时由大模型自主判断是否调用工具（普通闲聊零工具开销），同时支持 `/use <plugin>` 与插件声明的 `/commands`（`/diagnose`、`/rag`、`/decode`、`/web`、`/sandbox`、`/multi`、`/compact`）显式路由；
+  - **5 大零插件内置原语（`builtins.py`）**：`builtin__load_skill`（按需渐进披露 Skill）、`builtin__search_tools`、`builtin__memory_search` / `builtin__memory_save`（租户+用户双隔离个人长期记忆）、`builtin__spawn_subagent`（强制子代理权限衰减 `attenuate_principal_for_subagent`，严禁越权写操作）与 `builtin__update_plan`；
+  - **新增 2 大通用标准插件 + 硬件适配器彻底外移（`src/boardops/plugins_builtin/`）**：新增 `plugins/core-web-research/`（只读安全联网研究与文档归纳）与 `plugins/core-workspace-sandbox/`（AST 白名单隔离 Python 计算 + 路径防越狱工作区文件读写），硬件领域代码全部收敛至 `plugins_builtin/boardops_adapters.py`，由自动化红线单测 `test_microkernel_zero_domain_hardcoding_redline` 永久锁死微内核零业务硬编码；
+  - **防间接提示词注入与通用对话内 HITL 审批（`hooks.py`）**：外源/检索类工具输出自动包裹 `<untrusted_tool_output trust="external">` 并扫描越权诱导指令（命中时触发污点标记 `tainted=True`，强制把同轮后续写操作全部升级为对话内人工审批卡 `ckpt_*`），通过 `POST /chat/sessions/{id}/approve` 经服务端 JWT 验签幂等恢复。
+
+### 2. 企业级多用户 IAM、五维 RBAC、PG 16 内核级 RLS 与生产硬化（M0 + M2）
+- **双模真鉴权与五维 RBAC（`src/boardops/auth/`）**：支持生产强鉴权（`AUTH_MODE=required`：PBKDF2-HMAC-SHA256 密码哈希 + HS256 JWT + `bops_live_*` Scoped API Key）与演示换签模式（`AUTH_MODE=demo_impersonate`，预置 `admin` / `oncall_lead` / `rf_eng` / `guest_user` 4 账号，均经服务端真签发与验签，伪造请求头无效）；严格校验租户、插件、工具、知识库 Chunk 级密级与后台路由五维权限；
+- **真实 PostgreSQL 16 内核级 Row-Level Security（`ops/pg_store.py`）**：初始化非特权数据库角色 `boardops_app`（`NOSUPERUSER NOBYPASSRLS`），对 `chat_sessions` / `chat_messages` / `user_memories` / `tool_approval_checkpoints` / `runtime_mcp_servers` / `message_feedback` 6 张表启用 `ENABLE/FORCE ROW LEVEL SECURITY`，通过 `tenant_scoped_connection` 注入 `SET LOCAL ROLE boardops_app` 与 `app.tenant_id / app.user_id / app.role` 会话变量。**13 容器实机核验**：以 `guest` 上下文对 `chat_sessions` 执行无 `WHERE` 裸 `SELECT` 仅返回本人 1 条会话，跨用户/跨租户泄漏 **`0`** 条；
+- **FinOps 配额、跨副本级联 Cancel 与企业扩展槽位**：实现租户/用户日度 Token 预算（`FinOpsQuotaManager`，KV-Cache 复用 Token 按 25% 折算计费）与单轮步数/工具调用熔断；实现基于 Redis Pub/Sub 的跨副本 `CancellationRegistry`（前端一键 `⏹ 停止`）；同步预留 `IdentityProvider`（`OIDCIdentityProvider`）、`SandboxExecutor` 与 `AuditSink`（`WebhookSIEMAuditSink`）抽象扩展接口。
+
+### 3. Bright Studio v4.0 双界面升级、全量回归与 Visual QA 实机验收（M5–M6）
+- **前台 `/` 与后台 `/admin` 升级**：
+  - `/` 升级为通用多插件工作台：顶部栏集成服务端真 JWT 身份切换与个人 API Key 弹窗；左侧栏按 RBAC 动态展示 4 大内置插件 + `+ 外部 MCP` 热接入弹窗；输入框根据启用插件动态渲染附件槽位、Starter Chips、Slash 补全菜单、`⏹ 停止` 按钮与 `👍/👎` 反馈；右侧检视器新增 FinOps 日配额条、三层上下文预算与防间接注入状态；
+  - `/admin` 在保持**零运行态审批/执行按钮**的前提下，新增 `FinOps 租户日预算` KPI、`PG RLS FORCE ON` 状态标识与仅对 `platform_admin` 开放的 `👤 用户与 RBAC（静态 IAM）` 标签页（支持新建用户、调整角色/配额与只读查看不可变 IAM 审计日志）；`guest` 访问 `/ops/overview` 与 `/iam/users` 均返回 `403`。
+- **端到端验证与 Visual QA**：
+  - 全量单测 **`46/46 PASS`**（含微内核零硬编码红线、双模 JWT/API Key、五维 RBAC、子代理权限衰减、AST 沙箱越狱防护、间接注入污点升级、MCP SSRF 拦截与 FinOps 熔断）+ `ruff check` 零告警 + `DEMO_MODE=true` 无外部依赖冒烟通过；
+  - 13 容器分布式实机 Playwright 捕获两张高清截图（`docs/screenshots/01_v40_bright_universal_chat.png` 与 `docs/screenshots/02_v40_bright_admin_telemetry_iam.png`），经只读视觉子代理像素级复核：修复上下文预算字段映射、顶栏下拉防截断、Chart 4 徽章防换行与全页截图 `sticky` 导航归位后，实现 **0 Console Errors / 0 Page Errors / 双图 Visual QA PASS**，同步发版 `v4.0.0` 并更新部署至 Google Cloud Run 线上托管演示。
+
+
 
 
 

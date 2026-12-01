@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BoardOps-Agent v3.1 · 对话式硬件诊断与知识库工作台</title>
+  <title>BoardOps-Agent v4.0 · 通用微内核插件化对话工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563EB'/%3E%3Cstop offset='1' stop-color='%230D9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='Inter,sans-serif' font-size='13' font-weight='700'%3EBO%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -49,6 +49,16 @@
       padding: 0.1rem 0.35rem;
       border-radius: 0.3rem;
     }
+    .prose-msg pre {
+      background: #0F172A;
+      color: #E2E8F0;
+      padding: 0.75rem 0.9rem;
+      border-radius: 0.65rem;
+      overflow-x: auto;
+      font-size: 0.78rem;
+      margin: 0.5rem 0;
+    }
+    .prose-msg pre code { background: transparent; color: inherit; padding: 0; }
     .prose-msg blockquote {
       border-left: 3px solid #2563EB;
       background: #EFF6FF;
@@ -64,30 +74,30 @@
 </head>
 <body class="font-sans antialiased flex flex-col overflow-hidden">
 
-  <!-- ==================== 顶部极简导航栏（Stitch Bright Studio） ==================== -->
-  <header class="h-14 shrink-0 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 z-20">
-    <div class="flex items-center gap-3 min-w-0">
-      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm shadow-sm">
+  <!-- ==================== 顶部极简导航栏（Stitch Bright Studio v4.0） ==================== -->
+  <header class="h-14 shrink-0 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-2.5 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm shadow-sm shrink-0">
         BO
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 shrink-0">
         <span class="font-semibold text-slate-900 tracking-tight text-[15px]">BoardOps-Agent</span>
-        <span class="px-1.5 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded-md">v3.1</span>
+        <span class="px-1.5 py-0.5 text-[11px] font-mono font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded-md">v4.0</span>
       </div>
 
-      <!-- 前台对话 vs 只读监控后台 一键切换 -->
-      <nav class="ml-3 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs font-medium">
-        <a href="/" class="px-3 py-1 rounded-md bg-white text-slate-900 shadow-sm flex items-center gap-1.5">
+      <!-- 前台对话 vs 监控与静态 IAM 后台 一键切换 -->
+      <nav class="ml-2 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs font-medium shrink-0">
+        <a href="/" class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm flex items-center gap-1.5">
           <span>💬</span><span>对话工作台</span>
         </a>
-        <a href="/admin" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
-          <span>📊</span><span>只读监控后台</span>
+        <a id="nav-admin-link" href="/admin" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
+          <span>📊</span><span>监控与 IAM 后台</span>
         </a>
       </nav>
     </div>
 
-    <!-- 右侧核心控制项：模型选择 / 权限身份切换 / 5D缓存开关 / 检视器 -->
-    <div class="flex items-center gap-2.5">
+    <!-- 右侧核心控制项：模型选择 / 服务端真实 JWT 身份切换 / 个人 API Key / 5D 缓存 / 检视器 -->
+    <div class="flex items-center gap-2 min-w-0">
       <!-- 模型选择器 -->
       <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
         <span class="text-[11px] text-slate-500 font-medium hidden md:inline">模型</span>
@@ -96,33 +106,36 @@
         </select>
       </div>
 
-      <!-- 权限与 ACL 身份切换器 -->
+      <!-- 服务端真实 JWT 身份切换器（演示换签 / 生产登录态） -->
       <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
-        <span class="text-[11px] text-slate-500 font-medium hidden lg:inline">身份权限</span>
-        <select id="acl-picker" class="bg-transparent text-xs font-medium text-slate-800 focus:outline-none cursor-pointer">
-          <option value="oncall|2|oncall_admin" selected>🛡️ 值班专家 · L2 可审批写</option>
-          <option value="rf_hw|2|viewer">🔧 射频研发 · L2 机密只读</option>
-          <option value="guest|0|viewer">👤 外部访客 · L0 公开只读</option>
+        <span id="jwt-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="已通过服务端 JWT 验签"></span>
+        <select id="identity-picker" onchange="onIdentitySwitch(this.value)" class="bg-transparent text-xs font-medium text-slate-800 focus:outline-none max-w-[250px] cursor-pointer">
+          <option value="oncall_lead">🛡️ 值班专家 · L2</option>
         </select>
       </div>
 
+      <!-- 个人 API Key 管理按钮 -->
+      <button id="apikey-btn" onclick="openApiKeyModal()" class="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition" title="管理本人 Scoped API Key">
+        <span>🔑</span><span>Keys</span>
+      </button>
+
       <!-- 5D 缓存复用开关 -->
-      <label class="hidden xl:flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 cursor-pointer select-none">
+      <label class="hidden xl:flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 cursor-pointer select-none shrink-0">
         <input id="cache-toggle" type="checkbox" checked class="accent-blue-600 rounded" />
-        <span>⚡ 5D 缓存</span>
+        <span>⚡ 缓存</span>
       </label>
 
       <!-- 右侧 Harness 检视器开关 -->
-      <button id="toggle-inspector-btn" onclick="toggleInspector()" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 transition" title="展开/收起右侧 Harness 上下文与 KV Cache 检视器">
+      <button id="toggle-inspector-btn" onclick="toggleInspector()" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 transition shrink-0" title="展开/收起右侧 Harness 检视器">
         <span>🧭</span><span class="hidden sm:inline">检视器</span>
       </button>
     </div>
   </header>
 
-  <!-- ==================== 三栏主体（左：会话与插件 | 中：对话流 | 右：检视器） ==================== -->
+  <!-- ==================== 三栏主体（左：会话与插件生态 | 中：对话流 | 右：检视器） ==================== -->
   <div class="flex-1 flex min-h-0 overflow-hidden">
 
-    <!-- 左栏：多轮会话管理 + 标准双插件热开关 -->
+    <!-- 左栏：多用户隔离会话列表 + 通用/领域插件生态 + 外部 MCP 热接入 -->
     <aside class="w-64 lg:w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col min-h-0">
       <div class="p-3 border-b border-slate-100">
         <button onclick="startNewSession()" class="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium shadow-sm flex items-center justify-center gap-2 transition">
@@ -130,130 +143,89 @@
         </button>
       </div>
 
-      <!-- 历史多轮会话列表 -->
-      <div class="flex-1 overflow-y-auto scroll-thin px-2.5 py-2.5">
+      <!-- 历史多轮会话列表（按当前 JWT 用户强隔离） -->
+      <div class="flex-1 overflow-y-auto scroll-thin px-2.5 py-2.5 min-h-[120px]">
         <div class="flex items-center justify-between px-1.5 mb-1.5">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">多轮历史会话</span>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">本人历史会话</span>
           <span id="session-count-badge" class="text-[11px] font-mono text-slate-400">0</span>
         </div>
         <div id="session-list" class="space-y-1"></div>
       </div>
 
-      <!-- 标准双插件热插拔控制区 -->
-      <div class="border-t border-slate-200 p-3 bg-slate-50/70">
+      <!-- 标准插件热插拔 + 外部 MCP 动态接入区 -->
+      <div class="border-t border-slate-200 p-3 bg-slate-50/70 max-h-[54%] overflow-y-auto scroll-thin">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">已安装标准插件</span>
-          <span class="text-[10px] font-mono text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">热插拔生效</span>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">插件与外部 MCP</span>
+          <button id="add-mcp-btn" onclick="openMcpModal()" class="text-[10px] font-mono font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded transition">
+            ＋ 外部 MCP
+          </button>
         </div>
-        <div id="plugin-list" class="space-y-2"></div>
+        <div id="plugin-list" class="space-y-1.5"></div>
+        <div id="runtime-mcp-list" class="mt-2 space-y-1.5"></div>
 
-        <!-- 快捷 Slash 指令 -->
+        <!-- 动态快捷 Slash 指令 -->
         <div class="mt-3 pt-2.5 border-t border-slate-200/80">
-          <div class="text-[11px] font-medium text-slate-400 mb-1.5">快捷指令</div>
-          <div class="flex flex-wrap gap-1">
-            <button onclick="insertSlash('/diagnose spi_bus_lockout 并申请解锁修复')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/diagnose</button>
-            <button onclick="insertSlash('/rag ')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/rag</button>
-            <button onclick="insertSlash('/decode TI_LMK04828_PLL_STATUS 0x01')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/decode</button>
-            <button onclick="insertSlash('/multi 排查 dual_fault_out_of_order_pwr_first 并结合 ECN 与历史复盘分析')" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">/multi</button>
-            <button onclick="runCompact()" class="px-2 py-0.5 text-[11px] font-mono bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-700 border border-slate-200 rounded-md transition">/compact</button>
-          </div>
+          <div class="text-[11px] font-medium text-slate-400 mb-1.5">快捷指令（支持 /use 指明插件）</div>
+          <div id="slash-chip-bar" class="flex flex-wrap gap-1"></div>
         </div>
       </div>
     </aside>
 
     <!-- 中栏：统一清爽多轮对话流 -->
     <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas relative">
-      <!-- 对话滚动流 -->
       <div id="chat-scroll" class="flex-1 overflow-y-auto scroll-thin px-4 sm:px-8 py-6">
         <div id="chat-thread" class="max-w-[820px] mx-auto space-y-5">
-          <!-- 初始欢迎页（开始对话后自动隐藏） -->
-          <div id="welcome-view" class="pt-6 pb-4">
-            <div class="text-center mb-7">
+          <!-- 动态欢迎页（按当前已启插件动态生成起步卡片） -->
+          <div id="welcome-view" class="pt-5 pb-4">
+            <div class="text-center mb-6">
               <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-xs text-xs text-slate-600 mb-3">
                 <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span id="welcome-status-text">分布式云原生 Harness 就绪 · 双标准插件已挂载</span>
+                <span id="welcome-status-text">通用微内核插件化 Harness 就绪 · JWT 真鉴权已开启</span>
               </div>
-              <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">今天需要排查哪块单板或查阅哪颗芯片？</h1>
+              <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">今天需要完成什么任务？</h1>
               <p class="text-sm text-slate-500 mt-2">
-                直接用自然语言提问、粘贴十六进制寄存器、上传示波器波形，或触发对话内高危写审批与多 Agent 联合会诊。
+                直接对话由模型自主判断是否调用插件；也支持用 <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">/use 插件名</code> 或插件指令精确指派。
               </p>
             </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button onclick="sendStarter('帮我排查 spi_bus_lockout 场景，如果确认是 SPI 写保护锁问题，请申请解锁修复。')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
-                <div class="flex items-center justify-between mb-1.5">
-                  <span class="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">诊断 + 对话内审批</span>
-                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">HITL →</span>
-                </div>
-                <div class="text-sm font-semibold text-slate-800">排查 LMK04828 SPI 写保护锁并申请解锁</div>
-                <p class="text-xs text-slate-500 mt-1">自动走告警去噪 → MCP 位域解码 → Verifier 4/4 → 弹出对话内审批卡片</p>
-              </button>
-
-              <button onclick="sendStarter('LMK04828 的 0x182 寄存器有哪些关键位域？')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
-                <div class="flex items-center justify-between mb-1.5">
-                  <span class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">多源 RAG + 5D 缓存</span>
-                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">Qdrant V3 →</span>
-                </div>
-                <div class="text-sm font-semibold text-slate-800">检索 LMK04828 0x182 寄存器位域定义</div>
-                <p class="text-xs text-slate-500 mt-1">Qdrant 原生 Dense+Sparse(IDF) 混合检索 + 页码溯源，二次提问秒级命中 5D 缓存</p>
-              </button>
-
-              <button onclick="sendStarter('/multi 排查 dual_fault_out_of_order_pwr_first 并发双故障，并结合 2026 ECN 与历史复盘给出排查建议。')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
-                <div class="flex items-center justify-between mb-1.5">
-                  <span class="text-xs font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">轻量多 Agent 并行</span>
-                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">Fan-Out →</span>
-                </div>
-                <div class="text-sm font-semibold text-slate-800">并行双子代理会诊：乱序双故障 + ECN 调研</div>
-                <p class="text-xs text-slate-500 mt-1">并发拉起隔离上下文 rag-researcher 与 hw-triage-agent，协同汇总不污染主窗口</p>
-              </button>
-
-              <button onclick="sendStarter('2026 年硬件勘误 ECN_2026_Hardware_Errata 中关于 Rev.B 整改的具体内容是什么？')" class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
-                <div class="flex items-center justify-between mb-1.5">
-                  <span class="text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-md">Chunk 级 ACL 隔离</span>
-                  <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">L0 vs L2 →</span>
-                </div>
-                <div class="text-sm font-semibold text-slate-800">测试机密 ECN 勘误检索（切 guest 验证 0 泄漏）</div>
-                <p class="text-xs text-slate-500 mt-1">在顶栏切换 L0 外部访客 vs L2 研发专家，实时体验检索前置密级隔离</p>
-              </button>
-            </div>
+            <div id="starter-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
           </div>
         </div>
       </div>
 
-      <!-- 底部悬浮输入框（类似 Claude / Antigravity） -->
+      <!-- 底部悬浮输入框（按插件动态挂载扩展控件 + 停止生成按钮） -->
       <div class="shrink-0 px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas to-transparent">
         <div class="max-w-[820px] mx-auto relative">
-          <!-- 附件 / 预设图预览条 -->
           <div id="composer-attachments" class="hidden mb-2 flex items-center gap-2 flex-wrap"></div>
-
-          <!-- Slash 指令浮层 -->
-          <div id="slash-menu" class="hidden absolute bottom-full left-0 mb-2 w-80 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30"></div>
+          <div id="slash-menu" class="hidden absolute bottom-full left-0 mb-2 w-96 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 max-h-64 overflow-y-auto scroll-thin"></div>
 
           <div class="bg-white border border-slate-200 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 rounded-2xl shadow-sm transition">
-            <textarea id="chat-input" rows="2" placeholder="输入硬件问题、粘贴十六进制值，或键入 / 唤起快捷指令（Enter 发送，Shift+Enter 换行）..." class="w-full px-4 pt-3 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-40"></textarea>
+            <textarea id="chat-input" rows="2" placeholder="直接提问，或输入 /use <插件名> 与 /快捷指令（Enter 发送，Shift+Enter 换行）..." class="w-full px-4 pt-3 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-40"></textarea>
 
             <div class="px-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <input id="image-file-input" type="file" accept="image/*" class="hidden" onchange="onImageSelected(event)" />
-                <button onclick="document.getElementById('image-file-input').click()" class="px-2.5 py-1 rounded-lg text-xs text-slate-600 hover:bg-slate-100 flex items-center gap-1 transition" title="上传示波器波形或原理图">
+                <button id="slot-image-btn" onclick="document.getElementById('image-file-input').click()" class="hidden px-2.5 py-1 rounded-lg text-xs text-slate-600 hover:bg-slate-100 flex items-center gap-1 transition" title="上传示波器波形或图纸">
                   <span>📎</span><span>传图</span>
                 </button>
 
-                <select id="preset-diagram-picker" onchange="onPresetDiagramPick(this)" class="px-2 py-1 rounded-lg text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer max-w-[140px]">
+                <select id="preset-diagram-picker" onchange="onPresetDiagramPick(this)" class="hidden px-2 py-1 rounded-lg text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer max-w-[140px]">
                   <option value="">📐 内置时序图…</option>
                 </select>
 
-                <select id="scenario-picker" onchange="onScenarioPick(this)" class="px-2 py-1 rounded-lg text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer max-w-[155px]">
+                <select id="scenario-picker" onchange="onScenarioPick(this)" class="hidden px-2 py-1 rounded-lg text-xs text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer max-w-[155px]">
                   <option value="">🎛️ 注入故障场景…</option>
                 </select>
 
                 <button onclick="runCompact()" class="px-2 py-1 rounded-lg text-xs text-slate-600 hover:bg-amber-50 hover:text-amber-700 transition" title="压缩当前多轮对话历史，释放上下文预算">
-                  🗜️ 压缩上下文
+                  🗜️ /compact
                 </button>
               </div>
 
               <div class="flex items-center gap-2">
                 <span id="composer-hint" class="text-[11px] font-mono text-slate-400 hidden sm:inline">KV Prefix Ready</span>
+                <button id="stop-btn" onclick="cancelCurrentRun()" class="hidden px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1 transition">
+                  <span>⏹</span><span>停止</span>
+                </button>
                 <button id="send-btn" onclick="sendCurrentMessage()" class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition">
                   <span>发送</span><span>↵</span>
                 </button>
@@ -264,15 +236,15 @@
       </div>
     </main>
 
-    <!-- 右栏：可收起的 Harness 上下文、KV Cache 与插件约束实时检视器 -->
-    <aside id="inspector-rail" class="w-72 shrink-0 bg-white border-l border-slate-200 hidden xl:flex flex-col min-h-0 overflow-y-auto scroll-thin p-3.5 space-y-4">
+    <!-- 右栏：实时 Harness 上下文、FinOps 配额、KV-Cache 前缀与策略检视器 -->
+    <aside id="inspector-rail" class="w-72 shrink-0 bg-white border-l border-slate-200 hidden xl:flex flex-col min-h-0 overflow-y-auto scroll-thin p-3 space-y-2.5">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold text-slate-800 flex items-center gap-1.5"><span>🧭</span><span>Harness 运行态检视</span></span>
+        <span class="text-xs font-bold text-slate-800">Harness 实时检视器</span>
         <span id="insp-instance-pill" class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">api-local</span>
       </div>
 
-      <!-- 上下文窗口预算条 -->
-      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+      <!-- 3 层上下文窗口预算 -->
+      <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
         <div class="flex items-center justify-between text-xs">
           <span class="font-semibold text-slate-700">上下文窗口预算</span>
           <span id="ctx-pct" class="font-mono font-semibold text-blue-600">0%</span>
@@ -293,8 +265,23 @@
         </div>
       </section>
 
+      <!-- FinOps 日配额与当前主体验签态 -->
+      <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-semibold text-slate-700">FinOps 配额 & 验签</span>
+          <span id="insp-role-badge" class="text-[10px] font-mono bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded">oncall_admin</span>
+        </div>
+        <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+          <div id="quota-bar" class="bg-emerald-500 h-full transition-all" style="width: 2%"></div>
+        </div>
+        <div class="flex justify-between text-[10px] font-mono text-slate-500">
+          <span id="quota-used-text">今日已用 0 tok</span>
+          <span id="quota-limit-text">限额 120k</span>
+        </div>
+      </section>
+
       <!-- KV Cache 稳定前缀遥测 -->
-      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+      <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
         <div class="flex items-center justify-between text-xs">
           <span class="font-semibold text-slate-700">KV Cache 稳定前缀</span>
           <span class="text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">字节不可变</span>
@@ -303,32 +290,122 @@
           <div class="flex justify-between"><span>Prefix Hash</span><code id="kv-hash" class="font-mono text-blue-700">--</code></div>
           <div class="flex justify-between"><span>KB Version</span><code id="kv-kbv" class="font-mono text-slate-800">v1</code></div>
           <div class="flex justify-between"><span>Cached Tokens</span><code id="kv-cached" class="font-mono text-emerald-700">0</code></div>
-          <div class="flex justify-between"><span>多轮安全缓存</span><span id="kv-cache-mode" class="text-emerald-700 font-medium">5D 隔离已启用</span></div>
+          <div class="flex justify-between"><span>防间接注入</span><span class="text-emerald-700 font-medium">外源边界隔离 ON</span></div>
         </div>
       </section>
 
-      <!-- 当前生效 Rules / Skills / Hooks -->
-      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+      <!-- 当前生效 Rules / Hooks -->
+      <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
         <div class="text-xs font-semibold text-slate-700">生效约束（Rules & Hooks）</div>
-        <div id="insp-constraints" class="space-y-1.5 text-[11px]"></div>
+        <div id="insp-constraints" class="space-y-1 text-[11px]"></div>
       </section>
 
       <!-- 按需加载 Skills -->
-      <section class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+      <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
         <div class="text-xs font-semibold text-slate-700">渐进披露 Skills</div>
         <div id="insp-skills" class="flex flex-wrap gap-1 text-[11px] text-slate-500">
-          <span>尚未命中特定技能（仅注入索引目录）</span>
+          <span>模型按需通过 load_skill 读取</span>
         </div>
       </section>
     </aside>
   </div>
 
+  <!-- ==================== 弹窗 1：接入外部 MCP Server ==================== -->
+  <div id="mcp-modal" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 space-y-3.5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">🔌 热接入外部 MCP Server（Streamable HTTP）</h3>
+        <button onclick="closeMcpModal()" class="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+      </div>
+      <p class="text-xs text-slate-500">服务端将先做 SSRF 防护校验并探测 <code class="font-mono">tools/list</code>，鉴权头使用 AES-256-GCM 信封加密落盘。</p>
+      <div class="space-y-2.5 text-xs">
+        <div>
+          <label class="block text-slate-600 font-medium mb-1">名称</label>
+          <input id="mcp-name" type="text" placeholder="例如：github-ops 或 docs-mcp" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-blue-400" />
+        </div>
+        <div>
+          <label class="block text-slate-600 font-medium mb-1">Endpoint URL</label>
+          <input id="mcp-url" type="url" placeholder="https://example.com/mcp" class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-blue-400" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-slate-600 font-medium mb-1">作用域</label>
+            <select id="mcp-scope" class="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white">
+              <option value="user">个人独享（防越权代理）</option>
+              <option value="tenant">租户共享（仅管理员）</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-600 font-medium mb-1">默认风险等级</label>
+            <select id="mcp-risk" class="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white">
+              <option value="read">read（只读直通）</option>
+              <option value="write">write（强制对话内审批）</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-slate-600 font-medium mb-1">可选 Bearer Token（AES-GCM 加密存储）</label>
+          <input id="mcp-token" type="password" placeholder="可选，留空表示无需认证头" class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-blue-400" />
+        </div>
+        <div id="mcp-modal-msg" class="text-xs"></div>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button onclick="closeMcpModal()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">取消</button>
+        <button onclick="submitConnectMcp()" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">探测并接入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 2：个人 Scoped API Key 管理 ==================== -->
+  <div id="apikey-modal" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-3.5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">🔑 个人 Scoped API Key 管理</h3>
+        <button onclick="closeApiKeyModal()" class="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+      </div>
+      <div class="flex gap-2">
+        <input id="new-apikey-name" type="text" placeholder="Key 名称（如 ci-script）" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs" />
+        <select id="new-apikey-scope" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white">
+          <option value="read">只读（chat,rag,tools:read）</option>
+          <option value="write">读写受控（含 tools:write）</option>
+        </select>
+        <button onclick="createApiKey()" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">签发</button>
+      </div>
+      <div id="new-apikey-banner" class="hidden p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-mono break-all"></div>
+      <div id="apikey-list" class="max-h-56 overflow-y-auto scroll-thin divide-y divide-slate-100 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 3：生产强登录框（AUTH_MODE=required） ==================== -->
+  <div id="login-modal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-6 space-y-4">
+      <div class="text-center">
+        <div class="w-10 h-10 mx-auto rounded-xl bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm mb-2">BO</div>
+        <h3 class="text-base font-bold text-slate-900">登录 BoardOps-Agent v4.0</h3>
+        <p class="text-xs text-slate-500 mt-0.5">当前集群已开启生产强鉴权（AUTH_MODE=required）</p>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <input id="login-user" type="text" placeholder="用户名（如 admin / oncall_lead）" class="w-full px-3 py-2 rounded-lg border border-slate-200" />
+        <input id="login-pass" type="password" placeholder="密码" class="w-full px-3 py-2 rounded-lg border border-slate-200" />
+        <div id="login-err" class="text-rose-600 text-xs"></div>
+        <button onclick="submitLogin()" class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">登录并签发 JWT</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const STATE = {
+      token: localStorage.getItem('boardops_jwt') || '',
+      authMode: 'demo_impersonate',
+      principal: null,
+      policy: null,
+      demoAccounts: [],
       sessionId: null,
+      activeRunId: null,
       sessions: [],
       plugins: [],
-      enabledPlugins: ['boardops-rag', 'boardops-diagnostics'],
+      runtimeMcps: [],
+      enabledPlugins: [],
       scenarios: [],
       presets: [],
       pendingImageBase64: null,
@@ -338,13 +415,9 @@
       streaming: false,
     };
 
-    const SLASH_ITEMS = [
-      { cmd: '/diagnose spi_bus_lockout 并申请解锁修复', desc: '单板故障诊断 + 对话内高危写审批' },
-      { cmd: '/rag LMK04828 0x182 位域定义是什么？', desc: '多源知识库检索（支持 5D 缓存与 ACL）' },
-      { cmd: '/decode TI_LMK04828_PLL_STATUS 0x01', desc: '确定性十六进制寄存器位域精确解码' },
-      { cmd: '/multi 排查 dual_fault_out_of_order_pwr_first 并结合 ECN 分析', desc: '并发双子代理会诊（隔离上下文）' },
-      { cmd: '/compact', desc: '一键压缩当前多轮历史为精炼上下文锚点' },
-    ];
+    function authHeaders() {
+      return STATE.token ? { 'Authorization': 'Bearer ' + STATE.token } : {};
+    }
 
     function esc(str) {
       return String(str ?? '')
@@ -354,8 +427,25 @@
         .replace(/"/g, '&quot;');
     }
 
+    function copyCodeBlock(btn) {
+      const pre = btn.closest('.code-wrap')?.querySelector('pre code');
+      if (!pre) return;
+      navigator.clipboard?.writeText(pre.textContent || '');
+      const old = btn.textContent;
+      btn.textContent = '已复制 ✓';
+      setTimeout(() => { btn.textContent = old; }, 1200);
+    }
+
     function renderMarkdown(md) {
-      let s = esc(md || '');
+      const codeBlocks = [];
+      let raw = String(md || '');
+      raw = raw.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, body) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push({ lang: lang || 'text', body });
+        return `@@CODEBLOCK_${idx}@@`;
+      });
+
+      let s = esc(raw);
       s = s.replace(/^### (.+)$/gm, '<h3>$1</h3>');
       s = s.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
       s = s.replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>');
@@ -375,36 +465,32 @@
         } else {
           if (inUl) { out.push('</ul>'); inUl = false; }
           if (inOl) { out.push('</ol>'); inOl = false; }
-          if (ln.startsWith('<h3>') || ln.startsWith('<blockquote>') || ln.startsWith('<p ')) {
-            out.push(ln);
-          } else if (ln.trim()) {
-            out.push('<p>' + ln + '</p>');
-          }
+          if (ln.trim()) out.push(ln.startsWith('<h3') || ln.startsWith('<blockquote') || ln.startsWith('@@CODEBLOCK_') ? ln : `<p>${ln}</p>`);
         }
       }
       if (inUl) out.push('</ul>');
       if (inOl) out.push('</ol>');
-      return out.join('');
-    }
-
-    function getAclHeaders() {
-      const val = document.getElementById('acl-picker').value;
-      const [dept, clearance, role] = val.split('|');
-      return {
-        'X-Tenant-Id': 'boardops-default',
-        'X-User-Dept': dept,
-        'X-Security-Clearance': clearance,
-        'X-User-Role': role,
-      };
+      let html = out.join('\n');
+      html = html.replace(/@@CODEBLOCK_(\d+)@@/g, (_, i) => {
+        const cb = codeBlocks[Number(i)];
+        return `
+          <div class="code-wrap relative my-2">
+            <div class="flex items-center justify-between px-3 py-1 bg-slate-800 text-slate-300 text-[10px] font-mono rounded-t-lg">
+              <span>${esc(cb.lang)}</span>
+              <button onclick="copyCodeBlock(this)" class="hover:text-white transition">复制代码</button>
+            </div>
+            <pre class="!mt-0 !rounded-t-none"><code>${esc(cb.body)}</code></pre>
+          </div>
+        `;
+      });
+      return html;
     }
 
     function getSelectedModel() {
-      const raw = document.getElementById('model-picker').value || 'local|boardops-qwen3-8b:v2-dpo';
+      const raw = document.getElementById('model-picker').value || '';
       const idx = raw.indexOf('|');
-      return {
-        provider: raw.slice(0, idx),
-        model: raw.slice(idx + 1),
-      };
+      if (idx === -1) return { provider: 'local', model: raw };
+      return { provider: raw.slice(0, idx), model: raw.slice(idx + 1) };
     }
 
     function toggleInspector() {
@@ -413,25 +499,163 @@
       el.classList.toggle('flex');
     }
 
+    async function ensureAuthenticated() {
+      let r = await fetch('/auth/me', { headers: authHeaders() });
+      if (r.status === 401) {
+        const boot = await fetch('/auth/demo-bootstrap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'oncall_lead' }),
+        });
+        if (boot.ok) {
+          const data = await boot.json();
+          STATE.token = data.token || '';
+          localStorage.setItem('boardops_jwt', STATE.token);
+          applyAuthState(data);
+          return true;
+        }
+        document.getElementById('login-modal').classList.remove('hidden');
+        return false;
+      }
+      const me = await r.json();
+      if (!STATE.token && me.auth_mode === 'demo_impersonate') {
+        const sw = await fetch('/auth/demo-switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: me.principal?.username || 'oncall_lead' }),
+        });
+        if (sw.ok) {
+          const data = await sw.json();
+          STATE.token = data.token || '';
+          localStorage.setItem('boardops_jwt', STATE.token);
+          applyAuthState(data);
+          return true;
+        }
+      }
+      applyAuthState(me);
+      return true;
+    }
+
+    function applyAuthState(data) {
+      STATE.authMode = data.auth_mode || 'demo_impersonate';
+      STATE.principal = data.principal || null;
+      STATE.policy = data.policy || null;
+      STATE.demoAccounts = data.demo_accounts || [];
+
+      const picker = document.getElementById('identity-picker');
+      picker.innerHTML = '';
+      if (STATE.demoAccounts.length) {
+        for (const acc of STATE.demoAccounts) {
+          const opt = document.createElement('option');
+          opt.value = acc.username;
+          opt.textContent = acc.label;
+          if (STATE.principal && acc.username === STATE.principal.username) opt.selected = true;
+          picker.appendChild(opt);
+        }
+        picker.disabled = false;
+      } else if (STATE.principal) {
+        const opt = document.createElement('option');
+        opt.value = STATE.principal.username;
+        opt.textContent = `${STATE.principal.display_name} (${STATE.principal.role})`;
+        picker.appendChild(opt);
+        picker.disabled = true;
+      }
+
+      const role = STATE.principal?.role || 'guest';
+      document.getElementById('insp-role-badge').textContent = role;
+      document.getElementById('apikey-btn').classList.toggle('hidden', role === 'guest');
+      document.getElementById('add-mcp-btn').classList.toggle('hidden', !(STATE.policy?.allow_external_mcp_user));
+      const adminLink = document.getElementById('nav-admin-link');
+      if (adminLink) {
+        adminLink.classList.toggle('opacity-50', !(STATE.policy?.allow_admin_observability));
+      }
+      if (data.quota) updateQuotaInspector(data.quota);
+    }
+
+    function updateQuotaInspector(q) {
+      const used = Number(q.user_used || 0);
+      const lim = Number(q.user_limit || 120000);
+      const pct = Math.min(100, Math.round((used / Math.max(1, lim)) * 100));
+      document.getElementById('quota-bar').style.width = `${Math.max(2, pct)}%`;
+      document.getElementById('quota-used-text').textContent = `今日已用 ${used.toLocaleString()} tok`;
+      document.getElementById('quota-limit-text').textContent = `限额 ${Math.round(lim / 1000)}k`;
+    }
+
+    async function onIdentitySwitch(username) {
+      const resp = await fetch('/auth/demo-switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      STATE.token = data.token || '';
+      localStorage.setItem('boardops_jwt', STATE.token);
+      applyAuthState(data);
+      startNewSession();
+      await reloadPluginsAndSessions();
+    }
+
+    async function submitLogin() {
+      const username = document.getElementById('login-user').value.trim();
+      const password = document.getElementById('login-pass').value;
+      const errEl = document.getElementById('login-err');
+      errEl.textContent = '';
+      const resp = await fetch('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        errEl.textContent = data.detail || '登录失败';
+        return;
+      }
+      STATE.token = data.token || '';
+      localStorage.setItem('boardops_jwt', STATE.token);
+      document.getElementById('login-modal').classList.add('hidden');
+      applyAuthState(data);
+      await bootstrapAfterAuth();
+    }
+
+    async function reloadPluginsAndSessions() {
+      const [pluginsRes, sessRes] = await Promise.all([
+        fetch('/plugins', { headers: authHeaders() }).then(r => r.json()).catch(() => ({ plugins: [], default_enabled: [], runtime_mcp_servers: [] })),
+        fetch('/chat/sessions', { headers: authHeaders() }).then(r => r.json()).catch(() => []),
+      ]);
+      STATE.plugins = pluginsRes.plugins || [];
+      STATE.runtimeMcps = pluginsRes.runtime_mcp_servers || [];
+      STATE.enabledPlugins = [...(pluginsRes.default_enabled || STATE.plugins.filter(p => p.permitted !== false).map(p => p.name))];
+      STATE.sessions = Array.isArray(sessRes) ? sessRes : [];
+      renderPlugins();
+      renderRuntimeMcps();
+      renderInspectorConstraints();
+      renderDynamicComposerSlots();
+      renderDynamicStartersAndSlash();
+      renderSessionList();
+    }
+
     async function bootstrap() {
-      const [healthRes, modelsRes, pluginsRes, scenRes, presetRes, sessRes] = await Promise.all([
+      const authed = await ensureAuthenticated();
+      if (!authed) return;
+      await bootstrapAfterAuth();
+    }
+
+    async function bootstrapAfterAuth() {
+      const [healthRes, modelsRes, scenRes, presetRes] = await Promise.all([
         fetch('/health').then(r => r.json()).catch(() => ({})),
         fetch('/models').then(r => r.json()).catch(() => ({ models: [] })),
-        fetch('/plugins').then(r => r.json()).catch(() => ({ plugins: [], default_enabled: [] })),
         fetch('/sim/scenarios').then(r => r.json()).catch(() => []),
         fetch('/multimodal/presets').then(r => r.json()).catch(() => []),
-        fetch('/chat/sessions').then(r => r.json()).catch(() => []),
       ]);
 
-      // 顶部状态与检视器元信息
       document.getElementById('insp-instance-pill').textContent = healthRes.instance_id || 'api-local';
       document.getElementById('kv-kbv').textContent = 'v' + (healthRes.kb_version || 1);
       const modeDesc = healthRes.demo_mode
-        ? 'Cloud Run 托管演示模式 · 双标准插件已挂载'
-        : `分布式云原生 Harness 就绪（${healthRes.instance_id || 'local'} · Qdrant V3=${healthRes.native_hybrid ? 'ON' : 'V2'} · PG=${healthRes.pg_enabled ? 'ON' : 'SQLite'}）`;
+        ? 'Cloud Run v4.0 通用微内核 Harness · JWT 真鉴权 + 多插件按需触发'
+        : `分布式云原生 v4.0 微内核 Harness（${healthRes.instance_id || 'local'} · PG RLS + 通用插件生态）`;
       document.getElementById('welcome-status-text').textContent = modeDesc;
 
-      // 填充可选模型下拉器
       const mp = document.getElementById('model-picker');
       mp.innerHTML = '';
       const defKey = `${modelsRes.default_provider || 'local'}|${modelsRes.default_model || ''}`;
@@ -444,15 +668,9 @@
         mp.appendChild(opt);
       }
 
-      // 填充双标准插件开关
-      STATE.plugins = pluginsRes.plugins || [];
-      STATE.enabledPlugins = [...(pluginsRes.default_enabled || STATE.plugins.map(p => p.name))];
-      renderPlugins();
-      renderInspectorConstraints();
-
-      // 填充内置场景与时序图快捷选择器
       STATE.scenarios = Array.isArray(scenRes) ? scenRes : [];
       const sp = document.getElementById('scenario-picker');
+      sp.innerHTML = '<option value="">🎛️ 注入故障场景…</option>';
       for (const sc of STATE.scenarios.slice(0, 12)) {
         const o = document.createElement('option');
         o.value = sc.scenario_id;
@@ -461,6 +679,7 @@
       }
       STATE.presets = Array.isArray(presetRes) ? presetRes : [];
       const dp = document.getElementById('preset-diagram-picker');
+      dp.innerHTML = '<option value="">📐 内置时序图…</option>';
       for (const pr of STATE.presets) {
         const o = document.createElement('option');
         o.value = pr.preset_id;
@@ -468,41 +687,59 @@
         dp.appendChild(o);
       }
 
-      // 渲染历史会话
-      STATE.sessions = Array.isArray(sessRes) ? sessRes : [];
-      renderSessionList();
+      await reloadPluginsAndSessions();
     }
 
     function renderPlugins() {
       const box = document.getElementById('plugin-list');
       box.innerHTML = '';
       for (const p of STATE.plugins) {
-        const checked = STATE.enabledPlugins.includes(p.name);
+        const permitted = p.permitted !== false;
+        const checked = permitted && STATE.enabledPlugins.includes(p.name);
         const isRO = p.access_mode === 'read-only';
-        const badgeCls = isRO
-          ? 'bg-blue-50 text-blue-700 border-blue-200'
-          : 'bg-amber-50 text-amber-700 border-amber-200';
-        const badgeText = isRO ? '只读' : '受控读写';
+        const isUniv = p.category === 'universal';
+        const badgeCls = !permitted
+          ? 'bg-slate-100 text-slate-500 border-slate-200'
+          : (isRO ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-amber-50 text-amber-700 border-amber-200');
+        const badgeText = !permitted ? '权限受限' : (isUniv ? (isRO ? '通用·只读' : '通用·读写') : (isRO ? '领域·只读' : '领域·读写'));
         const card = document.createElement('label');
-        card.className = `block p-2.5 rounded-xl border cursor-pointer transition ${
-          checked ? 'bg-white border-slate-200 shadow-2xs' : 'bg-slate-100/60 border-slate-200/60 opacity-65'
+        card.className = `block p-2 rounded-xl border transition ${
+          !permitted ? 'bg-slate-100/80 border-slate-200/70 opacity-60 cursor-not-allowed'
+          : (checked ? 'bg-white border-slate-200 shadow-2xs cursor-pointer' : 'bg-slate-100/60 border-slate-200/60 opacity-65 cursor-pointer')
         }`;
         card.innerHTML = `
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
                 <span class="text-xs font-mono font-semibold text-slate-800 truncate">${esc(p.name)}</span>
-                <span class="text-[10px] px-1.5 py-0.2 border rounded ${badgeCls}">${badgeText}</span>
+                <span class="text-[9px] px-1.5 py-0.2 border rounded shrink-0 ${badgeCls}">${badgeText}</span>
               </div>
-              <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-1.5">
-                <span>${p.skills.length} Skills</span>·<span>${p.rules.length} Rules</span>·<span>${p.hooks.length} Hooks</span>
+              <div class="text-[10px] text-slate-500 mt-0.5 flex flex-wrap gap-1">
+                <span>${(p.skills || []).length} Skills</span>·<span>${(p.rules || []).length} Rules</span>·<span>${(p.hooks || []).length} Hooks</span>
               </div>
             </div>
-            <input type="checkbox" ${checked ? 'checked' : ''} onchange="togglePlugin('${esc(p.name)}', this.checked)" class="mt-0.5 accent-blue-600 h-4 w-4 rounded cursor-pointer" />
+            <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} onchange="togglePlugin('${esc(p.name)}', this.checked)" class="mt-0.5 accent-blue-600 h-3.5 w-3.5 rounded cursor-pointer" />
           </div>
         `;
         box.appendChild(card);
       }
+    }
+
+    function renderRuntimeMcps() {
+      const box = document.getElementById('runtime-mcp-list');
+      if (!STATE.runtimeMcps.length) {
+        box.innerHTML = '';
+        return;
+      }
+      box.innerHTML = STATE.runtimeMcps.map(srv => `
+        <div class="p-2 rounded-xl bg-white border border-teal-200/90 flex items-center justify-between gap-2 text-xs">
+          <div class="min-w-0">
+            <div class="font-mono font-semibold text-teal-800 truncate">🔌 ${esc(srv.name)}</div>
+            <div class="text-[10px] text-slate-400 truncate">${esc(srv.owner_scope)} · ${esc(srv.default_risk_level)}</div>
+          </div>
+          <button onclick="disconnectRuntimeMcp('${esc(srv.server_id)}')" class="text-[10px] text-rose-600 hover:underline shrink-0">断开</button>
+        </div>
+      `).join('');
     }
 
     function togglePlugin(name, on) {
@@ -510,21 +747,85 @@
       if (!on) STATE.enabledPlugins = STATE.enabledPlugins.filter(x => x !== name);
       renderPlugins();
       renderInspectorConstraints();
+      renderDynamicComposerSlots();
+      renderDynamicStartersAndSlash();
+    }
+
+    function renderDynamicComposerSlots() {
+      const activeSpecs = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
+      const slotTypes = new Set();
+      for (const p of activeSpecs) {
+        for (const sl of (p.composer_slots || [])) slotTypes.add(sl.type);
+      }
+      document.getElementById('slot-image-btn').classList.toggle('hidden', !slotTypes.has('image_upload'));
+      document.getElementById('preset-diagram-picker').classList.toggle('hidden', !slotTypes.has('preset_picker'));
+      document.getElementById('scenario-picker').classList.toggle('hidden', !slotTypes.has('scenario_picker'));
+    }
+
+    function getDynamicSlashItems() {
+      const items = [];
+      const activeSpecs = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
+      for (const p of activeSpecs) {
+        items.push({ cmd: `/use ${p.name} `, desc: `显式指明使用 ${p.display_name}` });
+        for (const sc of (p.slash_commands || [])) {
+          items.push({ cmd: `${sc.command} `, desc: sc.description });
+        }
+      }
+      items.push({ cmd: '/compact', desc: '一键压缩当前多轮历史为精炼上下文锚点' });
+      return items;
+    }
+
+    function renderDynamicStartersAndSlash() {
+      const activeSpecs = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
+      // 快捷 Slash 芯片条
+      const chipBar = document.getElementById('slash-chip-bar');
+      const chips = [];
+      for (const p of activeSpecs) {
+        for (const sc of (p.slash_commands || [])) {
+          chips.push(`<button onclick="insertSlash('${esc(sc.command)} ')" class="px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">${esc(sc.command)}</button>`);
+        }
+      }
+      chips.push(`<button onclick="insertSlash('/use ')" class="px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-teal-50 text-slate-600 hover:text-teal-700 border border-slate-200 rounded-md transition">/use</button>`);
+      chips.push(`<button onclick="runCompact()" class="px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-700 border border-slate-200 rounded-md transition">/compact</button>`);
+      chipBar.innerHTML = chips.join('');
+
+      // 欢迎页动态起步卡片
+      const grid = document.getElementById('starter-grid');
+      const starters = [];
+      for (const p of activeSpecs) {
+        for (const st of (p.starter_prompts || [])) starters.push({ ...st, plugin: p.name });
+      }
+      if (!starters.length) {
+        starters.push(
+          { icon: '💬', title: '纯净通用工程问答（0 插件模式）', subtitle: '微内核直接推理 · 支持多轮记忆与代码高亮', prompt: '请用简洁架构对比表说明微内核 Agent Harness 与传统硬编码工作流的区别。', plugin: 'builtin' },
+          { icon: '🧠', title: '跨会话长期记忆沉淀与召回', subtitle: 'builtin__memory_save · 按租户与用户 PG RLS 隔离', prompt: '请帮我记住：我习惯所有技术汇报都使用「结论先行 + Markdown 表格」格式。', plugin: 'builtin' }
+        );
+      }
+      grid.innerHTML = starters.slice(0, 4).map(st => `
+        <button onclick='sendStarter(${JSON.stringify(st.prompt)})' class="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">${esc(st.icon || '⚡')} ${esc(st.plugin)}</span>
+            <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">运行 →</span>
+          </div>
+          <div class="text-sm font-semibold text-slate-800">${esc(st.title)}</div>
+          <p class="text-xs text-slate-500 mt-1">${esc(st.subtitle || '')}</p>
+        </button>
+      `).join('');
     }
 
     function renderInspectorConstraints() {
       const box = document.getElementById('insp-constraints');
       const active = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
       if (!active.length) {
-        box.innerHTML = '<div class="text-amber-600">⚠️ 当前未启用任何领域插件（纯通用模式）</div>';
+        box.innerHTML = '<div class="text-slate-500">当前仅运行微内核内置原语（纯净通用模式）</div>';
         return;
       }
       const items = [];
       for (const p of active) {
-        for (const r of p.rules) {
+        for (const r of (p.rules || [])) {
           items.push(`<div class="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(r.id)}">${esc(r.id)}</span><span class="text-[10px] text-blue-600 shrink-0">Rule</span></div>`);
         }
-        for (const h of p.hooks) {
+        for (const h of (p.hooks || [])) {
           items.push(`<div class="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(h.id)}">${esc(h.id)}</span><span class="text-[10px] text-emerald-700 font-medium shrink-0">${esc(h.event)}</span></div>`);
         }
       }
@@ -535,7 +836,7 @@
       const box = document.getElementById('session-list');
       document.getElementById('session-count-badge').textContent = String(STATE.sessions.length);
       if (!STATE.sessions.length) {
-        box.innerHTML = '<div class="text-xs text-slate-400 px-2 py-3 text-center">暂无历史对话，直接提问即可自动持久化</div>';
+        box.innerHTML = '<div class="text-xs text-slate-400 px-2 py-3 text-center">当前账号暂无历史对话，直接提问即可自动持久化隔离</div>';
         return;
       }
       box.innerHTML = STATE.sessions.map(s => {
@@ -555,7 +856,7 @@
     }
 
     async function refreshSessions() {
-      STATE.sessions = await fetch('/chat/sessions').then(r => r.json()).catch(() => []);
+      STATE.sessions = await fetch('/chat/sessions', { headers: authHeaders() }).then(r => r.json()).catch(() => []);
       renderSessionList();
     }
 
@@ -563,35 +864,31 @@
       STATE.sessionId = null;
       const thread = document.getElementById('chat-thread');
       const welcome = document.getElementById('welcome-view');
-      Array.from(thread.children).forEach(ch => { if (ch.id !== 'welcome-view') ch.remove(); });
-      if (welcome) welcome.classList.remove('hidden');
+      thread.innerHTML = '';
+      welcome.classList.remove('hidden');
+      thread.appendChild(welcome);
       renderSessionList();
-      document.getElementById('chat-input').focus();
     }
 
     async function deleteSession(sid) {
-      await fetch(`/chat/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+      await fetch(`/chat/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE', headers: authHeaders() });
       if (STATE.sessionId === sid) startNewSession();
       await refreshSessions();
     }
 
     async function loadSession(sid) {
-      const data = await fetch(`/chat/sessions/${encodeURIComponent(sid)}/messages`).then(r => r.json());
+      const resp = await fetch(`/chat/sessions/${encodeURIComponent(sid)}/messages`, { headers: authHeaders() });
+      if (!resp.ok) return;
+      const data = await resp.json();
       STATE.sessionId = sid;
-      if (data.session && Array.isArray(data.session.enabled_plugins)) {
-        STATE.enabledPlugins = data.session.enabled_plugins;
-        renderPlugins();
-        renderInspectorConstraints();
-      }
       const thread = document.getElementById('chat-thread');
       const welcome = document.getElementById('welcome-view');
-      if (welcome) welcome.classList.add('hidden');
-      Array.from(thread.children).forEach(ch => { if (ch.id !== 'welcome-view') ch.remove(); });
-
+      welcome.classList.add('hidden');
+      thread.innerHTML = '';
+      thread.appendChild(welcome);
       for (const m of (data.messages || [])) {
-        if (m.role === 'user') {
-          appendUserBubble(m.content, m.blocks || []);
-        } else {
+        if (m.role === 'user') appendUserBubble(m.content, m.blocks || []);
+        else {
           const turn = createAssistantTurn();
           hydrateSavedAssistantTurn(turn, m);
         }
@@ -603,42 +900,46 @@
 
     function updateContextInspector(tel) {
       if (!tel) return;
-      document.getElementById('ctx-pct').textContent = `${tel.utilization_pct || 0}%`;
+      const l = tel.layers || {};
+      const l0 = Number(tel.layer0_stable_prefix_chars ?? l.layer0_stable_prefix_chars ?? 0);
+      const l1 = Number(
+        (tel.layer1_anchor_chars ?? l.layer1_anchor_chars ?? 0) +
+        (tel.layer1_history_chars ?? l.layer1_history_chars ?? 0)
+      );
+      const l2 = Number(tel.layer2_dynamic_chars ?? l.layer2_dynamic_chars ?? 0);
+      const total = Math.max(1, Number(tel.budget_chars || 6400));
+      const pct = Number(tel.utilization_pct ?? tel.usage_pct ?? Math.min(100, Math.round(((l0 + l1 + l2) / total) * 1000) / 10));
+      document.getElementById('ctx-pct').textContent = `${pct}%`;
+      document.getElementById('bar-layer0').style.width = `${Math.min(100, (l0 / total) * 100)}%`;
+      document.getElementById('bar-layer1').style.width = `${Math.min(100, (l1 / total) * 100)}%`;
+      document.getElementById('bar-layer2').style.width = `${Math.min(100, (l2 / total) * 100)}%`;
+      document.getElementById('ctx-l0').textContent = l0;
+      document.getElementById('ctx-l1').textContent = l1;
+      document.getElementById('ctx-l2').textContent = l2;
       document.getElementById('ctx-tokens').textContent = `~${tel.estimated_tokens || 0}`;
-      document.getElementById('ctx-l0').textContent = tel.layer0_stable_prefix_chars || 0;
-      document.getElementById('ctx-l1').textContent = (tel.layer1_anchor_chars || 0) + (tel.layer1_history_chars || 0);
-      document.getElementById('ctx-l2').textContent = tel.layer2_dynamic_chars || 0;
-      const b = Math.max(1, tel.budget_chars || 6400);
-      document.getElementById('bar-layer0').style.width = `${Math.min(100, (tel.layer0_stable_prefix_chars || 0) / b * 100)}%`;
-      document.getElementById('bar-layer1').style.width = `${Math.min(100, ((tel.layer1_anchor_chars || 0) + (tel.layer1_history_chars || 0)) / b * 100)}%`;
-      document.getElementById('bar-layer2').style.width = `${Math.min(100, (tel.layer2_dynamic_chars || 0) / b * 100)}%`;
-      if (tel.stable_prefix_hash) {
-        document.getElementById('kv-hash').textContent = tel.stable_prefix_hash;
-        document.getElementById('composer-hint').textContent = `KV Prefix #${tel.stable_prefix_hash}`;
-      }
-      if (tel.kv_cache) {
-        document.getElementById('kv-cached').textContent = `${tel.kv_cache.cached_tokens || 0} (${tel.kv_cache.hit_ratio_pct || 0}%)`;
-      }
+      const kv = tel.kv_cache || {};
+      const pHash = tel.stable_prefix_hash || kv.stable_prefix_hash;
+      if (pHash) document.getElementById('kv-hash').textContent = pHash;
+      document.getElementById('kv-cached').textContent = `${kv.cached_tokens || 0} (${kv.hit_ratio_pct || 0}%)`;
       const skBox = document.getElementById('insp-skills');
-      const loaded = tel.loaded_skills || [];
-      skBox.innerHTML = loaded.length
-        ? loaded.map(s => `<span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
-        : '<span>按需渐进加载（未展开正文）</span>';
+      const sks = tel.loaded_skills || [];
+      skBox.innerHTML = sks.length
+        ? sks.map(s => `<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
+        : '<span>模型按需通过 load_skill 读取</span>';
     }
 
     function appendUserBubble(text, attachments = []) {
-      const welcome = document.getElementById('welcome-view');
-      if (welcome) welcome.classList.add('hidden');
+      document.getElementById('welcome-view').classList.add('hidden');
       const thread = document.getElementById('chat-thread');
       const wrap = document.createElement('div');
       wrap.className = 'flex justify-end';
-      const attHtml = attachments.map(a =>
-        `<div class="text-[11px] font-mono bg-blue-700/20 text-blue-50 px-2 py-0.5 rounded inline-block mb-1 mr-1">📎 ${esc(a.preset_id || a.name || a.type)}</div>`
+      const attachHtml = (attachments || []).map(a =>
+        `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/30 text-[11px] font-mono">📎 ${esc(a.preset_id || a.name || a.type)}</span>`
       ).join('');
       wrap.innerHTML = `
-        <div class="max-w-[78%] rounded-2xl rounded-tr-sm bg-blue-600 text-white px-4 py-2.5 text-sm shadow-xs leading-relaxed">
-          ${attHtml ? `<div>${attHtml}</div>` : ''}
-          <div class="whitespace-pre-wrap">${esc(text)}</div>
+        <div class="max-w-[82%] bg-blue-600 text-white rounded-2xl rounded-br-md px-4 py-2.5 shadow-xs space-y-1.5">
+          ${attachHtml ? `<div class="flex flex-wrap gap-1">${attachHtml}</div>` : ''}
+          <div class="text-sm whitespace-pre-wrap leading-relaxed">${esc(text)}</div>
         </div>
       `;
       thread.appendChild(wrap);
@@ -646,75 +947,106 @@
     }
 
     function createAssistantTurn() {
+      document.getElementById('welcome-view').classList.add('hidden');
       const thread = document.getElementById('chat-thread');
       const wrap = document.createElement('div');
       wrap.className = 'flex items-start gap-3';
       wrap.innerHTML = `
-        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 shadow-xs">BO</div>
-        <div class="flex-1 min-w-0 bg-white border border-slate-200 rounded-2xl rounded-tl-sm px-4 py-3.5 shadow-2xs space-y-3">
-          <div class="meta-strip flex items-center flex-wrap gap-1.5 text-[11px]"></div>
-          <div class="subagents-box hidden grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
-          <details class="steps-details hidden rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2">
-            <summary class="flex items-center justify-between text-xs font-medium text-slate-600">
-              <span class="steps-summary-label">⚙️ Harness 执行轨迹与 Hook 核验</span>
-              <span class="text-[11px] text-slate-400">点击展开</span>
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 text-white flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 shadow-xs">BO</div>
+        <div class="flex-1 min-w-0 bg-white border border-slate-200 rounded-2xl rounded-tl-md p-4 shadow-2xs space-y-3">
+          <div class="turn-meta flex items-center gap-1.5 flex-wrap text-[11px]"></div>
+          <div class="turn-subagents hidden grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          <details class="turn-steps hidden rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs">
+            <summary class="flex items-center justify-between font-medium text-slate-600 select-none">
+              <span class="turn-steps-label">执行步骤与策略 Hooks（0）</span>
+              <span class="text-[11px] text-slate-400">展开 ▾</span>
             </summary>
-            <div class="steps-list mt-2 space-y-1.5 text-xs"></div>
+            <div class="turn-steps-body mt-2 space-y-1.5 border-t border-slate-200/80 pt-2"></div>
           </details>
-          <div class="reg-table-box hidden space-y-2"></div>
-          <div class="prose-msg text-sm text-slate-800"></div>
-          <div class="cites-box hidden pt-2 border-t border-slate-100 flex flex-wrap gap-1.5"></div>
-          <div class="approval-box hidden"></div>
+          <div class="turn-registers hidden space-y-2"></div>
+          <div class="turn-body prose-msg text-sm text-slate-800"></div>
+          <div class="turn-citations hidden flex flex-wrap gap-1.5 pt-1 border-t border-slate-100"></div>
+          <div class="turn-approval hidden"></div>
+          <div class="turn-feedback hidden flex items-center justify-between pt-2 border-t border-slate-100 text-[11px] text-slate-400">
+            <span>本次回答是否有帮助？</span>
+            <div class="flex items-center gap-1.5">
+              <button class="fb-up px-2 py-0.5 rounded border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition">👍 有帮助</button>
+              <button class="fb-down px-2 py-0.5 rounded border border-slate-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition">👎 待改进</button>
+            </div>
+          </div>
         </div>
       `;
       thread.appendChild(wrap);
       scrollToBottom();
       return {
         root: wrap,
-        meta: wrap.querySelector('.meta-strip'),
-        subagents: wrap.querySelector('.subagents-box'),
-        stepsDetails: wrap.querySelector('.steps-details'),
-        stepsLabel: wrap.querySelector('.steps-summary-label'),
-        stepsList: wrap.querySelector('.steps-list'),
-        regBox: wrap.querySelector('.reg-table-box'),
-        body: wrap.querySelector('.prose-msg'),
-        citesBox: wrap.querySelector('.cites-box'),
-        approvalBox: wrap.querySelector('.approval-box'),
+        meta: wrap.querySelector('.turn-meta'),
+        subagents: wrap.querySelector('.turn-subagents'),
+        stepsDetails: wrap.querySelector('.turn-steps'),
+        stepsLabel: wrap.querySelector('.turn-steps-label'),
+        stepsBody: wrap.querySelector('.turn-steps-body'),
+        regBox: wrap.querySelector('.turn-registers'),
+        body: wrap.querySelector('.turn-body'),
+        citesBox: wrap.querySelector('.turn-citations'),
+        approvalBox: wrap.querySelector('.turn-approval'),
+        feedbackBar: wrap.querySelector('.turn-feedback'),
         stepCount: 0,
         rawText: '',
       };
     }
 
+    function wireFeedbackButtons(turn, sessionId, messageId, modelName) {
+      if (!messageId) return;
+      turn.feedbackBar.classList.remove('hidden');
+      const sendFb = async (rating, btn) => {
+        await fetch('/chat/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({
+            session_id: sessionId || STATE.sessionId || 'unknown',
+            message_id: String(messageId),
+            rating,
+            model_name: modelName || '',
+            plugins: STATE.enabledPlugins,
+          }),
+        });
+        turn.feedbackBar.innerHTML = `<span class="text-emerald-700 font-medium">${rating > 0 ? '👍 已记录正向反馈（进入质量统计）' : '👎 已记录改进反馈（进入评测回流）'}</span>`;
+        void btn;
+      };
+      turn.feedbackBar.querySelector('.fb-up')?.addEventListener('click', e => sendFb(1, e.target));
+      turn.feedbackBar.querySelector('.fb-down')?.addEventListener('click', e => sendFb(-1, e.target));
+    }
+
     function addStepToTurn(turn, html) {
       turn.stepCount += 1;
       turn.stepsDetails.classList.remove('hidden');
-      turn.stepsLabel.textContent = `⚙️ Harness 执行轨迹与确定性 Hooks（${turn.stepCount} 步）`;
+      turn.stepsLabel.textContent = `执行步骤与策略 Hooks（${turn.stepCount}）`;
       const row = document.createElement('div');
       row.innerHTML = html;
-      turn.stepsList.appendChild(row);
+      turn.stepsBody.appendChild(row);
     }
 
-    function renderRegisterTables(turn, registers) {
-      if (!registers || !registers.length) return;
+    function renderRegisterTables(turn, regs) {
+      if (!regs || !regs.length) return;
       turn.regBox.classList.remove('hidden');
-      turn.regBox.innerHTML = registers.map(reg => {
-        const rows = (reg.fields || []).map(f => `
-          <tr class="${f.is_abnormal ? 'bg-rose-50/70 text-rose-900 font-medium' : 'text-slate-700'} border-t border-slate-100">
-            <td class="px-2.5 py-1 font-mono text-[11px]">${esc(f.bits || '')}</td>
-            <td class="px-2.5 py-1 font-mono text-[11px] font-semibold">${esc(f.name)}</td>
-            <td class="px-2.5 py-1 font-mono text-[11px]">${esc(f.raw_value)}</td>
-            <td class="px-2.5 py-1 text-xs">${esc(f.meaning)}</td>
+      turn.regBox.innerHTML = regs.map(r => {
+        const rows = (r.fields || []).map(f => `
+          <tr class="border-t border-slate-100 ${f.is_anomaly ? 'bg-rose-50/70' : ''}">
+            <td class="py-1.5 px-2 font-mono text-slate-500">${esc(f.bits)}</td>
+            <td class="py-1.5 px-2 font-mono font-semibold text-slate-800">${esc(f.name)}</td>
+            <td class="py-1.5 px-2 font-mono text-blue-700">${esc(f.raw_value)}</td>
+            <td class="py-1.5 px-2 ${f.is_anomaly ? 'text-rose-700 font-medium' : 'text-slate-600'}">${esc(f.meaning)}</td>
           </tr>
         `).join('');
         return `
-          <div class="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40">
-            <div class="px-3 py-1.5 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between text-xs">
-              <span class="font-semibold text-slate-800">${esc(reg.device)} · <code class="font-mono text-blue-700">${esc(reg.register_name)}</code></span>
-              <span class="font-mono text-[11px] text-slate-600">${esc(reg.address)} = <strong>${esc(reg.input_hex)}</strong> (${esc(reg.binary_padded)})</span>
+          <div class="rounded-xl border border-slate-200 overflow-hidden text-xs">
+            <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between gap-2">
+              <span class="font-mono font-semibold text-slate-800">🔬 ${esc(r.device)} · ${esc(r.register_name)} (${esc(r.address)})</span>
+              <span class="font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">${esc(r.input_hex)} / ${esc(r.binary_padded)}</span>
             </div>
             <table class="w-full text-left">
-              <thead class="text-[10px] uppercase text-slate-400 bg-white">
-                <tr><th class="px-2.5 py-1">Bit</th><th class="px-2.5 py-1">字段</th><th class="px-2.5 py-1">值</th><th class="px-2.5 py-1">位域含义</th></tr>
+              <thead class="bg-white text-[11px] text-slate-400">
+                <tr><th class="py-1 px-2">位域</th><th class="py-1 px-2">字段名</th><th class="py-1 px-2">值</th><th class="py-1 px-2">确定性含义</th></tr>
               </thead>
               <tbody>${rows}</tbody>
             </table>
@@ -735,50 +1067,57 @@
 
     function renderApprovalCard(turn, pending, sessionId, alreadyResolved = false) {
       turn.approvalBox.classList.remove('hidden');
-      const tid = pending.thread_id;
-      const risk = pending.risk_level || 'HIGH';
+      const targetId = pending.checkpoint_id || pending.thread_id;
+      const risk = (pending.risk_level || 'HIGH').toUpperCase();
+      const pluginLabel = pending.plugin || 'boardops-diagnostics';
+      const argsPreview = pending.arguments ? JSON.stringify(pending.arguments, null, 2) : '';
+      const taintBanner = pending.tainted ? `
+        <div class="p-2 rounded-lg bg-rose-50 border border-rose-300 text-rose-800 text-xs font-medium">
+          ⚠️ <strong>间接提示注入安全警示</strong>：本轮曾读取外部不可信内容（&lt;untrusted_tool_output&gt;），请务必仔细核对写入目标与参数后再确认！
+        </div>
+      ` : '';
       turn.approvalBox.innerHTML = `
         <div class="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <span class="px-2 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-mono font-bold">${esc(risk)} RISK · HITL 审批</span>
-              <span class="text-xs font-semibold text-amber-950">PreToolUse Hook 已拦截高危硬件写工具</span>
+              <span class="text-xs font-semibold text-amber-950">PreToolUse 策略已拦截高危写工具（${esc(pluginLabel)}）</span>
             </div>
-            <span class="text-[10px] font-mono text-amber-700">${esc(tid)}</span>
+            <span class="text-[10px] font-mono text-amber-700">${esc(targetId)}</span>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-white/80 rounded-lg p-2.5 border border-amber-200/80">
-            <div><span class="text-slate-500">目标器件：</span><code class="font-mono font-semibold text-slate-900">${esc(pending.target_device)}</code></div>
-            <div><span class="text-slate-500">写操作工具：</span><code class="font-mono font-semibold text-blue-700">${esc(pending.action_name)}</code></div>
-            <div class="sm:col-span-2 text-slate-700"><span class="text-slate-500">动作说明：</span>${esc(pending.description)}</div>
+          ${taintBanner}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-white/85 rounded-lg p-2.5 border border-amber-200/80">
+            <div><span class="text-slate-500">目标对象：</span><code class="font-mono font-semibold text-slate-900">${esc(pending.target_device || pluginLabel)}</code></div>
+            <div><span class="text-slate-500">写操作工具：</span><code class="font-mono font-semibold text-blue-700">${esc(pending.action_name || pending.tool_name)}</code></div>
+            ${pending.description || pending.reason ? `<div class="sm:col-span-2 text-slate-700"><span class="text-slate-500">说明：</span>${esc(pending.description || pending.reason)}</div>` : ''}
+            ${argsPreview ? `<div class="sm:col-span-2"><pre class="text-[11px] font-mono bg-slate-900 text-slate-100 p-2 rounded-lg overflow-x-auto max-h-36">${esc(argsPreview)}</pre></div>` : ''}
           </div>
           ${alreadyResolved ? '<div class="text-xs text-amber-800 font-medium">该审批卡片已在下方生成执行回执。</div>' : `
-          <div class="flex items-center justify-between gap-2 flex-wrap pt-1" id="approval-actions-${esc(tid)}">
-            <input id="reject-reason-${esc(tid)}" type="text" placeholder="可选：输入拒绝理由或备注..." class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:border-amber-400" />
+          <div class="flex items-center justify-between gap-2 flex-wrap pt-1" id="approval-actions-${esc(targetId)}">
+            <input id="reject-reason-${esc(targetId)}" type="text" placeholder="可选：输入拒绝理由或审计备注..." class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:border-amber-400" />
             <div class="flex items-center gap-2">
-              <button onclick="submitInChatApproval('${esc(sessionId)}', '${esc(tid)}', false)" class="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold transition">✕ 拒绝</button>
-              <button onclick="submitInChatApproval('${esc(sessionId)}', '${esc(tid)}', true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition">✓ 批准并执行</button>
+              <button onclick="submitInChatApproval('${esc(sessionId)}', '${esc(targetId)}', false)" class="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold transition">✕ 拒绝</button>
+              <button onclick="submitInChatApproval('${esc(sessionId)}', '${esc(targetId)}', true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition">✓ 批准并执行</button>
             </div>
           </div>`}
         </div>
       `;
     }
 
-    async function submitInChatApproval(sessionId, threadId, approved) {
-      const box = document.getElementById(`approval-actions-${threadId}`);
-      const reasonInput = document.getElementById(`reject-reason-${threadId}`);
+    async function submitInChatApproval(sessionId, targetId, approved) {
+      const box = document.getElementById(`approval-actions-${targetId}`);
+      const reasonInput = document.getElementById(`reject-reason-${targetId}`);
       const reason = reasonInput ? reasonInput.value.trim() : '';
-      if (box) box.innerHTML = `<span class="text-xs text-amber-800 font-medium">正在通过 PG Checkpoint + 独立 MCP 执行审批决定...</span>`;
+      if (box) box.innerHTML = `<span class="text-xs text-amber-800 font-medium">正在通过 JWT 主体核验 + 检查点恢复执行审批决定...</span>`;
 
       try {
+        const body = targetId.startsWith('ckpt_')
+          ? { checkpoint_id: targetId, approved, reason }
+          : { thread_id: targetId, approved, reason };
         const resp = await fetch(`/chat/sessions/${encodeURIComponent(sessionId)}/approve`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getAclHeaders() },
-          body: JSON.stringify({
-            thread_id: threadId,
-            approved,
-            approver: document.getElementById('acl-picker').value.split('|')[0] || 'oncall_admin',
-            reason,
-          }),
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(body),
         });
         const data = await resp.json();
         if (!resp.ok) {
@@ -787,14 +1126,14 @@
         }
         if (box) {
           box.innerHTML = approved
-            ? '<span class="text-xs font-semibold text-emerald-700">✅ 已批准并完成独立 MCP 写工具受控执行</span>'
-            : '<span class="text-xs font-semibold text-slate-600">已拒绝自动写操作</span>';
+            ? '<span class="text-xs font-semibold text-emerald-700">✅ 已批准并完成受控执行（审批人由服务端 JWT 验签落盘）</span>'
+            : '<span class="text-xs font-semibold text-slate-600">已拒绝写操作</span>';
         }
         const receiptTurn = createAssistantTurn();
         receiptTurn.meta.innerHTML = approved
-          ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✅ HITL 审批已执行</span><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono">HMAC Verified · Idempotent</span>'
-          : '<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">已拒绝自动写操作</span>';
-        receiptTurn.body.innerHTML = renderMarkdown(data.reply || '');
+          ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✅ HITL 审批已执行</span><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono">JWT Verified · Idempotent</span>'
+          : '<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">已拒绝写操作</span>';
+        receiptTurn.body.innerHTML = renderMarkdown(data.reply || data.message || '');
         scrollToBottom();
       } catch (err) {
         if (box) box.innerHTML = `<span class="text-xs text-rose-700">请求异常：${esc(err.message)}</span>`;
@@ -806,31 +1145,21 @@
       const badges = [];
       if (m.model) badges.push(`<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono">${esc(m.model)}</span>`);
       if (m.cache_hit) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">⚡ 5D Cache 命中</span>`);
-      if (m.multi_agent) badges.push(`<span class="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 font-semibold">🤝 Multi-Agent 并行</span>`);
       if (m.verified === true) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✓ Verifier 4/4 PASS</span>`);
       if (m.latency_ms) badges.push(`<span class="text-slate-400 font-mono">${m.latency_ms} ms</span>`);
       turn.meta.innerHTML = badges.join('');
       turn.body.innerHTML = renderMarkdown(msg.content || '');
-
       for (const blk of (msg.blocks || [])) {
         if (blk.type === 'steps') {
           for (const st of (blk.items || [])) {
             addStepToTurn(turn, `<div class="flex justify-between gap-2"><span><code class="font-mono text-blue-700">${esc(st.tool)}</code> · ${esc(st.summary)}</span><span class="font-mono text-slate-400 shrink-0">${st.latency_ms || 0}ms</span></div>`);
           }
-        } else if (blk.type === 'subagents') {
-          turn.subagents.classList.remove('hidden');
-          turn.subagents.innerHTML = (blk.items || []).map(sa => `
-            <div class="p-2.5 rounded-xl bg-teal-50/60 border border-teal-200 text-xs">
-              <div class="flex justify-between font-mono font-semibold text-teal-800"><span>🤖 ${esc(sa.subagent)}</span><span>${sa.latency_ms || 0}ms</span></div>
-              <div class="text-slate-600 mt-1">${esc(sa.summary)}</div>
-            </div>
-          `).join('');
         } else if (blk.type === 'register_table') {
           renderRegisterTables(turn, blk.registers);
         } else if (blk.type === 'citations') {
-          renderCitations(turn, blk.citations);
-        } else if (blk.type === 'approval_card' && blk.pending_approval) {
-          renderApprovalCard(turn, blk.pending_approval, msg.session_id, true);
+          renderCitations(turn, blk.citations || blk.items);
+        } else if (blk.type === 'approval_card') {
+          renderApprovalCard(turn, blk.pending_approval || blk, msg.session_id, true);
         }
       }
     }
@@ -838,12 +1167,8 @@
     function renderAttachmentBar() {
       const bar = document.getElementById('composer-attachments');
       const chips = [];
-      if (STATE.pendingImageName) {
-        chips.push(`<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs">📎 ${esc(STATE.pendingImageName)} <button onclick="clearAttachments()" class="hover:text-rose-600">✕</button></span>`);
-      }
-      if (STATE.pendingPresetId) {
-        chips.push(`<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs">📐 预设图: ${esc(STATE.pendingPresetId)} <button onclick="clearAttachments()" class="hover:text-rose-600">✕</button></span>`);
-      }
+      if (STATE.pendingImageName) chips.push(`<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs">📎 ${esc(STATE.pendingImageName)} <button onclick="clearAttachments()" class="hover:text-rose-600">✕</button></span>`);
+      if (STATE.pendingPresetId) chips.push(`<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-xs">📐 预设图: ${esc(STATE.pendingPresetId)} <button onclick="clearAttachments()" class="hover:text-rose-600">✕</button></span>`);
       bar.innerHTML = chips.join('');
       bar.classList.toggle('hidden', chips.length === 0);
     }
@@ -864,10 +1189,7 @@
       STATE.pendingImageMime = f.type || 'image/png';
       STATE.pendingImageName = f.name;
       const reader = new FileReader();
-      reader.onload = () => {
-        STATE.pendingImageBase64 = String(reader.result || '');
-        renderAttachmentBar();
-      };
+      reader.onload = () => { STATE.pendingImageBase64 = String(reader.result || ''); renderAttachmentBar(); };
       reader.readAsDataURL(f);
     }
 
@@ -911,13 +1233,21 @@
       sc.scrollTop = sc.scrollHeight;
     }
 
+    async function cancelCurrentRun() {
+      if (!STATE.activeRunId) return;
+      await fetch(`/chat/runs/${encodeURIComponent(STATE.activeRunId)}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+      }).catch(() => {});
+    }
+
     async function sendCurrentMessage() {
       if (STATE.streaming) return;
       const inp = document.getElementById('chat-input');
       const text = inp.value.trim();
       if (!text && !STATE.pendingImageBase64 && !STATE.pendingPresetId) return;
 
-      const msgText = text || '请分析这张硬件图片。';
+      const msgText = text || '请分析这张图片。';
       inp.value = '';
       document.getElementById('slash-menu').classList.add('hidden');
 
@@ -944,15 +1274,17 @@
       turn.meta.innerHTML = `<span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-mono animate-pulse">● 推理流进行中...</span>`;
 
       STATE.streaming = true;
-      document.getElementById('send-btn').disabled = true;
+      document.getElementById('send-btn').classList.add('hidden');
+      document.getElementById('stop-btn').classList.remove('hidden');
 
       const subagentMap = {};
       try {
         const resp = await fetch('/chat/stream', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getAclHeaders() },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify(payload),
         });
+        STATE.activeRunId = resp.headers.get('X-Run-Id');
         if (!resp.ok) {
           const errTxt = await resp.text();
           turn.body.innerHTML = `<div class="text-rose-600 text-xs font-mono">HTTP ${resp.status}: ${esc(errTxt)}</div>`;
@@ -980,12 +1312,16 @@
 
             if (evName === 'session') {
               STATE.sessionId = ev.session_id;
+              if (ev.run_id) STATE.activeRunId = ev.run_id;
               if (ev.stable_prefix_hash) {
                 document.getElementById('kv-hash').textContent = ev.stable_prefix_hash;
                 document.getElementById('composer-hint').textContent = `KV Prefix #${ev.stable_prefix_hash}`;
               }
+              if (ev.quota) updateQuotaInspector(ev.quota);
+            } else if (evName === 'model_fallback') {
+              addStepToTurn(turn, `<div class="text-amber-700 font-medium">⚡ 主模型不可用，已自动 Fallback：${esc(ev.from_model)} → ${esc(ev.to_model)}</div>`);
             } else if (evName === 'hook') {
-              const cls = ev.decision === 'block' ? 'text-rose-700' : (ev.decision === 'interrupt' ? 'text-amber-700' : 'text-emerald-700');
+              const cls = ev.decision === 'block' ? 'text-rose-700' : (ev.decision === 'interrupt' || ev.decision === 'warn' ? 'text-amber-700' : 'text-emerald-700');
               addStepToTurn(turn, `<div class="flex justify-between gap-2"><span><span class="font-semibold ${cls}">[${esc(ev.event)} Hook]</span> ${esc(ev.hook_id)}: ${esc(ev.message)}</span></div>`);
             } else if (evName === 'step') {
               addStepToTurn(turn, `<div class="flex justify-between gap-2"><span><code class="font-mono text-blue-700">${esc(ev.tool || ev.plugin)}</code> · ${esc(ev.summary)}</span><span class="font-mono text-slate-400 shrink-0">${ev.latency_ms ? ev.latency_ms + 'ms' : ''}</span></div>`);
@@ -1010,7 +1346,7 @@
               turn.body.innerHTML = renderMarkdown(turn.rawText);
               scrollToBottom();
             } else if (evName === 'approval_required') {
-              renderApprovalCard(turn, ev.pending_approval, ev.session_id || STATE.sessionId, false);
+              renderApprovalCard(turn, ev.pending_approval || ev, ev.session_id || STATE.sessionId, false);
               scrollToBottom();
             } else if (evName === 'context_telemetry') {
               updateContextInspector(ev.telemetry);
@@ -1023,6 +1359,8 @@
               if (ev.latency_ms) badges.push(`<span class="text-slate-400 font-mono">${ev.latency_ms} ms</span>`);
               turn.meta.innerHTML = badges.join('') || '<span class="text-slate-400">完成</span>';
               if (ev.context_telemetry) updateContextInspector(ev.context_telemetry);
+              if (ev.quota) updateQuotaInspector(ev.quota);
+              wireFeedbackButtons(turn, ev.session_id || STATE.sessionId, ev.message_id || Date.now(), ev.model);
               await refreshSessions();
             }
           }
@@ -1031,12 +1369,95 @@
         turn.body.innerHTML += `<div class="text-rose-600 text-xs mt-2">流式连接异常：${esc(err.message)}</div>`;
       } finally {
         STATE.streaming = false;
-        document.getElementById('send-btn').disabled = false;
+        STATE.activeRunId = null;
+        document.getElementById('stop-btn').classList.add('hidden');
+        document.getElementById('send-btn').classList.remove('hidden');
         scrollToBottom();
       }
     }
 
-    // 键盘交互：Enter 发送，输入 / 弹出指令补全
+    // ==================== 外部 MCP 弹窗逻辑 ====================
+    function openMcpModal() {
+      document.getElementById('mcp-modal-msg').textContent = '';
+      document.getElementById('mcp-modal').classList.remove('hidden');
+    }
+    function closeMcpModal() { document.getElementById('mcp-modal').classList.add('hidden'); }
+    async function submitConnectMcp() {
+      const msg = document.getElementById('mcp-modal-msg');
+      msg.className = 'text-xs text-blue-600';
+      msg.textContent = '正在执行 SSRF 校验并探测 tools/list...';
+      const tokenVal = document.getElementById('mcp-token').value.trim();
+      const resp = await fetch('/plugins/mcp/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          name: document.getElementById('mcp-name').value.trim(),
+          url: document.getElementById('mcp-url').value.trim(),
+          owner_scope: document.getElementById('mcp-scope').value,
+          default_risk_level: document.getElementById('mcp-risk').value,
+          auth_headers: tokenVal ? { Authorization: `Bearer ${tokenVal}` } : null,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        msg.className = 'text-xs text-rose-600';
+        msg.textContent = `接入失败：${data.detail || '未知错误'}`;
+        return;
+      }
+      msg.className = 'text-xs text-emerald-700 font-medium';
+      msg.textContent = `✅ 已接入并发现 ${data.tool_count || 0} 个工具！`;
+      await reloadPluginsAndSessions();
+      setTimeout(closeMcpModal, 900);
+    }
+    async function disconnectRuntimeMcp(serverId) {
+      await fetch(`/plugins/mcp/${encodeURIComponent(serverId)}`, { method: 'DELETE', headers: authHeaders() });
+      await reloadPluginsAndSessions();
+    }
+
+    // ==================== 个人 API Key 弹窗逻辑 ====================
+    async function openApiKeyModal() {
+      document.getElementById('new-apikey-banner').classList.add('hidden');
+      document.getElementById('apikey-modal').classList.remove('hidden');
+      await refreshApiKeys();
+    }
+    function closeApiKeyModal() { document.getElementById('apikey-modal').classList.add('hidden'); }
+    async function refreshApiKeys() {
+      const list = await fetch('/auth/api-keys', { headers: authHeaders() }).then(r => r.json()).catch(() => []);
+      const box = document.getElementById('apikey-list');
+      box.innerHTML = list.length ? list.map(k => `
+        <div class="py-2 flex items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold text-slate-800">${esc(k.name)} <code class="font-mono text-blue-700">${esc(k.key_prefix)}...</code></div>
+            <div class="text-[10px] text-slate-400 font-mono">Scopes: ${esc((k.scopes || []).join(', '))} ${k.revoked_at ? '· 已吊销' : ''}</div>
+          </div>
+          ${k.revoked_at ? '<span class="text-[10px] text-slate-400">已吊销</span>' : `<button onclick="revokeApiKey('${esc(k.key_id)}')" class="text-rose-600 hover:underline font-medium">吊销</button>`}
+        </div>
+      `).join('') : '<div class="py-4 text-center text-slate-400">暂无 API Key，点击右上角签发个人 Key</div>';
+    }
+    async function createApiKey() {
+      const name = document.getElementById('new-apikey-name').value.trim() || 'personal-key';
+      const scopeMode = document.getElementById('new-apikey-scope').value;
+      const scopes = scopeMode === 'write' ? ['chat', 'rag', 'tools:read', 'tools:write'] : ['chat', 'rag', 'tools:read'];
+      const resp = await fetch('/auth/api-keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ name, scopes }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.plaintext_key) {
+        const b = document.getElementById('new-apikey-banner');
+        b.textContent = `仅展示一次，请妥善保存：${data.plaintext_key}`;
+        b.classList.remove('hidden');
+        document.getElementById('new-apikey-name').value = '';
+        await refreshApiKeys();
+      }
+    }
+    async function revokeApiKey(keyId) {
+      await fetch(`/auth/api-keys/${encodeURIComponent(keyId)}`, { method: 'DELETE', headers: authHeaders() });
+      await refreshApiKeys();
+    }
+
+    // 键盘交互：Enter 发送，输入 / 弹出动态指令补全
     const chatInput = document.getElementById('chat-input');
     chatInput.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -1047,12 +1468,13 @@
     chatInput.addEventListener('input', () => {
       const val = chatInput.value;
       const menu = document.getElementById('slash-menu');
-      if (val.startsWith('/') && !val.includes(' ')) {
-        const filtered = SLASH_ITEMS.filter(x => x.cmd.toLowerCase().startsWith(val.toLowerCase()));
+      if (val.startsWith('/') && !val.includes('  ')) {
+        const allItems = getDynamicSlashItems();
+        const filtered = allItems.filter(x => x.cmd.toLowerCase().startsWith(val.toLowerCase()));
         if (filtered.length) {
-          menu.innerHTML = filtered.map(x => `
+          menu.innerHTML = filtered.slice(0, 8).map(x => `
             <button onclick="insertSlash('${esc(x.cmd)}')" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 transition">
-              <div class="text-xs font-mono font-semibold text-blue-700">${esc(x.cmd.split(' ')[0])}</div>
+              <div class="text-xs font-mono font-semibold text-blue-700">${esc(x.cmd.trim())}</div>
               <div class="text-[11px] text-slate-500">${esc(x.desc)}</div>
             </button>
           `).join('');

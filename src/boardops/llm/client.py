@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
 from google import genai
@@ -15,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from boardops.config import Settings, get_settings
 from boardops.ops.guardrails import redact_sensitive_info
-from boardops.ops.telemetry import observe_kv_cache_tokens
+from boardops.ops.telemetry import observe_kv_cache_tokens, record_llm_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,29 @@ class DecisionScore(BaseModel):
     question_key: str
     probability_yes: float = Field(ge=0.0, le=1.0)  # 模型判定为“是”的校准概率
     confidence: float = Field(ge=0.0, le=1.0)       # 判定置信度
+
+
+class ToolCallChunk(BaseModel):
+    """跨后端（Ollama/vLLM OpenAI 协议 + Gemini Interactions API）统一的原生工具调用结构体。"""
+
+    call_id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+def parse_fallback_chain(chain_spec: str) -> list[tuple[ProviderName, str]]:
+    """解析形如 `gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo` 的主备降级链。"""
+    out: list[tuple[ProviderName, str]] = []
+    for raw in (chain_spec or "").split(","):
+        item = raw.strip()
+        if not item or ":" not in item:
+            continue
+        prov, model_id = item.split(":", 1)
+        prov_clean = prov.strip().lower()
+        model_clean = model_id.strip()
+        if prov_clean in ("local", "gemini") and model_clean:
+            out.append((prov_clean, model_clean))  # type: ignore[arg-type]
+    return out
 
 
 class LLMGateway:
@@ -450,6 +475,347 @@ class LLMGateway:
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+        }
+
+    def generate_agent_turn_stream(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        provider: ProviderName | None = None,
+        model: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 1536,
+        disable_thinking: bool = True,
+        fallback_chain: list[tuple[ProviderName, str]] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """v4.0 通用微内核统一多后端 Function Calling + LLM 自动 Fallback 路由 + 级联取消生成器。
+
+        统一产出事件：
+        - {"type": "model_fallback", "from_model": str, "to_model": str, "reason": str}
+        - {"type": "token", "delta": str}
+        - {"type": "tool_call", "call": ToolCallChunk}
+        - {"type": "cancelled"}
+        - {"type": "usage", "provider": str, "model": str, "input_tokens": int, "output_tokens": int, "cached_tokens": int}
+        """
+        primary_provider: ProviderName = provider or self.settings.default_llm_provider
+        primary_model = model or (
+            self.settings.gemini_model if primary_provider == "gemini" else self.settings.local_llm_model
+        )
+        candidates: list[tuple[ProviderName, str]] = [(primary_provider, primary_model)]
+        configured_chain = fallback_chain if fallback_chain is not None else parse_fallback_chain(self.settings.llm_fallback_chain)
+        for cand in configured_chain:
+            if cand not in candidates:
+                if cand[0] == "gemini" and not self.settings.gemini_api_key:
+                    continue
+                candidates.append(cand)
+        if primary_provider == "local" and self.settings.local_fallback_model:
+            fb_local: tuple[ProviderName, str] = ("local", self.settings.local_fallback_model)
+            if fb_local not in candidates:
+                candidates.append(fb_local)
+
+        # 按函数名字母序稳定排序工具清单，最大化 vLLM / Ollama / Gemini Prefix KV Cache 命中率
+        sorted_tools = sorted(
+            tools or [],
+            key=lambda t: str((t.get("function") or {}).get("name") or t.get("name") or ""),
+        )
+
+        last_exc: Exception | None = None
+        for idx, (cand_provider, cand_model) in enumerate(candidates):
+            emitted_any = False
+            try:
+                if cand_provider == "local":
+                    gen = self._stream_agent_turn_local(
+                        messages,
+                        sorted_tools,
+                        active_model=cand_model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        disable_thinking=disable_thinking,
+                        cancel_check=cancel_check,
+                    )
+                else:
+                    gen = self._stream_agent_turn_gemini(
+                        messages,
+                        sorted_tools,
+                        active_model=cand_model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        disable_thinking=disable_thinking,
+                        cancel_check=cancel_check,
+                    )
+                for ev in gen:
+                    if ev.get("type") in ("token", "tool_call"):
+                        emitted_any = True
+                    yield ev
+                return
+            except Exception as exc:
+                last_exc = exc
+                if emitted_any or idx + 1 >= len(candidates):
+                    raise
+                next_provider, next_model = candidates[idx + 1]
+                record_llm_fallback(f"{cand_provider}:{cand_model}", f"{next_provider}:{next_model}")
+                logger.warning(
+                    "Primary LLM %s:%s failed (%s), falling back to %s:%s",
+                    cand_provider,
+                    cand_model,
+                    exc,
+                    next_provider,
+                    next_model,
+                )
+                yield {
+                    "type": "model_fallback",
+                    "from_model": f"{cand_provider}:{cand_model}",
+                    "to_model": f"{next_provider}:{next_model}",
+                    "reason": str(exc)[:180],
+                }
+        if last_exc is not None:
+            raise last_exc
+
+    def _stream_agent_turn_local(
+        self,
+        messages: list[dict[str, Any]],
+        sorted_tools: list[dict[str, Any]],
+        *,
+        active_model: str,
+        temperature: float,
+        max_tokens: int,
+        disable_thinking: bool,
+        cancel_check: Callable[[], bool] | None,
+    ) -> Iterator[dict[str, Any]]:
+        prepared: list[dict[str, Any]] = []
+        for m in messages:
+            item = dict(m)
+            prepared.append(item)
+        if (
+            disable_thinking
+            and "qwen3" in active_model.lower()
+            and prepared
+            and prepared[-1].get("role") == "user"
+            and isinstance(prepared[-1].get("content"), str)
+        ):
+            prepared[-1]["content"] = f"/no_think\n{prepared[-1]['content']}"
+
+        stream_kwargs: dict[str, Any] = {
+            "model": active_model,
+            "messages": prepared,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "timeout": self.settings.llm_timeout_sec,
+        }
+        if sorted_tools:
+            stream_kwargs["tools"] = sorted_tools
+            stream_kwargs["tool_choice"] = "auto"
+        if disable_thinking:
+            stream_kwargs["extra_body"] = {"think": False}
+
+        stream = self._get_local_client().chat.completions.create(**stream_kwargs)
+        in_think = False
+        in_toks = 0
+        out_toks = 0
+        cached_toks = 0
+        tc_acc: dict[int, dict[str, str]] = {}
+
+        for chunk in stream:
+            if cancel_check and cancel_check():
+                yield {"type": "cancelled"}
+                break
+            usage = getattr(chunk, "usage", None)
+            if usage is not None:
+                in_toks = getattr(usage, "prompt_tokens", 0) or in_toks
+                out_toks = getattr(usage, "completion_tokens", 0) or out_toks
+                details = getattr(usage, "prompt_tokens_details", None)
+                if details is not None:
+                    cached_toks = int(getattr(details, "cached_tokens", 0) or 0)
+            if not chunk.choices:
+                continue
+            delta_obj = chunk.choices[0].delta
+            tc_deltas = getattr(delta_obj, "tool_calls", None) or []
+            for tcd in tc_deltas:
+                idx = int(getattr(tcd, "index", 0) or 0)
+                slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                if getattr(tcd, "id", None):
+                    slot["id"] = str(tcd.id)
+                fn = getattr(tcd, "function", None)
+                if fn is not None:
+                    if getattr(fn, "name", None):
+                        slot["name"] += str(fn.name)
+                    if getattr(fn, "arguments", None):
+                        slot["arguments"] += str(fn.arguments)
+
+            delta = getattr(delta_obj, "content", None) or ""
+            if not delta:
+                continue
+            if "<think>" in delta:
+                in_think = True
+                delta = delta.split("<think>", 1)[0]
+            if in_think:
+                if "</think>" in delta:
+                    in_think = False
+                    delta = delta.split("</think>", 1)[1]
+                else:
+                    continue
+            if delta:
+                yield {"type": "token", "delta": delta}
+
+        for idx in sorted(tc_acc):
+            slot = tc_acc[idx]
+            if not slot["name"]:
+                continue
+            raw_args = slot["arguments"].strip() or "{}"
+            try:
+                parsed_args = json.loads(raw_args)
+                if not isinstance(parsed_args, dict):
+                    parsed_args = {"value": parsed_args}
+            except json.JSONDecodeError:
+                parsed_args = {"raw_arguments": raw_args}
+            yield {
+                "type": "tool_call",
+                "call": ToolCallChunk(
+                    call_id=slot["id"] or f"call_{uuid.uuid4().hex[:10]}",
+                    name=slot["name"],
+                    arguments=parsed_args,
+                ),
+            }
+
+        observe_kv_cache_tokens(in_toks, cached_toks)
+        yield {
+            "type": "usage",
+            "provider": "local",
+            "model": active_model,
+            "input_tokens": in_toks,
+            "output_tokens": out_toks,
+            "cached_tokens": cached_toks,
+        }
+
+    def _stream_agent_turn_gemini(
+        self,
+        messages: list[dict[str, Any]],
+        sorted_tools: list[dict[str, Any]],
+        *,
+        active_model: str,
+        temperature: float,
+        max_tokens: int,
+        disable_thinking: bool,
+        cancel_check: Callable[[], bool] | None,
+    ) -> Iterator[dict[str, Any]]:
+        sys_parts = [str(m.get("content", "")) for m in messages if m.get("role") == "system"]
+        system_instruction = "\n".join(sys_parts).strip()
+
+        conv_lines: list[str] = []
+        for m in messages:
+            role = str(m.get("role") or "user")
+            if role == "system":
+                continue
+            if role == "tool":
+                tname = m.get("name", "tool")
+                safe_res, _ = redact_sensitive_info(str(m.get("content", "")))
+                conv_lines.append(f"[TOOL_RESULT:{tname}] {safe_res}")
+            elif role == "assistant" and m.get("tool_calls"):
+                calls_desc = json.dumps(m.get("tool_calls"), ensure_ascii=False)
+                conv_lines.append(f"[ASSISTANT_TOOL_CALLS] {calls_desc}")
+            else:
+                safe_txt, _ = redact_sensitive_info(str(m.get("content", "")))
+                conv_lines.append(f"[{role.upper()}] {safe_txt}")
+
+        merged_input = "\n\n".join(conv_lines)
+        gen_cfg: dict[str, Any] = {
+            "temperature": temperature,
+            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+        }
+        if disable_thinking and active_model.startswith("gemini-4"):
+            gen_cfg["thinking_level"] = "low"
+
+        gemini_tools: list[dict[str, Any]] = []
+        for t in sorted_tools:
+            fn = t.get("function") or t
+            if fn.get("name"):
+                gemini_tools.append(
+                    {
+                        "type": "function",
+                        "name": str(fn["name"]),
+                        "description": str(fn.get("description") or ""),
+                        "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+                    }
+                )
+
+        kwargs: dict[str, Any] = {
+            "model": active_model,
+            "input": merged_input,
+            "store": False,
+            "stream": True,
+            "generation_config": gen_cfg,
+        }
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
+        if gemini_tools:
+            kwargs["tools"] = gemini_tools
+
+        in_toks = 0
+        out_toks = 0
+        cached_toks = 0
+        seen_call_ids: set[str] = set()
+
+        for event in self._get_gemini_client().interactions.create(**kwargs):
+            if cancel_check and cancel_check():
+                yield {"type": "cancelled"}
+                break
+            ev_type = getattr(event, "event_type", "")
+            if ev_type == "step.delta":
+                delta_obj = getattr(event, "delta", None)
+                if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
+                    txt = getattr(delta_obj, "text", "") or ""
+                    if txt:
+                        yield {"type": "token", "delta": txt}
+            elif ev_type == "step.complete":
+                step_obj = getattr(event, "step", None)
+                if step_obj is not None and getattr(step_obj, "type", "") == "function_call":
+                    cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
+                    if cid not in seen_call_ids:
+                        seen_call_ids.add(cid)
+                        args = getattr(step_obj, "arguments", None) or {}
+                        yield {
+                            "type": "tool_call",
+                            "call": ToolCallChunk(
+                                call_id=cid,
+                                name=str(getattr(step_obj, "name", "")),
+                                arguments=dict(args) if isinstance(args, dict) else {"value": args},
+                            ),
+                        }
+            elif ev_type == "interaction.complete":
+                inter = getattr(event, "interaction", None)
+                if inter is not None:
+                    usage = getattr(inter, "usage", None)
+                    if usage is not None:
+                        in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
+                        out_toks = int(getattr(usage, "total_output_tokens", 0) or 0)
+                        cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
+                    for step_obj in getattr(inter, "steps", None) or []:
+                        if getattr(step_obj, "type", "") == "function_call":
+                            cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
+                            if cid not in seen_call_ids:
+                                seen_call_ids.add(cid)
+                                args = getattr(step_obj, "arguments", None) or {}
+                                yield {
+                                    "type": "tool_call",
+                                    "call": ToolCallChunk(
+                                        call_id=cid,
+                                        name=str(getattr(step_obj, "name", "")),
+                                        arguments=dict(args) if isinstance(args, dict) else {"value": args},
+                                    ),
+                                }
+
+        observe_kv_cache_tokens(in_toks, cached_toks)
+        yield {
+            "type": "usage",
+            "provider": "gemini",
+            "model": active_model,
+            "input_tokens": in_toks,
+            "output_tokens": out_toks,
+            "cached_tokens": cached_toks,
         }
 
 

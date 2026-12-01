@@ -1,11 +1,12 @@
 # Google Cloud Run Serverless 托管演示镜像（Scale-to-Zero，零外部向量库依赖）
-# 内置 2,680 切片压缩硬件 BM25+V2.1 软路由索引、4 张预渲染 TI 图表、双标准插件、全部 v2.x/v3.x 实测报告与 Bright Studio UI
+# 内置 2,680 切片压缩硬件 BM25+V2.1 软路由索引、4 张预渲染 TI 图表、4 大标准通用+硬件插件、双模 JWT/RBAC 鉴权、全部 v2.x/v3.x/v4.0 实测报告与 Bright Studio v4.0 UI
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     DEMO_MODE=true \
+    AUTH_MODE=demo_impersonate \
     DEFAULT_LLM_PROVIDER=gemini \
     PORT=8080
 

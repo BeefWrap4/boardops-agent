@@ -1,0 +1,12 @@
+{
+  "hooks": [
+    {
+      "event": "PostToolUse",
+      "id": "web_external_trust_boundary",
+      "matcher": "fetch_webpage",
+      "handler": "wrap_untrusted_external_output",
+      "mode": "blocking",
+      "description": "对外部网页抓取结果执行超长截断、敏感脱敏、不可信边界隔离与间接提示注入特征扫描"
+    }
+  ]
+}

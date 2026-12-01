@@ -1,24 +1,24 @@
-# BoardOps-Agent v3.1 (Chat-First Plugin Harness · Distributed Cloud-Native)
+# BoardOps-Agent v4.0 (Universal Microkernel Plugin Harness · Enterprise IAM/RBAC/RLS)
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Google%20Cloud%20Run-4285F4?logo=googlecloud&logoColor=white)](https://boardops-agent-996595544232.us-central1.run.app)
-[![Version](https://img.shields.io/badge/Version-v3.1.0--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent)
+[![Version](https://img.shields.io/badge/Version-v4.0.0--universal--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-面向企业级硬件单板与嵌入式系统（**7 大子系统**：电源时序/PMBus、双环路时钟 PLL & RF、FPGA、千兆以太网 PHY、12.5G SerDes Retimer、I2C 多路复用、电流/温度传感）的**对话式多轮插件化 Agent Harness + 多源私有化知识库 RAG + `SFT → DPO` 两阶段微调小模型 + 13 容器分布式云原生诊断平台**。
+面向通用场景与企业级硬件单板运维（**7 大硬件子系统** + **通用联网研究 / 安全代码沙箱 / 动态外部 MCP 扩展**）的**通用微内核插件化 Agent Harness + 企业级多用户 IAM/五维 RBAC/PG 16 内核级 RLS + 多源私有化知识库 RAG + `SFT → DPO` 两阶段微调小模型 + 13 容器分布式云原生平台**。
 
-- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero · `v3.1.0`）**：
-  - 💬 **明亮极简对话工作台 (`/`)**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（统一多轮对话、双标准插件热开关、可选模型、权限 ACL 切换、5D 安全缓存、双子代理并行会诊、对话内高危写操作 HITL 审批与实时 KV-Cache / 上下文窗口检视）
-  - 📊 **严格只读数据可视化监控台 (`/admin`)**：[https://boardops-agent-996595544232.us-central1.run.app/admin](https://boardops-agent-996595544232.us-central1.run.app/admin)（监控与执行严格隔离——零代审批/零写回按钮，提供 6 大实时 KPI、4 张 Chart.js 4 交互式评测图表、SFT/DPO 收敛曲线与 5 大只读审计视图）
-- **v3.1 对话式插件 Harness + 分布式云原生架构（13 容器常驻仅 `1.54 GiB`）**：
-  - **双标准解耦插件（兼容 Claude Code / Antigravity 生态格式）**：`plugins/boardops-rag`（严格只读：手册检索、波形读图、引用校验 Hook）与 `plugins/boardops-diagnostics`（受控读写：寄存器位域解码、拓扑故障树、4 规则 Verifier、`PreToolUse` 高危写审批 Hook），支持会话级热开关与 Skills 渐进披露；
-  - **五维核心工程能力 + 轻量多 Agent + KV-Cache 前缀工程**：实时可选模型（本地 Ollama 自动发现 + 云端 Gemini）、PostgreSQL/SQLite 多轮持久化会话与 `/compact` 上下文压缩、三层上下文预算遥测、交互式部门/密级/角色权限切换、多轮防污染 5D 缓存隔离、复杂排障双子代理并行会诊（`hw-triage-agent` + 只读隔离 `rag-researcher`）、以及 Layer 0 字节不可变系统前缀哈希与 `cached_tokens` Prometheus 遥测；
-  - **13 容器无状态云原生底座**：Nginx (:8008) → 2× 无状态 API + PostgreSQL 16 (`PostgresSaver` 断点续传与对话内 `interrupt()` 审批) + Redis 8 (Fail-Open / 5D 缓存 / SSE `Last-Event-ID` 续传) + Qdrant 原生 Dense+Sparse(IDF)+Chunk 级 ACL + 独立 MCP 2.x Streamable HTTP 容器 + Apache Kafka 3.9 KRaft 告警聚合与 Outbox/DLQ + OTel/Jaeger/Prometheus/Grafana。
+- **在线可体验托管 Demo（Google Cloud Run · Scale-to-Zero · `v4.0.0`）**：
+  - 💬 **通用对话式 Harness 工作台 (`/`)**：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)（零业务硬编码微内核循环：直接对话由大模型自主判断是否调用插件工具、支持 `/use <plugin>` 与 `/diagnose /rag /decode /web /sandbox /multi /compact` 显式指派、4 大内置标准插件 + 运行时热接入外部 Streamable HTTP MCP、服务端真实 JWT 签发与演示身份切换、个人 Scoped API Key、跨副本 `⏹ 停止` 级联取消、`👍/👎` 反馈、对话内写操作 HITL 审批与实时上下文/FinOps 配额/KV-Cache 检视）
+  - 📊 **监控可视化与静态 IAM 后台 (`/admin`)**：[https://boardops-agent-996595544232.us-central1.run.app/admin](https://boardops-agent-996595544232.us-central1.run.app/admin)（严格坚持**监控与执行隔离**——全页零代审批/零运行态写回按钮；提供 6 大实时 KPI、4 张 Chart.js 4 交互式评测图表、SFT/DPO 收敛曲线、5 大只读审计视图，以及仅对 `platform_admin` 可见的 `👤 用户与 RBAC（静态 IAM）` 治理页与 PG 16 RLS 状态监控）
+- **v4.0 通用微内核插件 Harness + 企业级安全治理与生产硬化（13 容器常驻 `1.54 GiB`）**：
+  - **零领域硬编码通用微内核（`src/boardops/harness/`）**：`ToolHub`（20+ 工具按需延迟加载）、`MCPHub`（SSRF 校验 + AES-256-GCM 鉴权头加密 + TTL 缓存 + Fail-Open）、5 大内置零插件原语（`load_skill` / `search_tools` / `memory_search` / `memory_save` / `spawn_subagent` 权限衰减 / `update_plan`）、统一多后端原生 Function Calling 与模型自动 Fallback 容灾链、跨副本 Redis 级联取消（`CancellationRegistry`）以及外源输出 `<untrusted_tool_output>` 间接提示词注入隔离与污点升级；
+  - **4 大标准解耦插件（`plugins/`）**：`boardops-rag`（只读：手册检索、波形读图）、`boardops-diagnostics`（受控读写：寄存器位域解码、故障树、4 规则 Verifier、`PreToolUse` HITL 审批）、`core-web-research`（只读通用联网检索与文档归纳）与 `core-workspace-sandbox`（受控读写 AST 白名单沙箱计算与工作区文件隔离读写），另支持前端一键热挂接外部 MCP Server；
+  - **企业级双模真鉴权、五维 RBAC 与真实 PostgreSQL 16 内核级 RLS**：支持生产强鉴权（`AUTH_MODE=required`：PBKDF2-SHA256 密码 + HS256 JWT + `bops_live_*` Scoped API Key）与演示换签模式（`AUTH_MODE=demo_impersonate`）；后端强制校验租户/插件/工具/知识库/后台五维权限矩阵；PostgreSQL 16 通过非特权角色 `boardops_app` (`NOSUPERUSER NOBYPASSRLS`) 对 6 张租户隔离表开启 `ENABLE/FORCE ROW LEVEL SECURITY`，从数据库内核根除跨租户/跨用户越权；同步内置 FinOps 日度 Token 配额与单轮熔断及 `IdentityProvider` / `SandboxExecutor` / `AuditSink` 企业扩展接口。
 
-### 新版 Bright Studio 实机界面与分布式观测预览
+### 新版 Bright Studio v4.0 实机界面与分布式观测预览
 
-| 明亮极简对话式 Harness 工作台（`/` · 多轮上下文 + 双插件 + 对话内审批） | 严格只读数据可视化监控后台（`/admin` · 4 大交互图表 + 只读审计） |
+| 通用对话式 Harness 工作台（`/` · 4 插件 + JWT 验签 + FinOps 配额 + 对话内审批） | 数据可视化监控与静态 IAM 后台（`/admin` · 4 图表 + PG RLS + 静态用户治理） |
 | :---: | :---: |
-| ![BoardOps v3.1 Bright Chat Harness](docs/screenshots/01_v31_bright_chat_harness.png) | ![BoardOps v3.1 Bright Telemetry Admin](docs/screenshots/02_v31_bright_telemetry_admin.png) |
+| ![BoardOps v4.0 Bright Universal Chat](docs/screenshots/01_v40_bright_universal_chat.png) | ![BoardOps v4.0 Bright Admin Telemetry IAM](docs/screenshots/02_v40_bright_admin_telemetry_iam.png) |
 
 | Grafana v3.0 分布式 SRE & LLM 监控大盘 | Jaeger v2 OpenTelemetry 跨微服务分布式链路追踪 |
 | :---: | :---: |
@@ -33,8 +33,10 @@ boardops-agent/
 ├── Dockerfile / Dockerfile.distributed / Dockerfile.cloudrun  # 单机 / 分布式 13 容器 / Cloud Run Serverless 镜像
 ├── docker-compose.yml / docker-compose.distributed.yml        # 单机双容器 (10.219.0.0/24) 与 13 容器分布式编排 (10.220.0.0/24)
 ├── plugins/
-│   ├── boardops-rag/                             # 标准只读插件：plugin.json + mcp_config + rules + 2 Skills + PreInput/PostResponse Hooks
-│   └── boardops-diagnostics/                     # 标准受控读写插件：plugin.json + mcp_config + 2 Rules + 2 Skills + PreToolUse HITL Hook
+│   ├── boardops-rag/                             # 硬件只读插件：手册检索、波形读图、引用校验 Hook
+│   ├── boardops-diagnostics/                     # 硬件受控读写插件：位域解码、拓扑故障树、4 规则 Verifier、PreToolUse HITL Hook
+│   ├── core-web-research/                        # 通用只读插件：安全联网检索与外源文档归纳（含防注入安全规则）
+│   └── core-workspace-sandbox/                   # 通用受控读写插件：AST 白名单沙箱计算与目录越狱隔离文件读写
 ├── data/
 │   ├── datasheets/                               # 9 颗 TI 官方公开芯片数据手册（798 页 PDF，零涉密）
 │   ├── knowledge_docs/                           # 7 类企业级研发文档（.xlsx/.csv/.docx/.md/.yaml/.json/.txt）
@@ -42,20 +44,22 @@ boardops-agent/
 │   └── finetune/                                 # 4 重清洗零泄露 SFT 语料（848 条）与 344 对 Verifier DPO 偏好对
 ├── notebooks/                                    # Colab Pro+ Blackwell/A100 端到端 SFT/DPO 微调 + 真实 Linux vLLM 压测 Notebook
 ├── src/boardops/
-│   ├── harness/                                  # v3.1 插件注册表、KV-Cache 稳定前缀构建器、确定性 Hooks、上下文预算与统一多轮/多 Agent 编排器
+│   ├── auth/                                     # v4.0 双模真实鉴权（PBKDF2 + HS256 JWT + bops_live_* API Key + AES-GCM）、五维 RBAC、子代理权限衰减与 OIDC 槽位
+│   ├── harness/                                  # v4.0 零业务硬编码通用微内核：UniversalAgentLoop / ToolHub / MCPHub / PolicyHookEngine / Builtins / Cancel / Sandbox / KV-Cache
+│   ├── plugins_builtin/                          # 通用内置插件适配器（Web/Sandbox）与硬件领域插件适配器（与微内核严格解耦）
 │   ├── rag/                                      # 多格式解析、SHA-256 增量索引、Qdrant V3 原生 Dense+Sparse(IDF)+ACL 混合检索、多模态读图
 │   ├── tools/                                    # 7 颗真实硅片十六进制位域解码器、7 子系统拓扑故障树、独立 MCP 2.x Streamable HTTP 服务
 │   ├── simulator/                                # 30 组单板级联告警仿真（含双根因乱序仲裁 + 4 组证据不足陷阱）+ 确定性去噪
 │   ├── agent/                                    # 7 节点 LangGraph 状态机（PostgresSaver + interrupt() 高危写审批）+ 4 项确定性 Verifier
 │   ├── workers/                                  # Apache Kafka 3.9 KRaft 告警风暴聚合 Worker 与 Outbox/DLQ 异步入库 Worker
-│   ├── ops/                                      # PG 16 / SQLite 持久化会话与审计、Redis 8 Fail-Open & 5D 缓存、OTel/Prometheus 遥测、安全护栏
-│   ├── llm/client.py                             # 统一多模型网关：实时 Ollama 发现 / vLLM ↔ Gemini 4（含真实 cached_tokens 提取）
-│   └── api/main.py                               # FastAPI + /chat/stream 统一 SSE 协议 + /models /plugins /ops/overview + 挂载 / 与 /admin
+│   ├── ops/                                      # PG 16 (FORCE RLS) / SQLite 持久化与 IAM 审计、FinOps 配额、AuditSink(SIEM)、Redis 8 Fail-Open & 5D 缓存、OTel/Prometheus
+│   ├── llm/client.py                             # 统一多模型网关：原生 Function Calling、模型自动 Fallback 容灾链、实时 Ollama/vLLM ↔ Gemini 4（含 cached_tokens）
+│   └── api/main.py                               # FastAPI v4.0：/auth/* /iam/* /plugins/mcp/* /chat/stream /chat/runs/{id}/cancel /chat/feedback + / 与 /admin
 ├── ui/
-│   ├── index.html                                # Stitch Bright Studio 对话式 Harness 工作台（/）
-│   └── admin.html                                # Stitch Bright Studio 严格只读数据可视化监控台（/admin）
+│   ├── index.html                                # Stitch Bright Studio v4.0 通用对话式 Harness 工作台（/）
+│   └── admin.html                                # Stitch Bright Studio v4.0 数据可视化监控与静态 IAM 后台（/admin）
 ├── eval/                                         # 全套自动化评测、蒸馏合成、并发压测与分布式混沌演练脚本（含真实报告 JSON/PNG）
-└── docs/experiment_log.md                        # 里程碑 1–13 完整工程实操、排障与真实量化评测日志
+└── docs/experiment_log.md                        # 里程碑 1–14 完整工程实操、排障与真实量化评测日志
 ```
 
 ---
@@ -86,7 +90,7 @@ uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 Copy-Item .env.example .env
 docker compose up -d --build
 
-# 本地全量离线回归测试（37 项单测 + ruff 零告警，无需启动外部 Docker）
+# 本地全量离线回归测试（46 项单测含微内核零硬编码红线与五维 RBAC + ruff 零告警，无需启动外部 Docker）
 uv sync --extra dev --extra rerank --extra agent --extra distributed
 uv run --extra dev ruff check src tests eval scripts
 uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
@@ -147,11 +151,11 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 | **Kafka 告警风暴 + Outbox/DLQ** | 4,000 条 8 单板并发告警注入 `board.alarms.raw` + 正常/损坏 PDF 经 PG Outbox 异步入库 | 写入 **`25,552 ev/s`**、端到端 **`5,714 ev/s`**、**降噪 `97.82%`**、有效文档 `kb_v: 1→2`、毒丸 PDF 3 次重试进 **`rag.ingest.dlq`** |
 | **OTel + Prometheus + 内存** | Jaeger v2 OTLP 链路 + Prometheus 指标采集 + `docker stats --no-stream` | **4 微服务全链路 Trace 入库**、5 采集目标全 UP、**13 容器常驻总内存仅 `1.54 GiB`** |
 
-完整 13 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)。
+完整 14 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)。
 
 ---
 
-## 演进路线（`v3.1` 对话式插件 Harness + 分布式云原生闭环）
+## 演进路线（`v4.0` 通用微内核插件 Harness + 企业级 IAM/RBAC/RLS 闭环）
 
 - [x] **v1.0**：204 页 TI 手册 V1→V2a/V2b 混合检索消融 + 10 场景 LangGraph Agent & MCP 2.x & Verifier + Stitch 4 视图工业控制台 + SSE 流式 + 硬件实体门控缓存 + SQLite Trace/多轮记忆 + 安全护栏
 - [x] **v1.1**：Docker 双容器全栈编排 + Gemini 4 Tier 1 三路架构对照（Token 省 `44.7x`）+ `gemini-decision-1` 无偏校准裁判 + 多模态时序图 PK
@@ -159,3 +163,4 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v2.1.0**：344 对零泄露 Verifier 偏好对 + True $\pi_{\text{ref}}$ DPO 两阶段后训练（`ZeroRetry 83.33% → 93.33%`、无脚手架纯模型 `100% / 100%`、防遗忘反升至 `97.7%`、P95 提速 `3.84x` vs 30B）+ Google Cloud Run Serverless 公网在线 Demo 上线 + GitHub 全量开源与实机截图交付
 - [x] **v3.0.0**：Phase 2.5 + Phase 3 分布式云原生 13 容器全栈落地（PG 16 `PostgresSaver` 断电恢复 + 高危写操作 `interrupt()` 审批、Redis 8 Fail-Open / 5 维缓存 / SSE `Last-Event-ID` 续传、Qdrant 原生 Dense+Sparse+ACL Recall@5 `99.0%` / `28.34 ms`、独立 MCP Streamable HTTP 强幂等容器、Apache Kafka 3.9 KRaft 告警风暴聚合与 Outbox/DLQ、OpenTelemetry/Jaeger/Prometheus/Grafana 观测闭环）
 - [x] **v3.1.0**：**对话式插件化 Agent Harness 重构 + Bright Studio 明亮界面重塑**（拆分 `boardops-rag` 只读与 `boardops-diagnostics` 受控读写双标准插件、统一多轮流式编排器、可选模型/权限切换/三层上下文预算与 `/compact`/多轮安全 5D 缓存、双子代理并行会诊、KV-Cache Layer 0 字节稳定前缀工程与 `cached_tokens` 遥测、对话内模型判断 + `PreToolUse` Hook 审批闭环、严格只读数据可视化监控台 `/admin`）
+- [x] **v4.0.0**：**通用微内核插件化 Agent Harness + 企业级多用户 IAM/五维 RBAC/PG 16 内核级 RLS + 生产硬化**（微内核零业务硬编码解耦 + 统一多后端原生 Function Calling 与模型 Fallback 链 + `ToolHub` 延迟加载 + `MCPHub` SSRF/AES-GCM 动态热接入 + 5 大零插件内置原语 + 新增 `core-web-research` 与 `core-workspace-sandbox` 通用插件 + 双模 JWT/Scoped API Key 真鉴权 + PostgreSQL 16 `FORCE ROW LEVEL SECURITY` 内核级隔离 + FinOps 配额熔断 + 跨副本级联 Cancel + `<untrusted_tool_output>` 防间接提示词注入 + Bright Studio v4.0 监控与静态 IAM 后台）

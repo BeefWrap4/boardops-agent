@@ -1,7 +1,7 @@
 {
   "name": "boardops-diagnostics",
   "displayName": "BoardOps Alarm Triage & Guarded Remediation",
-  "version": "3.1.0",
+  "version": "4.0.0",
   "category": "diagnostics",
   "accessMode": "read-write-guarded",
   "description": "有状态单板告警风暴去噪、十六进制寄存器位域精确解码、故障树拓扑定位、4 项确定性 Verifier 核验与对话内 HITL 高危写审批插件。",
@@ -21,7 +21,8 @@
   "readTools": [
     "query_board_alarms",
     "parse_register_bits",
-    "lookup_fault_tree"
+    "lookup_fault_tree",
+    "run_board_diagnosis"
   ],
   "writeTools": [
     "sim_unlock_spi_lock",
@@ -40,6 +41,27 @@
     {
       "command": "/multi",
       "description": "启动轻量多 Agent 并行会诊（并行隔离 RAG 调研子代理 + 单板排障子代理 / 双故障域并行仲裁）"
+    }
+  ],
+  "composerSlots": [
+    {
+      "type": "scenario_picker",
+      "endpoint": "/sim/scenarios",
+      "placeholder": "⚡ 单板故障场景..."
+    }
+  ],
+  "starterPrompts": [
+    {
+      "icon": "🛡️",
+      "title": "单板故障排障 + 对话内高危写审批",
+      "subtitle": "boardops-diagnostics · 确定性状态机 + PreToolUse Hook",
+      "prompt": "帮我排查 spi_bus_lockout 场景，如果确认是 SPI 写保护锁问题，请申请解锁修复。"
+    },
+    {
+      "icon": "🤖",
+      "title": "双子代理并行会诊（双故障乱序仲裁）",
+      "subtitle": "spawn_subagent · 隔离只读上下文并行协同",
+      "prompt": "/multi 排查 dual_fault_out_of_order_pwr_first 双故障场景，并行结合 ECN 勘误给出根因仲裁"
     }
   ]
 }
