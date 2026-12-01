@@ -225,13 +225,13 @@ class DockerSandboxExecutor(SandboxExecutor):
             return False
         try:
             proc = subprocess.run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"],
+                ["docker", "image", "inspect", self.image],
                 capture_output=True,
                 text=True,
                 timeout=3.0,
                 check=False,
             )
-            ok = proc.returncode == 0 and bool(proc.stdout.strip())
+            ok = proc.returncode == 0
         except Exception:  # noqa: BLE001
             ok = False
         self._avail_cache = (now, ok)
