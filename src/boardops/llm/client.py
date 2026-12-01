@@ -758,19 +758,71 @@ class LLMGateway:
         out_toks = 0
         cached_toks = 0
         seen_call_ids: set[str] = set()
+        pending_calls: dict[int, dict[str, Any]] = {}
+
+        def _flush_pending(idx_key: int) -> dict[str, Any] | None:
+            slot = pending_calls.pop(idx_key, None)
+            if slot is None:
+                return None
+            cid = str(slot["id"])
+            name = str(slot["name"])
+            if not name or cid in seen_call_ids:
+                return None
+            seen_call_ids.add(cid)
+            raw_json = "".join(slot["arg_chunks"]).strip()
+            parsed_args: dict[str, Any] = dict(slot["init_args"])
+            if raw_json:
+                try:
+                    loaded = json.loads(raw_json)
+                    if isinstance(loaded, dict):
+                        parsed_args.update(loaded)
+                    else:
+                        parsed_args["value"] = loaded
+                except json.JSONDecodeError:
+                    parsed_args["raw_arguments"] = raw_json
+            return {
+                "type": "tool_call",
+                "call": ToolCallChunk(call_id=cid, name=name, arguments=parsed_args),
+            }
 
         for event in self._get_gemini_client().interactions.create(**kwargs):
             if cancel_check and cancel_check():
                 yield {"type": "cancelled"}
                 break
             ev_type = getattr(event, "event_type", "")
-            if ev_type == "step.delta":
+            if ev_type == "step.start":
+                step_obj = getattr(event, "step", None)
+                if step_obj is not None and getattr(step_obj, "type", "") == "function_call":
+                    idx = int(getattr(event, "index", len(pending_calls)) or 0)
+                    cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
+                    init_args = getattr(step_obj, "arguments", None)
+                    pending_calls[idx] = {
+                        "id": cid,
+                        "name": str(getattr(step_obj, "name", "") or ""),
+                        "init_args": dict(init_args) if isinstance(init_args, dict) else {},
+                        "arg_chunks": [],
+                    }
+            elif ev_type == "step.delta":
                 delta_obj = getattr(event, "delta", None)
-                if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
+                d_type = getattr(delta_obj, "type", "") if delta_obj is not None else ""
+                if d_type == "text":
                     txt = getattr(delta_obj, "text", "") or ""
                     if txt:
                         yield {"type": "token", "delta": txt}
-            elif ev_type == "step.complete":
+                elif d_type == "arguments_delta":
+                    idx = int(getattr(event, "index", 0) or 0)
+                    chunk = getattr(delta_obj, "arguments", None)
+                    if idx in pending_calls and chunk is not None:
+                        if isinstance(chunk, str):
+                            pending_calls[idx]["arg_chunks"].append(chunk)
+                        elif isinstance(chunk, dict):
+                            pending_calls[idx]["init_args"].update(chunk)
+            elif ev_type in ("step.stop", "step.complete"):
+                idx_val = getattr(event, "index", None)
+                if idx_val is not None and int(idx_val) in pending_calls:
+                    emitted = _flush_pending(int(idx_val))
+                    if emitted is not None:
+                        yield emitted
                 step_obj = getattr(event, "step", None)
                 if step_obj is not None and getattr(step_obj, "type", "") == "function_call":
                     cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
@@ -785,7 +837,11 @@ class LLMGateway:
                                 arguments=dict(args) if isinstance(args, dict) else {"value": args},
                             ),
                         }
-            elif ev_type == "interaction.complete":
+            elif ev_type in ("interaction.completed", "interaction.complete"):
+                for leftover_idx in sorted(pending_calls):
+                    emitted = _flush_pending(leftover_idx)
+                    if emitted is not None:
+                        yield emitted
                 inter = getattr(event, "interaction", None)
                 if inter is not None:
                     usage = getattr(inter, "usage", None)
@@ -807,6 +863,11 @@ class LLMGateway:
                                         arguments=dict(args) if isinstance(args, dict) else {"value": args},
                                     ),
                                 }
+
+        for leftover_idx in sorted(pending_calls):
+            emitted = _flush_pending(leftover_idx)
+            if emitted is not None:
+                yield emitted
 
         observe_kv_cache_tokens(in_toks, cached_toks)
         yield {

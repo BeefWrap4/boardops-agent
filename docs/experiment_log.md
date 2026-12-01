@@ -463,7 +463,7 @@
   - `/` 升级为通用多插件工作台：顶部栏集成服务端真 JWT 身份切换与个人 API Key 弹窗；左侧栏按 RBAC 动态展示 4 大内置插件 + `+ 外部 MCP` 热接入弹窗；输入框根据启用插件动态渲染附件槽位、Starter Chips、Slash 补全菜单、`⏹ 停止` 按钮与 `👍/👎` 反馈；右侧检视器新增 FinOps 日配额条、三层上下文预算与防间接注入状态；
   - `/admin` 在保持**零运行态审批/执行按钮**的前提下，新增 `FinOps 租户日预算` KPI、`PG RLS FORCE ON` 状态标识与仅对 `platform_admin` 开放的 `👤 用户与 RBAC（静态 IAM）` 标签页（支持新建用户、调整角色/配额与只读查看不可变 IAM 审计日志）；`guest` 访问 `/ops/overview` 与 `/iam/users` 均返回 `403`。
 - **端到端验证与 Visual QA**：
-  - 全量单测 **`46/46 PASS`**（含微内核零硬编码红线、双模 JWT/API Key、五维 RBAC、子代理权限衰减、AST 沙箱越狱防护、间接注入污点升级、MCP SSRF 拦截与 FinOps 熔断）+ `ruff check` 零告警 + `DEMO_MODE=true` 无外部依赖冒烟通过；
+  - 全量单测 **`47/47 PASS`**（含微内核零硬编码红线、双模 JWT/API Key、五维 RBAC、子代理权限衰减、AST 沙箱越狱防护、间接注入污点升级、MCP SSRF 拦截、FinOps 熔断与 Gemini Interactions 流式 Function Calling 解析）+ `ruff check` 零告警 + `DEMO_MODE=true` 无外部依赖冒烟通过；
   - 13 容器分布式实机 Playwright 捕获两张高清截图（`docs/screenshots/01_v40_bright_universal_chat.png` 与 `docs/screenshots/02_v40_bright_admin_telemetry_iam.png`），经只读视觉子代理像素级复核：修复上下文预算字段映射、顶栏下拉防截断、Chart 4 徽章防换行与全页截图 `sticky` 导航归位后，实现 **0 Console Errors / 0 Page Errors / 双图 Visual QA PASS**，同步发版 `v4.0.0` 并更新部署至 Google Cloud Run 线上托管演示。
 
 

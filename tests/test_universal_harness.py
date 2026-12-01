@@ -295,3 +295,54 @@ def test_ssrf_guard_finops_quota_cancel_and_llm_fallback() -> None:
     evs = list(gw.generate_agent_turn_stream([{"role": "user", "content": "hi"}], provider="local", model="primary-bad"))
     assert any(e["type"] == "model_fallback" and "backup-8b" in e["to_model"] for e in evs)
     assert any(e["type"] == "token" for e in evs)
+
+
+def test_gemini_interactions_streaming_function_call_and_usage_parsing() -> None:
+    """确保 Gemini Interactions API 的 step.start + arguments_delta + step.stop + interaction.completed 精准解析。"""
+    from types import SimpleNamespace
+
+    fake_events = [
+        SimpleNamespace(
+            event_type="step.start",
+            index=1,
+            step=SimpleNamespace(type="function_call", id="call_gem_1", name="sandbox_run_python", arguments={}),
+        ),
+        SimpleNamespace(
+            event_type="step.delta",
+            index=1,
+            delta=SimpleNamespace(type="arguments_delta", arguments='{"code":"print(sum(i**2'),
+        ),
+        SimpleNamespace(
+            event_type="step.delta",
+            index=1,
+            delta=SimpleNamespace(type="arguments_delta", arguments=' for i in range(1, 101)))"}'),
+        ),
+        SimpleNamespace(event_type="step.stop", index=1),
+        SimpleNamespace(
+            event_type="interaction.completed",
+            interaction=SimpleNamespace(
+                steps=None,
+                usage=SimpleNamespace(total_input_tokens=104, total_output_tokens=28, total_cached_tokens=64),
+            ),
+        ),
+    ]
+
+    gw = LLMGateway(Settings(gemini_api_key="test-key"))
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=lambda **kw: iter(fake_events)))
+    gw._get_gemini_client = lambda: fake_client  # type: ignore[method-assign]
+
+    evs = list(
+        gw.generate_agent_turn_stream(
+            [{"role": "user", "content": "calc"}],
+            tools=[{"type": "function", "function": {"name": "sandbox_run_python", "parameters": {}}}],
+            provider="gemini",
+            model="gemini-4-hydrogen",
+        )
+    )
+    tc_evs = [e for e in evs if e["type"] == "tool_call"]
+    assert len(tc_evs) == 1
+    assert tc_evs[0]["call"].call_id == "call_gem_1"
+    assert tc_evs[0]["call"].name == "sandbox_run_python"
+    assert tc_evs[0]["call"].arguments == {"code": "print(sum(i**2 for i in range(1, 101)))"}
+    usage_ev = next(e for e in evs if e["type"] == "usage")
+    assert usage_ev["input_tokens"] == 104 and usage_ev["output_tokens"] == 28 and usage_ev["cached_tokens"] == 64

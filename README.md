@@ -90,7 +90,7 @@ uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 Copy-Item .env.example .env
 docker compose up -d --build
 
-# 本地全量离线回归测试（46 项单测含微内核零硬编码红线与五维 RBAC + ruff 零告警，无需启动外部 Docker）
+# 本地全量离线回归测试（47 项单测含微内核零硬编码红线与五维 RBAC + ruff 零告警，无需启动外部 Docker）
 uv sync --extra dev --extra rerank --extra agent --extra distributed
 uv run --extra dev ruff check src tests eval scripts
 uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
