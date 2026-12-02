@@ -22,6 +22,7 @@ from boardops.auth.crypto import (
     hash_password,
     verify_password,
 )
+from boardops.config import Settings, get_settings
 from boardops.ops.trace_store import TraceAndMemoryStore
 
 
@@ -86,7 +87,7 @@ def test_auth_service_login_api_keys_and_iam_crud() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         store = TraceAndMemoryStore(Path(tmp) / "iam.db")
         try:
-            svc = AuthService(store)
+            svc = AuthService(store, Settings(seed_default_users=True))
             login_res = svc.login("admin", "BoardOps#Admin2026")
             assert login_res is not None
             admin_p, jwt_tok = login_res
@@ -124,47 +125,66 @@ def test_auth_service_login_api_keys_and_iam_crud() -> None:
             store.close()
 
 
-def test_api_dual_mode_jwt_isolation_and_rbac_enforcement() -> None:
-    from boardops.api.main import app
+def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
+    import boardops.api.main as api_main
 
-    client = TestClient(app)
+    monkeypatch.setenv("AUTH_MODE", "demo_impersonate")
+    monkeypatch.setenv("SEED_DEFAULT_USERS", "true")
+    monkeypatch.setenv("ALLOW_DEV_DEFAULTS", "true")
+    get_settings.cache_clear()
+    api_main._AUTH_SERVICE = None
+    try:
+        client = TestClient(api_main.app)
 
-    # 1. Demo 换签真 JWT：guest vs rf_eng vs admin
-    r_guest = client.post("/auth/demo-switch", json={"username": "guest_user"})
-    assert r_guest.status_code == 200
-    tok_guest = r_guest.json()["token"]
+        # 1. Demo 换签真 JWT：guest 与 rf_eng 可演示切换，admin 严禁通过 demo-switch 免密提权
+        r_guest = client.post("/auth/demo-switch", json={"username": "guest_user"})
+        assert r_guest.status_code == 200
+        tok_guest = r_guest.json()["token"]
 
-    r_eng = client.post("/auth/demo-switch", json={"username": "rf_eng"})
-    assert r_eng.status_code == 200
-    tok_eng = r_eng.json()["token"]
+        r_eng = client.post("/auth/demo-switch", json={"username": "rf_eng"})
+        assert r_eng.status_code == 200
+        tok_eng = r_eng.json()["token"]
 
-    r_admin = client.post("/auth/demo-switch", json={"username": "admin"})
-    assert r_admin.status_code == 200
-    tok_admin = r_admin.json()["token"]
+        r_admin_demo = client.post("/auth/demo-switch", json={"username": "admin"})
+        assert r_admin_demo.status_code == 400
 
-    # 2. guest 访问 /ops/overview 和 /iam/users 严格 403（即使伪造 X-User-Role 头也无效）
-    h_guest_spoof = {"Authorization": f"Bearer {tok_guest}", "X-User-Role": "oncall_admin", "X-Security-Clearance": "2"}
-    assert client.get("/ops/overview", headers=h_guest_spoof).status_code == 403
-    assert client.get("/iam/users", headers=h_guest_spoof).status_code == 403
+        # admin 必须走真实密码登录 /auth/login
+        r_admin = client.post(
+            "/auth/login",
+            json={"username": "admin", "password": "BoardOps#Admin2026"},
+        )
+        assert r_admin.status_code == 200
+        tok_admin = r_admin.json()["token"]
 
-    # 3. 跨用户会话严格隔离：rf_eng 创建的会话，guest 看不到也不能读/删
-    s_eng = client.post(
-        "/chat/sessions",
-        json={"title": "RF 机密测试会话"},
-        headers={"Authorization": f"Bearer {tok_eng}"},
-    )
-    assert s_eng.status_code == 200
-    sid_eng = s_eng.json()["session_id"]
+        # 2. guest 访问 /ops/overview 和 /iam/users 严格 403（即使伪造 X-User-Role 头也无效）
+        h_guest_spoof = {"Authorization": f"Bearer {tok_guest}", "X-User-Role": "oncall_admin", "X-Security-Clearance": "2"}
+        assert client.get("/ops/overview", headers=h_guest_spoof).status_code == 403
+        assert client.get("/iam/users", headers=h_guest_spoof).status_code == 403
 
-    assert client.get(f"/chat/sessions/{sid_eng}/messages", headers={"Authorization": f"Bearer {tok_guest}"}).status_code == 404
-    assert client.delete(f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_guest}"}).status_code == 404
-    guest_sessions = client.get("/chat/sessions", headers={"Authorization": f"Bearer {tok_guest}"}).json()
-    assert all(s["session_id"] != sid_eng for s in guest_sessions)
+        # 3. 跨用户会话严格隔离：rf_eng 创建的会话，guest 看不到也不能读/删
+        s_eng = client.post(
+            "/chat/sessions",
+            json={"title": "RF 机密测试会话"},
+            headers={"Authorization": f"Bearer {tok_eng}"},
+        )
+        assert s_eng.status_code == 200
+        sid_eng = s_eng.json()["session_id"]
 
-    # 4. admin 可管理静态 IAM，查看用户列表与审计日志
-    iam_users = client.get("/iam/users", headers={"Authorization": f"Bearer {tok_admin}"})
-    assert iam_users.status_code == 200 and len(iam_users.json()) >= 4
-    assert all("password_hash" not in u for u in iam_users.json())
+        assert client.get(f"/chat/sessions/{sid_eng}/messages", headers={"Authorization": f"Bearer {tok_guest}"}).status_code == 404
+        assert client.delete(f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_guest}"}).status_code == 404
+        guest_sessions = client.get("/chat/sessions", headers={"Authorization": f"Bearer {tok_guest}"}).json()
+        assert all(s["session_id"] != sid_eng for s in guest_sessions)
 
-    # 清理测试会话
-    assert client.delete(f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_eng}"}).status_code == 200
+        # 4. admin 可管理静态 IAM，查看用户列表与审计日志
+        iam_users = client.get("/iam/users", headers={"Authorization": f"Bearer {tok_admin}"})
+        assert iam_users.status_code == 200 and len(iam_users.json()) >= 4
+        assert all("password_hash" not in u for u in iam_users.json())
+
+        # 清理测试会话
+        assert client.delete(f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_eng}"}).status_code == 200
+    finally:
+        monkeypatch.delenv("AUTH_MODE", raising=False)
+        monkeypatch.delenv("SEED_DEFAULT_USERS", raising=False)
+        monkeypatch.delenv("ALLOW_DEV_DEFAULTS", raising=False)
+        get_settings.cache_clear()
+        api_main._AUTH_SERVICE = None

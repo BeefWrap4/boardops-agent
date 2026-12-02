@@ -13,6 +13,7 @@ import re
 import uuid
 from pathlib import Path
 
+import pymupdf
 import pymupdf4llm
 from pydantic import BaseModel, Field
 
@@ -135,8 +136,13 @@ def _extract_primary_heading(md_text: str) -> str:
     return ""
 
 
-def parse_pdf_structured(pdf_path: Path) -> list[ParsedPage]:
+def parse_pdf_structured(pdf_path: Path, *, max_pages: int = 1000) -> list[ParsedPage]:
     """使用 pymupdf4llm 按页解析芯片手册为结构化 Markdown（保留表格与章节标题）。"""
+    with pymupdf.open(pdf_path) as doc:
+        if len(doc) > max_pages:
+            raise ValueError(
+                f"PDF 文档 '{pdf_path.name}' 页数超过上限（{len(doc)} > {max_pages}），已拒绝解析"
+            )
     page_docs = pymupdf4llm.to_markdown(
         str(pdf_path),
         page_chunks=True,
@@ -283,12 +289,16 @@ def chunk_structured_page(
         if buf_parts and buf_len + len(block_text) > max_chunk_chars:
             _flush_buf()
 
-        # 单个超长纯文本段落兜底切分
+        # 单个超长纯文本段落兜底切分（确保步长恒 >= 1，兼容任意小的 max_chunk_chars）
         if len(block_text) > max_chunk_chars:
-            for i in range(0, len(block_text), max_chunk_chars - 120):
+            overlap = min(120, max(0, max_chunk_chars // 4))
+            step = max(1, max_chunk_chars - overlap)
+            for i in range(0, len(block_text), step):
                 piece = block_text[i : i + max_chunk_chars].strip()
                 if piece:
                     raw_chunks.append((piece, False, active_section))
+                if i + max_chunk_chars >= len(block_text):
+                    break
         else:
             buf_parts.append(block_text)
             buf_len += len(block_text) + 2

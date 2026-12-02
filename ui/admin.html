@@ -83,7 +83,7 @@
       </p>
       <div class="flex items-center justify-center gap-2 pt-2">
         <a href="/" class="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50">返回对话工作台</a>
-        <button id="admin-demo-elevate-btn" onclick="switchToDemoAdmin()" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">演示切换为平台管理员</button>
+        <button id="admin-demo-elevate-btn" onclick="switchToDemoAdmin()" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">演示切换为值班专家（只读大盘）</button>
       </div>
     </div>
   </div>
@@ -410,19 +410,25 @@
 
   <script>
     const CHARTS = {};
+    // 清理历史版本遗留的 localStorage JWT，全面改用服务端 HttpOnly Cookie 凭据
+    try { localStorage.removeItem('boardops_jwt'); } catch (_) {}
     const ADMIN_STATE = {
-      token: localStorage.getItem('boardops_jwt') || '',
       principal: null,
       policy: null,
-      authMode: 'demo_impersonate',
+      authMode: 'required',
     };
 
     function authHeaders() {
-      return ADMIN_STATE.token ? { 'Authorization': 'Bearer ' + ADMIN_STATE.token } : {};
+      return {};
     }
 
     function esc(s) {
-      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function switchAuditTab(tabName) {
@@ -719,31 +725,28 @@
     async function switchToDemoAdmin() {
       const sw = await fetch('/auth/demo-switch', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'admin' }),
+        body: JSON.stringify({ username: 'oncall_lead' }),
       });
       if (sw.ok) {
-        const d = await sw.json();
-        ADMIN_STATE.token = d.token || '';
-        localStorage.setItem('boardops_jwt', ADMIN_STATE.token);
         location.reload();
       }
     }
 
     async function ensureAdminAuth() {
-      if (!ADMIN_STATE.token) {
+      let meResp = await fetch('/auth/me', { credentials: 'same-origin', headers: authHeaders() });
+      if (!meResp.ok) {
         const sw = await fetch('/auth/demo-switch', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: 'admin' }),
+          body: JSON.stringify({ username: 'oncall_lead' }),
         });
         if (sw.ok) {
-          const d = await sw.json();
-          ADMIN_STATE.token = d.token || '';
-          localStorage.setItem('boardops_jwt', ADMIN_STATE.token);
+          meResp = await fetch('/auth/me', { credentials: 'same-origin', headers: authHeaders() });
         }
       }
-      const meResp = await fetch('/auth/me', { headers: authHeaders() });
       if (!meResp.ok) {
         document.getElementById('admin-main').classList.add('hidden');
         document.getElementById('admin-403-gate').classList.remove('hidden');
@@ -839,7 +842,7 @@
             ${t.verified === true ? '<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">PASS</span>' : ''}
           </td>
           <td class="py-2 pr-3 font-mono text-slate-600">${t.latency_ms} ms</td>
-          <td class="py-2"><button onclick="showTraceDetail('${esc(t.trace_id)}')" class="text-blue-600 hover:underline font-medium">查看 JSON</button></td>
+          <td class="py-2"><button type="button" data-trace-id="${esc(t.trace_id)}" class="trace-detail-btn text-blue-600 hover:underline font-medium">查看 JSON</button></td>
         </tr>
       `).join('') : '<tr><td colspan="7" class="py-6 text-center text-slate-400">暂无请求 Trace</td></tr>';
 
@@ -948,7 +951,7 @@
         <tr class="hover:bg-slate-50">
           <td class="py-2 pr-3"><div class="font-mono font-semibold text-slate-800">${esc(u.username)}</div><div class="text-[10px] text-slate-400">${esc(u.display_name)}</div></td>
           <td class="py-2 pr-3">
-            <select onchange="iamPatchUser('${esc(u.user_id)}', { role: this.value })" class="px-2 py-1 rounded border border-slate-200 bg-white font-mono text-xs">
+            <select data-user-id="${esc(u.user_id)}" class="iam-role-select px-2 py-1 rounded border border-slate-200 bg-white font-mono text-xs">
               ${['platform_admin', 'oncall_admin', 'engineer', 'viewer', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
             </select>
           </td>
@@ -956,7 +959,7 @@
           <td class="py-2 pr-3 font-mono text-slate-400">${esc((u.last_login_at || '--').slice(0, 19))}</td>
           <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-mono ${u.is_active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${u.is_active ? '启用' : '已停用'}</span></td>
           <td class="py-2">
-            <button onclick="iamPatchUser('${esc(u.user_id)}', { is_active: ${!u.is_active} })" class="text-xs font-medium ${u.is_active ? 'text-rose-600' : 'text-emerald-600'} hover:underline">${u.is_active ? '停用账号' : '重新启用'}</button>
+            <button type="button" data-user-id="${esc(u.user_id)}" data-next-active="${u.is_active ? 'false' : 'true'}" class="iam-toggle-btn text-xs font-medium ${u.is_active ? 'text-rose-600' : 'text-emerald-600'} hover:underline">${u.is_active ? '停用账号' : '重新启用'}</button>
           </td>
         </tr>
       `).join('');
@@ -1003,11 +1006,27 @@
     async function iamPatchUser(userId, patch) {
       await fetch(`/iam/users/${encodeURIComponent(userId)}`, {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(patch),
       });
       await loadIamPanel();
     }
+
+    document.getElementById('traces-tbody')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.trace-detail-btn');
+      if (btn && btn.dataset.traceId) showTraceDetail(btn.dataset.traceId);
+    });
+    document.getElementById('iam-users-tbody')?.addEventListener('change', (e) => {
+      const sel = e.target.closest('.iam-role-select');
+      if (sel && sel.dataset.userId) iamPatchUser(sel.dataset.userId, { role: sel.value });
+    });
+    document.getElementById('iam-users-tbody')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.iam-toggle-btn');
+      if (btn && btn.dataset.userId) {
+        iamPatchUser(btn.dataset.userId, { is_active: btn.dataset.nextActive === 'true' });
+      }
+    });
 
     loadAllTelemetry();
   </script>

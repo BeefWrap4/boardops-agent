@@ -134,7 +134,15 @@ class AlarmStormWindowBuffer:
                 mode_pin_meaning=mode_pin_meaning,
             )
 
-            bucket = int(time.time() // max(1, self.dedup_bucket_sec))
+            # 基于首条告警事件时间戳分桶（而非 flush 墙上时钟），保证重放幂等且不随消费延迟漂移
+            event_ts = time.time()
+            if first is not None and getattr(first, "timestamp", None):
+                try:
+                    dt = datetime.fromisoformat(str(first.timestamp))
+                    event_ts = dt.timestamp()
+                except ValueError:
+                    pass
+            bucket = int(event_ts // max(1, self.dedup_bucket_sec))
             incident_id = f"inc_{board_id}_{primary_device}_{primary_alarm}_{bucket}"
             agg_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             diagnosis_payload = {
@@ -205,7 +213,7 @@ async def run_alarm_worker() -> None:
         bootstrap_servers=bootstrap,
         group_id="boardops-alarm-workers",
         auto_offset_reset="earliest",
-        enable_auto_commit=True,
+        enable_auto_commit=False,
         max_poll_records=500,
     )
     producer = AIOKafkaProducer(bootstrap_servers=bootstrap)
@@ -226,6 +234,8 @@ async def run_alarm_worker() -> None:
     try:
         while True:
             batch = await consumer.getmany(timeout_ms=250, max_records=1000)
+            flushed_any = False
+            flush_failed = False
             for records in batch.values():
                 for rec in records:
                     try:
@@ -239,31 +249,45 @@ async def run_alarm_worker() -> None:
                     )
                     should_flush = window_buf.add_event(board_id, payload)
                     if should_flush:
-                        inc = window_buf.flush_board(board_id, store=store)
-                        if inc is not None:
-                            await producer.send(
-                                "board.incidents.deduped",
-                                key=board_id.encode("utf-8"),
-                                value=json.dumps(inc, ensure_ascii=False).encode("utf-8"),
-                            )
+                        try:
+                            inc = await asyncio.to_thread(window_buf.flush_board, board_id, store=store)
+                            if inc is not None:
+                                await producer.send_and_wait(
+                                    "board.incidents.deduped",
+                                    key=board_id.encode("utf-8"),
+                                    value=json.dumps(inc, ensure_ascii=False).encode("utf-8"),
+                                )
+                                flushed_any = True
+                        except Exception as exc:  # noqa: BLE001
+                            flush_failed = True
+                            logger.error("Failed to flush/publish alarm incident for %s: %s", board_id, exc)
 
             for board_id in window_buf.due_boards():
-                inc = window_buf.flush_board(board_id, store=store)
-                if inc is not None:
-                    await producer.send(
-                        "board.incidents.deduped",
-                        key=board_id.encode("utf-8"),
-                        value=json.dumps(inc, ensure_ascii=False).encode("utf-8"),
-                    )
-                    logger.info(
-                        "Flushed incident %s (board=%s, raw=%d -> clusters=%d, noise_reduction=%.1f%%, %.2fms)",
-                        inc["incident_id"],
-                        board_id,
-                        inc["raw_event_count"],
-                        inc["unique_cluster_count"],
-                        inc["noise_reduction_pct"],
-                        inc["aggregation_latency_ms"],
-                    )
+                try:
+                    inc = await asyncio.to_thread(window_buf.flush_board, board_id, store=store)
+                    if inc is not None:
+                        await producer.send_and_wait(
+                            "board.incidents.deduped",
+                            key=board_id.encode("utf-8"),
+                            value=json.dumps(inc, ensure_ascii=False).encode("utf-8"),
+                        )
+                        flushed_any = True
+                        logger.info(
+                            "Flushed incident %s (board=%s, raw=%d -> clusters=%d, noise_reduction=%.1f%%, %.2fms)",
+                            inc["incident_id"],
+                            board_id,
+                            inc["raw_event_count"],
+                            inc["unique_cluster_count"],
+                            inc["noise_reduction_pct"],
+                            inc["aggregation_latency_ms"],
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    flush_failed = True
+                    logger.error("Failed to flush due alarm incident for %s: %s", board_id, exc)
+
+            # 仅当窗口事件已成功持久化并确认送达下游 Kafka 后才手动提交偏移量（At-Least-Once，零静默丢事件）
+            if flushed_any and not flush_failed and not any(window_buf._buffers.values()):
+                await consumer.commit()
     finally:
         await consumer.stop()
         await producer.stop()

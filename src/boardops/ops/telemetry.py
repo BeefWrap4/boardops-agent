@@ -38,6 +38,26 @@ except ImportError:
     _OTEL_AVAILABLE = False
 
 _TRACER_INITIALIZED = False
+_KNOWN_METRIC_DEPTS: frozenset[str] = frozenset(
+    {"public", "guest", "rf_hw", "baseband", "oncall", "ops", "hw_qa", "sso", "admin", "general"}
+)
+_KNOWN_BOARDS: set[str] = set()
+_MAX_BOARD_CARDINALITY = 32
+
+
+def _bound_dept_label(dept: str) -> str:
+    clean = (dept or "").strip().lower()
+    return clean if clean in _KNOWN_METRIC_DEPTS else "other"
+
+
+def _bound_board_label(board_id: str) -> str:
+    clean = (board_id or "").strip()[:32] or "unknown"
+    if clean in _KNOWN_BOARDS:
+        return clean
+    if len(_KNOWN_BOARDS) < _MAX_BOARD_CARDINALITY:
+        _KNOWN_BOARDS.add(clean)
+        return clean
+    return "other_board"
 
 if _PROM_AVAILABLE:
     CACHE_HITS_TOTAL = Counter(
@@ -132,8 +152,9 @@ def init_telemetry(
     *,
     service_name: str | None = None,
     settings: Settings | None = None,
+    expose_metrics: bool = False,
 ) -> bool:
-    """初始化 OpenTelemetry OTLP 追踪与 Prometheus FastAPI /metrics 暴露。"""
+    """初始化 OpenTelemetry OTLP 追踪与 Prometheus FastAPI 指标采集（默认不匿名裸露 /metrics）。"""
     global _TRACER_INITIALIZED
     cfg = settings or get_settings()
     svc_name = service_name or cfg.otel_service_name
@@ -142,10 +163,12 @@ def init_telemetry(
         try:
             from prometheus_fastapi_instrumentator import Instrumentator
 
-            Instrumentator(
+            inst = Instrumentator(
                 should_group_status_codes=False,
                 excluded_handlers=["/metrics"],
-            ).instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
+            ).instrument(app)
+            if expose_metrics:
+                inst.expose(app, endpoint="/metrics", include_in_schema=False)
         except Exception as exc:  # noqa: BLE001
             logger.debug("Prometheus FastAPI instrumentation skipped: %s", exc)
 
@@ -163,7 +186,7 @@ def init_telemetry(
         provider = TracerProvider(resource=resource)
         exporter = OTLPSpanExporter(
             endpoint=cfg.otel_exporter_otlp_endpoint,
-            insecure=True,
+            insecure=cfg.otel_exporter_otlp_insecure,
         )
         provider.add_span_processor(BatchSpanProcessor(exporter))
         otel_trace.set_tracer_provider(provider)
@@ -231,12 +254,12 @@ def record_approval_interrupt(action_name: str, decision: str) -> None:
 
 def record_acl_request(user_dept: str, clearance: int) -> None:
     if _PROM_AVAILABLE:
-        ACL_FILTERED_REQUESTS_TOTAL.labels(user_dept=user_dept, clearance=str(clearance)).inc()
+        ACL_FILTERED_REQUESTS_TOTAL.labels(user_dept=_bound_dept_label(user_dept), clearance=str(clearance)).inc()
 
 
 def record_alarm_events(board_id: str, count: int) -> None:
     if _PROM_AVAILABLE:
-        ALARM_EVENTS_PROCESSED_TOTAL.labels(board_id=board_id).inc(count)
+        ALARM_EVENTS_PROCESSED_TOTAL.labels(board_id=_bound_board_label(board_id)).inc(count)
 
 
 def record_incident_created(primary_device: str) -> None:

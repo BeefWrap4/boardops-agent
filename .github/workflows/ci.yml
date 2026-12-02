@@ -12,6 +12,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   UV_DEFAULT_INDEX: https://pypi.org/simple/
   PYTHONUNBUFFERED: "1"
@@ -43,6 +46,7 @@ jobs:
         env:
           DEMO_MODE: "true"
           AUTH_MODE: "demo_impersonate"
+          ALLOW_DEV_DEFAULTS: "true"
         run: |
           uv run --no-sync python -c "
           from fastapi.testclient import TestClient
@@ -51,14 +55,14 @@ jobs:
           assert c.get('/health').status_code == 200
           assert c.get('/').status_code == 200
           assert c.get('/admin').status_code == 200
+          assert c.post('/auth/demo-switch', json={'username': 'admin'}).status_code == 400
           g_tok = c.post('/auth/demo-switch', json={'username': 'guest_user'}).json()['token']
           assert c.get('/ops/overview', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403
           assert c.get('/iam/users', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403
-          a_tok = c.post('/auth/demo-switch', json={'username': 'admin'}).json()['token']
-          a_hdr = {'Authorization': f'Bearer {a_tok}'}
-          assert c.get('/ops/overview', headers=a_hdr).status_code == 200
-          assert len(c.get('/iam/users', headers=a_hdr).json()) >= 4
-          assert len(c.get('/plugins', headers=a_hdr).json()['plugins']) >= 4
+          o_tok = c.post('/auth/demo-switch', json={'username': 'oncall_lead'}).json()['token']
+          o_hdr = {'Authorization': f'Bearer {o_tok}'}
+          assert c.get('/ops/overview', headers=o_hdr).status_code == 200
+          assert len(c.get('/plugins', headers=o_hdr).json()['plugins']) >= 4
           print('CI_DEMO_SMOKE_PASS')
           "
 

@@ -131,6 +131,8 @@ def test_hybrid_v2_recovers_exact_register_when_dense_is_blind(tmp_path: Path) -
     try:
         from qdrant_client.models import Distance, PointStruct, VectorParams
 
+        from boardops.ops.security import ACLContext
+
         qdrant.create_collection(
             collection_name=rag.collection,
             vectors_config=VectorParams(size=4, distance=Distance.COSINE),
@@ -145,6 +147,8 @@ def test_hybrid_v2_recovers_exact_register_when_dense_is_blind(tmp_path: Path) -
                         "source_file": c.source_file,
                         "page": c.page,
                         "section_title": c.section_title,
+                        "allowed_depts": ["public"],
+                        "security_level": 0,
                         "child_text": c.child_text,
                         "parent_text": c.parent_text,
                     },
@@ -153,7 +157,15 @@ def test_hybrid_v2_recovers_exact_register_when_dense_is_blind(tmp_path: Path) -
             ],
         )
 
-        hits = rag.retrieve("LMK04828 寄存器 0x184 的各个位域是什么？", top_k=2, use_reranker=True)
+        # 未提供 ACLContext 时严格 Fail-Closed 返回空列表
+        assert rag.retrieve("LMK04828 寄存器 0x184 的各个位域是什么？", top_k=2, use_reranker=True) == []
+
+        hits = rag.retrieve(
+            "LMK04828 寄存器 0x184 的各个位域是什么？",
+            top_k=2,
+            use_reranker=True,
+            acl_context=ACLContext(user_dept="admin", security_clearance=2),
+        )
         assert hits[0].page == 100
         assert "0x184" in hits[0].parent_text
     finally:

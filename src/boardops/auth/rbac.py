@@ -80,16 +80,34 @@ ROLE_POLICIES: dict[RoleName, RolePolicy] = {
 }
 
 
+VALID_API_KEY_SCOPES: frozenset[str] = frozenset(
+    {
+        "chat",
+        "rag",
+        "tools:read",
+        "tools:write",
+        "mcp:connect",
+        "admin:read",
+        "iam:write",
+        "*",
+    }
+)
+
+
+def _has_scope(principal: Principal, required: str) -> bool:
+    return "*" in principal.scopes or required in principal.scopes
+
+
 def get_role_policy(role: RoleName) -> RolePolicy:
     return ROLE_POLICIES.get(role, ROLE_POLICIES["guest"])
 
 
 def can_access_admin(principal: Principal) -> bool:
-    return get_role_policy(principal.role).allow_admin_observability
+    return get_role_policy(principal.role).allow_admin_observability and _has_scope(principal, "admin:read")
 
 
 def can_manage_iam(principal: Principal) -> bool:
-    return get_role_policy(principal.role).allow_iam_manage
+    return get_role_policy(principal.role).allow_iam_manage and _has_scope(principal, "iam:write")
 
 
 def can_use_plugin(principal: Principal, plugin_name: str, access_mode: str) -> bool:
@@ -106,6 +124,8 @@ def can_use_plugin(principal: Principal, plugin_name: str, access_mode: str) -> 
 
 def can_connect_external_mcp(principal: Principal, owner_scope: Literal["user", "tenant"]) -> bool:
     pol = get_role_policy(principal.role)
+    if not (_has_scope(principal, "mcp:connect") or _has_scope(principal, "tools:write")):
+        return False
     if owner_scope == "tenant":
         return pol.allow_external_mcp_tenant
     return pol.allow_external_mcp_user
@@ -127,8 +147,10 @@ def evaluate_tool_risk(
     # API Key 作用域校验：如果仅含 tools:read 而不含 * / tools:write，禁止写操作
     if "*" not in principal.scopes and "tools:write" not in principal.scopes:
         return "block"
-    # 任意写操作或破坏性操作一律强制对话内人工确认（HITL）；被外部不可信输出污染时更禁止绕过
-    _ = (plugin_name, tainted_by_external)
+    # 污点隔离强策略：接触外部不可信数据后，直接阻断破坏性操作，写操作强制 HITL 审批
+    if tainted_by_external and risk_level == "destructive":
+        return "block"
+    _ = plugin_name
     return "ask_user"
 
 
@@ -166,6 +188,7 @@ def attenuate_principal_for_subagent(
         )
     return parent.model_copy(
         update={
-            "scopes": [s for s in parent.scopes if s != "iam:write"] or ["chat", "rag", "tools:read"],
+            "scopes": [s for s in parent.scopes if s not in {"iam:write", "admin:read"}]
+            or ["chat", "rag", "tools:read"],
         }
     )

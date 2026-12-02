@@ -6,6 +6,7 @@ import html
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 import httpx
 
@@ -55,29 +56,45 @@ def register_universal_plugins(
     def _fetch_webpage(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         _ = ctx
         url = str(args.get("url") or "").strip()
-        ok, reason = validate_external_url(url, allow_private=False)
-        if not ok:
-            return {"ok": False, "url": url, "error": reason}
         max_bytes = 512 * 1024
+        max_hops = 3
+        current_url = url
         try:
-            with httpx.Client(timeout=12.0, follow_redirects=True, max_redirects=3) as client:
-                resp = client.get(url, headers={"User-Agent": "BoardOps-Universal-Harness/4.0"})
-                # 校验重定向后的最终 URL 防止重定向 SSRF 绕过
-                ok_final, reason_final = validate_external_url(str(resp.url), allow_private=False)
-                if not ok_final:
-                    return {"ok": False, "url": str(resp.url), "error": f"重定向目标被拦截：{reason_final}"}
-                resp.raise_for_status()
-                raw_bytes = resp.content[:max_bytes]
-                text = _html_to_clean_text(raw_bytes.decode(resp.encoding or "utf-8", errors="replace"))
-                return {
-                    "ok": True,
-                    "url": str(resp.url),
-                    "status_code": resp.status_code,
-                    "chars": len(text),
-                    "content": text[:6000],
-                }
+            # 禁用自动跟随重定向：逐跳前置校验 Location 防止 302 Blind SSRF，并流式截断防大包 OOM
+            with httpx.Client(timeout=12.0, follow_redirects=False) as client:
+                for _hop in range(max_hops + 1):
+                    ok, reason = validate_external_url(current_url, allow_private=False)
+                    if not ok:
+                        return {"ok": False, "url": current_url, "error": f"SSRF 拦截：{reason}"}
+                    with client.stream(
+                        "GET",
+                        current_url,
+                        headers={"User-Agent": "BoardOps-Universal-Harness/4.2"},
+                    ) as resp:
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            loc = (resp.headers.get("location") or "").strip()
+                            if not loc:
+                                return {"ok": False, "url": current_url, "error": "重定向响应缺少 Location 头"}
+                            current_url = urljoin(current_url, loc)
+                            continue
+                        resp.raise_for_status()
+                        buf = bytearray()
+                        for chunk in resp.iter_bytes(chunk_size=16384):
+                            buf.extend(chunk)
+                            if len(buf) >= max_bytes:
+                                break
+                        raw_bytes = bytes(buf[:max_bytes])
+                        text = _html_to_clean_text(raw_bytes.decode(resp.encoding or "utf-8", errors="replace"))
+                        return {
+                            "ok": True,
+                            "url": str(resp.url),
+                            "status_code": resp.status_code,
+                            "chars": len(text),
+                            "content": text[:6000],
+                        }
+                return {"ok": False, "url": current_url, "error": f"重定向次数超过上限 ({max_hops})"}
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "url": url, "error": f"网页抓取失败：{exc}"}
+            return {"ok": False, "url": current_url, "error": f"网页抓取失败：{exc}"}
 
     tool_hub.register(
         ToolDescriptor(
@@ -233,6 +250,13 @@ def register_universal_plugins(
     )
 
     def _run_python_calc(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        if cfg.demo_mode and not cfg.allow_dev_defaults and sandbox.backend_name != "docker_ephemeral_container":
+            return {
+                "ok": False,
+                "backend": sandbox.backend_name,
+                "stdout": "",
+                "error": "公开演示模式（无容器隔离）已禁用代码执行沙箱以保障宿主机与云端凭据安全。",
+            }
         code = str(args.get("code") or "")
         ws_root = _get_root(ctx) if "principal" in ctx else None
         return sandbox.run_python(code, timeout_sec=5.0, workspace_dir=ws_root)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from typing import Any
 
@@ -57,6 +58,8 @@ class RedisDistributedLayer:
         self._client: Any | None = None
         self._rate_script: Any | None = None
         self._local_seq: int = 0
+        self._owner_lock = threading.Lock()
+        self._local_sse_owners: dict[str, tuple[str, str, float]] = {}
 
         if self.redis_url and _REDIS_AVAILABLE:
             self._client = redis.Redis.from_url(
@@ -192,7 +195,96 @@ class RedisDistributedLayer:
             record_redis_fail_open("set_exact_cache")
             return False
 
-    # ==================== 4. SSE 断线重连事件缓冲（Redis Streams + Last-Event-ID） ====================
+    # ==================== 4. SSE 断线重连事件缓冲（Redis Streams + 归属隔离 + Last-Event-ID） ====================
+
+    def register_sse_owner(self, run_id: str, *, tenant_id: str, user_id: str, ttl_sec: int = 360) -> None:
+        """记录 SSE run_id 归属（租户+用户），防止跨用户重放或向他人流注入伪造帧。"""
+        exp = time.time() + ttl_sec
+        with self._owner_lock:
+            if len(self._local_sse_owners) > 2048:
+                now = time.time()
+                self._local_sse_owners = {k: v for k, v in self._local_sse_owners.items() if v[2] > now}
+            self._local_sse_owners[run_id] = (tenant_id, user_id, exp)
+        if self._client is not None:
+            try:
+                self._client.setex(
+                    f"boardops:sse:owner:{run_id}",
+                    ttl_sec,
+                    json.dumps({"tenant_id": tenant_id, "user_id": user_id}),
+                )
+            except Exception:  # noqa: BLE001
+                record_redis_fail_open("register_sse_owner")
+
+    def verify_sse_owner(
+        self,
+        run_id: str,
+        *,
+        tenant_id: str,
+        user_id: str,
+        is_admin: bool = False,
+    ) -> bool:
+        """校验调用方是否有权读取或续传指定 run_id 的 SSE 事件流。"""
+        with self._owner_lock:
+            local = self._local_sse_owners.get(run_id)
+        if local is not None:
+            o_tid, o_uid, exp = local
+            if exp > time.time():
+                return o_tid == tenant_id and (is_admin or o_uid == user_id)
+        if self._client is not None:
+            try:
+                raw = self._client.get(f"boardops:sse:owner:{run_id}")
+                if not raw:
+                    return False
+                owner = json.loads(raw)
+                return owner.get("tenant_id") == tenant_id and (is_admin or owner.get("user_id") == user_id)
+            except Exception:  # noqa: BLE001
+                record_redis_fail_open("verify_sse_owner")
+                return False
+        return False
+
+    # ==================== 5. 公共计数器与 JWT 吊销封装 ====================
+
+    def get_int(self, key: str) -> int | None:
+        if self._client is None:
+            return None
+        try:
+            val = self._client.get(key)
+            return int(val) if val is not None else None
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("get_int")
+            return None
+
+    def incr_with_ttl(self, key: str, delta: int, *, ttl_sec: int = 90_000) -> int | None:
+        if self._client is None:
+            return None
+        try:
+            pipe = self._client.pipeline()
+            pipe.incrby(key, int(delta))
+            pipe.expire(key, ttl_sec)
+            res = pipe.execute()
+            return int(res[0])
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("incr_with_ttl")
+            return None
+
+    def revoke_jti(self, jti: str, *, ttl_sec: int = 86_400) -> bool:
+        if self._client is None:
+            return False
+        try:
+            self._client.setex(f"boardops:jwt_revoked:{jti}", max(60, int(ttl_sec)), "1")
+            return True
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("revoke_jti")
+            return False
+
+    def is_jti_revoked(self, jti: str) -> bool:
+        if self._client is None:
+            return False
+        try:
+            return bool(self._client.get(f"boardops:jwt_revoked:{jti}"))
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("is_jti_revoked")
+            return False
 
     def publish_sse_event(
         self,

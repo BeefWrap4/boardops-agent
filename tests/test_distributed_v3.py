@@ -280,14 +280,16 @@ def test_m4_standalone_mcp_streamable_http_security_and_idempotency() -> None:
                 body_unauth = json.loads(r_unauth.json()["result"]["content"][0]["text"])
                 assert body_unauth["authorized"] is False and body_unauth["http_status"] == 403
 
-                # 2) 合法 HMAC 令牌 + 相同 idempotency_key 重放 3 次 -> 底层仅执行 1 次
+                # 2) 合法 HMAC 令牌（强绑定 idempotency_key）+ 相同 idempotency_key 重放 3 次 -> 底层仅执行 1 次
                 secret = get_settings().mcp_approval_secret
+                idem_key = "idem_mcp_triple_replay_01"
                 token = mint_approval_token(
                     secret,
                     thread_id="th_sec_1",
                     action_name="sim_unlock_spi_lock",
                     target_device="PLL_LMK04828",
                     approver="oncall_lead",
+                    idempotency_key=idem_key,
                 )
                 ok, who = verify_approval_token(
                     secret,
@@ -295,10 +297,10 @@ def test_m4_standalone_mcp_streamable_http_security_and_idempotency() -> None:
                     thread_id="th_sec_1",
                     action_name="sim_unlock_spi_lock",
                     target_device="PLL_LMK04828",
+                    idempotency_key=idem_key,
                 )
                 assert ok is True and who == "oncall_lead"
 
-                idem_key = "idem_mcp_triple_replay_01"
                 results = []
                 for idx in range(3):
                     resp = client.post(
@@ -327,6 +329,29 @@ def test_m4_standalone_mcp_streamable_http_security_and_idempotency() -> None:
                 assert results[2]["idempotent_replay"] is True
                 assert results[0]["execution_id"] == results[1]["execution_id"] == results[2]["execution_id"]
                 assert get_write_execution_count(f"sim_unlock_spi_lock:{idem_key}") == 1
+
+                # 3) 拿同一令牌换一个新 idempotency_key 企图跨次重放 -> 严格 403 拒绝
+                r_replay_new = client.post(
+                    "/mcp",
+                    headers=headers,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": "call_hijack",
+                        "method": "tools/call",
+                        "params": {
+                            "name": "sim_unlock_spi_lock",
+                            "arguments": {
+                                "target_device": "PLL_LMK04828",
+                                "thread_id": "th_sec_1",
+                                "approval_token": token,
+                                "idempotency_key": "idem_hijack_new",
+                                "role": "oncall_admin",
+                            },
+                        },
+                    },
+                )
+                body_hijack = json.loads(r_replay_new.json()["result"]["content"][0]["text"])
+                assert body_hijack["authorized"] is False and body_hijack["http_status"] == 403
         finally:
             set_audit_store(None)
             store.close()

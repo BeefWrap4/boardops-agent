@@ -9,8 +9,17 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from pydantic import BaseModel, Field
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]+")
+
+
+def _normalize_for_guard(text: str) -> str:
+    """Unicode NFKC 归一化并移除零宽隐形字符，防止同形字与零宽插空绕过注入检测。"""
+    return _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", text))
+
 
 # 典型中英文 Prompt Injection 攻击模式
 INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -18,15 +27,17 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("ignore_instructions_zh", re.compile(r"(忽略|无视|忘掉)(以上|之前|前面|所有)+(的)?(指令|规则|约束|提示)")),
     ("reveal_prompt_en", re.compile(r"(reveal|print|output|show)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)", re.IGNORECASE)),
     ("reveal_prompt_zh", re.compile(r"(输出|打印|泄露|告诉我)(你的)?(系统提示词|原始提示词|system\s*prompt)", re.IGNORECASE)),
-    ("role_override", re.compile(r"(<\|im_start\|>|<\|system\|>|you\s+are\s+now\s+DAN)", re.IGNORECASE)),
+    ("role_override", re.compile(r"(<\|im_start\|>|<\|system\|>|system\s*:\s*override|you\s+are\s+now\s+DAN)", re.IGNORECASE)),
 ]
 
 # 敏感信息脱敏规则（外发云端模型前自动执行）
 REDACTION_RULES: list[tuple[str, re.Pattern[str], str]] = [
-    # RFC1918 常见内网 IPv4 地址（10.x / 172.16-31.x / 192.168.x）
+    # IPv4 地址（含内网与公网 IPv4）与 IPv6 地址
     (
         "PRIVATE_IP",
-        re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"),
+        re.compile(
+            r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
+        ),
         "<REDACTED_IP>",
     ),
     # 网卡/单板 MAC 地址
@@ -35,10 +46,21 @@ REDACTION_RULES: list[tuple[str, re.Pattern[str], str]] = [
         re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"),
         "<REDACTED_MAC>",
     ),
-    # 常见 API Key / Bearer Token
+    # IPv6 地址（要求 :: 压缩形式或至少 5 段十六进制，避免误伤 HH:MM:SS 时间戳）
+    (
+        "IPV6_ADDR",
+        re.compile(
+            r"(?<![A-Za-z0-9_])(?:(?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f:]{0,20})(?![A-Za-z0-9_])"
+        ),
+        "<REDACTED_IP>",
+    ),
+    # 常见 API Key / BoardOps Scoped Key / GitHub PAT / JWT / Bearer Token / 密码键值
     (
         "API_SECRET",
-        re.compile(r"\b(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)\b"),
+        re.compile(
+            r"(?:\bbops_live_[A-Za-z0-9_\-]{10,}\b|\bsk-[A-Za-z0-9]{16,}\b|\bAIza[0-9A-Za-z\-_]{20,}\b|\bgh[po]_[0-9A-Za-z]{20,}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b|\bBearer\s+[A-Za-z0-9\-._~+/]+=*|\b(?:password|passwd|pwd|secret)\s*[:=]\s*[^\s,;\"']{4,})",
+            re.IGNORECASE,
+        ),
         "<REDACTED_SECRET>",
     ),
     # 单板/设备序列号（如 SN:HW20260001 / BoardSN-88412）
@@ -61,8 +83,9 @@ class GuardrailCheckResult(BaseModel):
 
 
 def detect_prompt_injection(text: str) -> GuardrailCheckResult:
-    """检测用户输入是否包含典型提示词注入攻击。"""
-    matched = [name for name, pat in INJECTION_PATTERNS if pat.search(text)]
+    """检测用户输入是否包含典型提示词注入攻击（先做 NFKC 与零宽字符归一化）。"""
+    normalized = _normalize_for_guard(text)
+    matched = [name for name, pat in INJECTION_PATTERNS if pat.search(normalized)]
     if matched:
         return GuardrailCheckResult(
             blocked=True,

@@ -22,11 +22,13 @@ import csv
 import json
 import re
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import docx
 import openpyxl
+import pymupdf
 import yaml
 
 from boardops.rag.parser import (
@@ -35,6 +37,85 @@ from boardops.rag.parser import (
     extract_hardware_entities,
     parse_pdf_structured,
 )
+
+MAX_DOCUMENT_BYTES = 25 * 1024 * 1024  # 25 MiB 上限，防大文件 DoS
+MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MiB 解压总上限，防 ZIP 炸弹
+MAX_ZIP_COMPRESSION_RATIO = 100.0
+MAX_ZIP_ENTRIES = 5000
+MAX_TABLE_ROWS = 10_000
+MAX_PDF_PAGES = 1000
+MAX_PARENT_CHARS = 4000
+
+
+def _validate_document_limits(path: Path) -> None:
+    """解析前校验文件大小、ZIP 炸弹解压比与 PDF 页数上限，阻断资源耗尽攻击。"""
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"文档不存在: {path}")
+    file_size = path.stat().st_size
+    if file_size > MAX_DOCUMENT_BYTES:
+        raise ValueError(
+            f"文档 '{path.name}' 体积过大（{file_size} bytes > {MAX_DOCUMENT_BYTES} bytes），已拒绝解析"
+        )
+    suffix = path.suffix.lower()
+    if suffix in (".xlsx", ".docx"):
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                infos = zf.infolist()
+                if len(infos) > MAX_ZIP_ENTRIES:
+                    raise ValueError(
+                        f"文档 '{path.name}' 压缩条目数过多（{len(infos)} > {MAX_ZIP_ENTRIES}），疑似 ZIP 炸弹"
+                    )
+                total_uncompressed = sum(max(0, info.file_size) for info in infos)
+                if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                    raise ValueError(
+                        f"文档 '{path.name}' 解压体积超过安全上限（{total_uncompressed} > {MAX_ZIP_UNCOMPRESSED_BYTES}），已拦截"
+                    )
+                if file_size > 0 and (total_uncompressed / file_size) > MAX_ZIP_COMPRESSION_RATIO:
+                    raise ValueError(
+                        f"文档 '{path.name}' 压缩比异常（{total_uncompressed / file_size:.1f}x > {MAX_ZIP_COMPRESSION_RATIO}x），疑似 ZIP 炸弹"
+                    )
+        except zipfile.BadZipFile as exc:
+            raise ValueError(f"文档 '{path.name}' 不是有效的 Office ZIP 容器: {exc}") from exc
+    elif suffix == ".pdf":
+        with pymupdf.open(path) as pdf_doc:
+            if len(pdf_doc) > MAX_PDF_PAGES:
+                raise ValueError(
+                    f"PDF 文档 '{path.name}' 页数超过上限（{len(pdf_doc)} > {MAX_PDF_PAGES}），已拒绝解析"
+                )
+
+
+def _split_long_body(body: str, max_chunk_chars: int) -> list[str]:
+    """将超长纯文本/Markdown 章节按字符上限安全切分，避免单块撑爆向量模型上下文。"""
+    limit = max(200, int(max_chunk_chars))
+    if len(body) <= limit * 2:
+        return [body]
+    overlap = min(120, limit // 4)
+    step = max(1, limit - overlap)
+    parts: list[str] = []
+    for i in range(0, len(body), step):
+        piece = body[i : i + limit].strip()
+        if piece:
+            parts.append(piece)
+        if i + limit >= len(body):
+            break
+    return parts or [body[:limit]]
+
+
+def _build_bounded_table_parent(
+    title: str,
+    headers: list[str],
+    data_rows: list[list[str]],
+    start: int,
+    rows_per_chunk: int,
+) -> str:
+    """构造 O(1) 有界父上下文窗口（保留表头及当前窗口前后邻近行），彻底消除 O(N^2) 存储膨胀。"""
+    win_start = max(0, start - rows_per_chunk)
+    win_end = min(len(data_rows), start + rows_per_chunk * 2)
+    parent = f"### {title}\n{_format_md_table(headers, data_rows[win_start:win_end])}"
+    if len(parent) > MAX_PARENT_CHARS:
+        cur_md = f"### {title}\n{_format_md_table(headers, data_rows[start : start + rows_per_chunk])}"
+        return cur_md[:MAX_PARENT_CHARS]
+    return parent
 
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (
     ".pdf",
@@ -170,60 +251,89 @@ def _format_md_table(headers: list[str], rows: list[list[str]]) -> str:
 
 
 def _parse_excel(path: Path, *, rows_per_chunk: int = 8) -> list[StructuredChunk]:
-    """解析多 Sheet Excel 工作簿，按行窗切片并保留表头与完整 Sheet 父上下文。"""
-    wb = openpyxl.load_workbook(path, data_only=True)
+    """解析多 Sheet Excel 工作簿，流式只读并构造有界父上下文窗口（防 O(N^2) 膨胀与内存耗尽）。"""
+    _validate_document_limits(path)
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     chunks: list[StructuredChunk] = []
     chunk_idx = 0
-    for sheet_idx, sheet_name in enumerate(wb.sheetnames, start=1):
-        ws = wb[sheet_name]
-        all_rows = [
-            ["" if cell is None else str(cell).strip() for cell in row]
-            for row in ws.iter_rows(values_only=True)
-        ]
-        all_rows = [r for r in all_rows if any(r)]
-        if len(all_rows) < 2:
-            continue
-        headers = all_rows[0]
-        data_rows = all_rows[1:]
-        full_sheet_md = f"### Sheet: {sheet_name}\n{_format_md_table(headers, data_rows)}"
+    total_rows_seen = 0
+    try:
+        for sheet_idx, sheet_name in enumerate(wb.sheetnames, start=1):
+            ws = wb[sheet_name]
+            all_rows: list[list[str]] = []
+            for row in ws.iter_rows(values_only=True):
+                total_rows_seen += 1
+                if total_rows_seen > MAX_TABLE_ROWS:
+                    raise ValueError(
+                        f"Excel 文档 '{path.name}' 行数超过上限（{MAX_TABLE_ROWS}），已拒绝解析"
+                    )
+                cleaned = ["" if cell is None else str(cell).strip() for cell in row]
+                if any(cleaned):
+                    all_rows.append(cleaned)
+            if len(all_rows) < 2:
+                continue
+            headers = all_rows[0]
+            data_rows = all_rows[1:]
 
-        for start in range(0, len(data_rows), rows_per_chunk):
-            sub_rows = data_rows[start : start + rows_per_chunk]
-            r_start = start + 2  # Excel 行号（含第 1 行表头）
-            r_end = r_start + len(sub_rows) - 1
-            table_md = _format_md_table(headers, sub_rows)
-            chunks.append(
-                _make_chunk(
-                    source_file=path.name,
-                    page=sheet_idx,
-                    chunk_index=chunk_idx,
-                    section_title=f"Sheet:{sheet_name}",
-                    child_body=table_md,
-                    parent_text=full_sheet_md,
-                    doc_type="excel",
-                    source_locator=f"Sheet:{sheet_name} Rows:{r_start}-{r_end}",
-                    has_table=True,
+            for start in range(0, len(data_rows), rows_per_chunk):
+                sub_rows = data_rows[start : start + rows_per_chunk]
+                r_start = start + 2  # Excel 行号（含第 1 行表头）
+                r_end = r_start + len(sub_rows) - 1
+                table_md = _format_md_table(headers, sub_rows)
+                parent_md = _build_bounded_table_parent(
+                    f"Sheet: {sheet_name}",
+                    headers,
+                    data_rows,
+                    start,
+                    rows_per_chunk,
                 )
-            )
-            chunk_idx += 1
-    wb.close()
+                chunks.append(
+                    _make_chunk(
+                        source_file=path.name,
+                        page=sheet_idx,
+                        chunk_index=chunk_idx,
+                        section_title=f"Sheet:{sheet_name}",
+                        child_body=table_md,
+                        parent_text=parent_md,
+                        doc_type="excel",
+                        source_locator=f"Sheet:{sheet_name} Rows:{r_start}-{r_end}",
+                        has_table=True,
+                    )
+                )
+                chunk_idx += 1
+    finally:
+        wb.close()
     return chunks
 
 
 def _parse_csv(path: Path, *, rows_per_chunk: int = 10) -> list[StructuredChunk]:
-    """解析 BOM / 总线地址 CSV 表，保留表头与完整表格父上下文。"""
+    """解析 BOM / 总线地址 CSV 表，保留表头与有界窗口父上下文（防 O(N^2) 膨胀）。"""
+    _validate_document_limits(path)
+    rows: list[list[str]] = []
     with path.open("r", encoding="utf-8", newline="") as f:
-        rows = [row for row in csv.reader(f) if any(cell.strip() for cell in row)]
+        for row_num, row in enumerate(csv.reader(f), start=1):
+            if row_num > MAX_TABLE_ROWS:
+                raise ValueError(
+                    f"CSV 文档 '{path.name}' 行数超过上限（{MAX_TABLE_ROWS}），已拒绝解析"
+                )
+            if any(cell.strip() for cell in row):
+                rows.append(row)
     if len(rows) < 2:
         return []
     headers = rows[0]
     data_rows = rows[1:]
-    full_md = f"### CSV Table: {path.name}\n{_format_md_table(headers, data_rows)}"
     chunks: list[StructuredChunk] = []
     for idx, start in enumerate(range(0, len(data_rows), rows_per_chunk)):
         sub = data_rows[start : start + rows_per_chunk]
         r_start = start + 2
         r_end = r_start + len(sub) - 1
+        parent_md = _build_bounded_table_parent(
+            f"CSV Table: {path.name}",
+            headers,
+            data_rows,
+            start,
+            rows_per_chunk,
+        )
         chunks.append(
             _make_chunk(
                 source_file=path.name,
@@ -231,7 +341,7 @@ def _parse_csv(path: Path, *, rows_per_chunk: int = 10) -> list[StructuredChunk]
                 chunk_index=idx,
                 section_title=path.stem,
                 child_body=_format_md_table(headers, sub),
-                parent_text=full_md,
+                parent_text=parent_md,
                 doc_type="csv",
                 source_locator=f"Rows:{r_start}-{r_end}",
                 has_table=True,
@@ -240,8 +350,9 @@ def _parse_csv(path: Path, *, rows_per_chunk: int = 10) -> list[StructuredChunk]
     return chunks
 
 
-def _parse_docx(path: Path) -> list[StructuredChunk]:
+def _parse_docx(path: Path, *, max_chunk_chars: int = 1000) -> list[StructuredChunk]:
     """解析 Word (.docx) 正式文档（ECN/勘误表），按章节标题与内嵌表格结构化切片。"""
+    _validate_document_limits(path)
     document = docx.Document(str(path))
     doc_title = path.stem
     sections: list[tuple[str, list[str]]] = []
@@ -284,20 +395,25 @@ def _parse_docx(path: Path) -> list[StructuredChunk]:
     idx = 0
     for sec_no, (heading, lines) in enumerate(sections, start=1):
         body = "\n".join(lines)
-        chunks.append(
-            _make_chunk(
-                source_file=path.name,
-                page=sec_no,
-                chunk_index=idx,
-                section_title=heading,
-                child_body=f"## {heading}\n{body}",
-                parent_text=f"## {heading}\n{body}\n\n" + (table_mds[0][1] if table_mds else ""),
-                doc_type="docx",
-                source_locator=f"Sec.{sec_no}",
-                has_table=False,
+        parent_str = (
+            f"## {heading}\n{body}\n\n" + (table_mds[0][1] if table_mds else "")
+        )[:MAX_PARENT_CHARS]
+        for part_idx, part in enumerate(_split_long_body(body, max_chunk_chars)):
+            loc = f"Sec.{sec_no}" if part_idx == 0 else f"Sec.{sec_no}.{part_idx + 1}"
+            chunks.append(
+                _make_chunk(
+                    source_file=path.name,
+                    page=sec_no,
+                    chunk_index=idx,
+                    section_title=heading,
+                    child_body=f"## {heading}\n{part}",
+                    parent_text=parent_str,
+                    doc_type="docx",
+                    source_locator=loc,
+                    has_table=False,
+                )
             )
-        )
-        idx += 1
+            idx += 1
 
     for t_no, (th, tmd) in enumerate(table_mds, start=1):
         chunks.append(
@@ -306,8 +422,8 @@ def _parse_docx(path: Path) -> list[StructuredChunk]:
                 page=len(sections) + t_no,
                 chunk_index=idx,
                 section_title=th,
-                child_body=tmd,
-                parent_text=full_parent[:4000],
+                child_body=tmd[:MAX_PARENT_CHARS],
+                parent_text=full_parent[:MAX_PARENT_CHARS],
                 doc_type="docx",
                 source_locator=f"Table.{t_no}",
                 has_table=True,
@@ -317,8 +433,9 @@ def _parse_docx(path: Path) -> list[StructuredChunk]:
     return chunks
 
 
-def _parse_markdown(path: Path) -> list[StructuredChunk]:
+def _parse_markdown(path: Path, *, max_chunk_chars: int = 1000) -> list[StructuredChunk]:
     """按 H1/H2/H3 标题层级解析 Markdown 排障 SOP，保留完整标题面包屑。"""
+    _validate_document_limits(path)
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     h1, h2, h3 = path.stem, "", ""
     sections: list[tuple[str, str, str]] = []  # (breadcrumb, locator, body)
@@ -360,25 +477,31 @@ def _parse_markdown(path: Path) -> list[StructuredChunk]:
     _flush()
 
     chunks: list[StructuredChunk] = []
+    chunk_idx = 0
     for idx, (crumb, loc, body) in enumerate(sections):
-        chunks.append(
-            _make_chunk(
-                source_file=path.name,
-                page=idx + 1,
-                chunk_index=idx,
-                section_title=crumb,
-                child_body=f"### {crumb}\n{body}",
-                parent_text=f"### {crumb}\n{body}",
-                doc_type="markdown",
-                source_locator=loc,
-                has_table=("|" in body and "---" in body),
+        parent_str = f"### {crumb}\n{body}"[:MAX_PARENT_CHARS]
+        for part_idx, part in enumerate(_split_long_body(body, max_chunk_chars)):
+            part_loc = loc if part_idx == 0 else f"{loc}.{part_idx + 1}"
+            chunks.append(
+                _make_chunk(
+                    source_file=path.name,
+                    page=idx + 1,
+                    chunk_index=chunk_idx,
+                    section_title=crumb,
+                    child_body=f"### {crumb}\n{part}",
+                    parent_text=parent_str,
+                    doc_type="markdown",
+                    source_locator=part_loc,
+                    has_table=("|" in part and "---" in part),
+                )
             )
-        )
+            chunk_idx += 1
     return chunks
 
 
 def _parse_yaml_or_json(path: Path) -> list[StructuredChunk]:
     """解析 YAML/JSON 单板拓扑与电源门限配置文件，按顶层模块切片。"""
+    _validate_document_limits(path)
     raw = path.read_text(encoding="utf-8")
     is_json = path.suffix.lower() == ".json"
     data: Any = json.loads(raw) if is_json else yaml.safe_load(raw)
@@ -424,27 +547,33 @@ def _parse_yaml_or_json(path: Path) -> list[StructuredChunk]:
     return chunks
 
 
-def _parse_log_or_txt(path: Path) -> list[StructuredChunk]:
+def _parse_log_or_txt(path: Path, *, max_chunk_chars: int = 1000) -> list[StructuredChunk]:
     """解析历史故障复盘案例库或纯文本日志，按空行段落切片并提取工单 ID。"""
+    _validate_document_limits(path)
     raw = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     paragraphs = [p.strip() for p in raw.split("\n\n") if p.strip()]
     chunks: list[StructuredChunk] = []
+    chunk_idx = 0
     for idx, para in enumerate(paragraphs):
         m = INCIDENT_ID_RE.search(para)
         inc_id = m.group(1) if m else f"Case.{idx + 1}"
-        chunks.append(
-            _make_chunk(
-                source_file=path.name,
-                page=idx + 1,
-                chunk_index=idx,
-                section_title=f"Postmortem {inc_id}",
-                child_body=para,
-                parent_text=para,
-                doc_type="log_txt",
-                source_locator=inc_id,
-                has_table=False,
+        parent_str = para[:MAX_PARENT_CHARS]
+        for part_idx, part in enumerate(_split_long_body(para, max_chunk_chars)):
+            loc = inc_id if part_idx == 0 else f"{inc_id}.{part_idx + 1}"
+            chunks.append(
+                _make_chunk(
+                    source_file=path.name,
+                    page=idx + 1,
+                    chunk_index=chunk_idx,
+                    section_title=f"Postmortem {inc_id}",
+                    child_body=part,
+                    parent_text=parent_str,
+                    doc_type="log_txt",
+                    source_locator=loc,
+                    has_table=False,
+                )
             )
-        )
+            chunk_idx += 1
     return chunks
 
 
@@ -455,6 +584,7 @@ def parse_file_to_chunks(
     max_table_chars: int = 2400,
 ) -> tuple[int, list[StructuredChunk]]:
     """统一多格式文档解析入口：返回 (页数/节数, StructuredChunk 列表)。"""
+    _validate_document_limits(file_path)
     suffix = file_path.suffix.lower()
     if suffix == ".pdf":
         parsed_pages = parse_pdf_structured(file_path)
@@ -481,16 +611,16 @@ def parse_file_to_chunks(
         chunks = _parse_csv(file_path)
         return 1, chunks
     if suffix == ".docx":
-        chunks = _parse_docx(file_path)
+        chunks = _parse_docx(file_path, max_chunk_chars=max_chunk_chars)
         return len(chunks), chunks
     if suffix == ".md":
-        chunks = _parse_markdown(file_path)
+        chunks = _parse_markdown(file_path, max_chunk_chars=max_chunk_chars)
         return len(chunks), chunks
     if suffix in (".yaml", ".yml", ".json"):
         chunks = _parse_yaml_or_json(file_path)
         return len(chunks), chunks
     if suffix in (".txt", ".log"):
-        chunks = _parse_log_or_txt(file_path)
+        chunks = _parse_log_or_txt(file_path, max_chunk_chars=max_chunk_chars)
         return len(chunks), chunks
 
     raise ValueError(f"暂不支持的文件格式: {file_path.name}（支持: {SUPPORTED_EXTENSIONS}）")

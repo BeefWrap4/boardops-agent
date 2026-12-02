@@ -1,12 +1,12 @@
 services:
   # 1. 独立 Qdrant 向量数据库服务（多进程无锁并发读写，数据持久化在 D 盘当前目录）
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.13.4
     container_name: boardops-qdrant
     restart: unless-stopped
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
     volumes:
       - ./.docker_data/qdrant:/qdrant/storage
     environment:
@@ -22,7 +22,7 @@ services:
     depends_on:
       - qdrant
     ports:
-      - "8008:8008"
+      - "127.0.0.1:8008:8008"
     env_file:
       - .env
     environment:

@@ -55,6 +55,8 @@ class TraceAndMemoryStore:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL;")
+        self._conn.execute("PRAGMA busy_timeout=5000;")
         self._init_tables()
 
     def _init_tables(self) -> None:
@@ -294,13 +296,17 @@ class TraceAndMemoryStore:
                 CREATE INDEX IF NOT EXISTS idx_msg_feedback_created ON message_feedback(created_at DESC);
                 """
             )
-            # 兼容既有 SQLite 文件：补齐 chat_sessions / chat_messages 归属列
-            for tbl in ("chat_sessions", "chat_messages"):
+            # 兼容既有 SQLite 文件：补齐多租户与归属隔离列
+            for tbl in ("chat_sessions", "chat_messages", "conversation_turns"):
                 cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "tenant_id" not in cols:
                     self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
                 if "owner_user_id" not in cols:
                     self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'u_oncall'")
+            for tbl in ("request_traces", "approval_tickets", "incident_records"):
+                cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "tenant_id" not in cols:
+                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
             self._conn.commit()
 
     def close(self) -> None:
@@ -323,22 +329,24 @@ class TraceAndMemoryStore:
         verified: bool | None = None,
         retry_count: int = 0,
         detail: dict[str, Any] | None = None,
+        tenant_id: str = "default",
     ) -> str:
         """持久化一条请求 Trace 并返回全局唯一 trace_id。"""
         trace_id = f"tr_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
         ver_int = None if verified is None else (1 if verified else 0)
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO request_traces (
-                    trace_id, created_at, endpoint, provider, model, cache_hit,
+                    trace_id, tenant_id, created_at, endpoint, provider, model, cache_hit,
                     verified, retry_count, latency_ms, total_tokens,
                     input_summary, output_summary, detail_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     trace_id,
+                    tenant_id,
                     now,
                     endpoint,
                     provider,
@@ -353,25 +361,36 @@ class TraceAndMemoryStore:
                     json.dumps(detail or {}, ensure_ascii=False),
                 ),
             )
-            self._conn.commit()
         return trace_id
 
-    def list_recent_traces(self, limit: int = 20) -> list[TraceRecord]:
+    def list_recent_traces(self, limit: int = 20, *, tenant_id: str | None = None) -> list[TraceRecord]:
         """按时间倒序查询最近的审计 Trace 列表。"""
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM request_traces ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            if tenant_id is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM request_traces WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM request_traces ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
         return [self._row_to_trace(r, include_detail=False) for r in rows]
 
-    def get_trace(self, trace_id: str) -> TraceRecord | None:
+    def get_trace(self, trace_id: str, *, tenant_id: str | None = None) -> TraceRecord | None:
         """按 trace_id 查询完整审计详情（用于 Bad Case 复盘）。"""
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM request_traces WHERE trace_id = ?",
-                (trace_id,),
-            ).fetchone()
+            if tenant_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM request_traces WHERE trace_id = ? AND tenant_id = ?",
+                    (trace_id, tenant_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM request_traces WHERE trace_id = ?",
+                    (trace_id,),
+                ).fetchone()
         return self._row_to_trace(row, include_detail=True) if row else None
 
     @staticmethod
@@ -395,15 +414,22 @@ class TraceAndMemoryStore:
 
     # ==================== 多轮会话记忆 + 预算裁剪 ====================
 
-    def append_turn(self, session_id: str, role: str, content: str) -> None:
-        """向指定会话追加一轮记忆（如初始诊断上下文或用户追问/助手回答）。"""
+    def append_turn(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+    ) -> None:
+        """向指定会话追加一轮记忆（带租户与归属隔离列）。"""
         now = datetime.now(UTC).isoformat()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO conversation_turns (session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-                (session_id, role, content, now),
+                "INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (session_id, tenant_id, owner_user_id, role, content, now),
             )
-            self._conn.commit()
 
     def get_trimmed_history(
         self,
@@ -411,29 +437,38 @@ class TraceAndMemoryStore:
         *,
         max_chars: int = 3200,
         max_recent_turns: int = 8,
+        tenant_id: str | None = None,
     ) -> list[MemoryTurn]:
         """长短期记忆分离与窗口裁剪：始终保留首条诊断锚点上下文（system_context），对其余历史按预算从新到旧保留。"""
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT role, content, created_at FROM conversation_turns WHERE session_id = ? ORDER BY id ASC",
-                (session_id,),
-            ).fetchall()
+            if tenant_id is not None:
+                anchor_rows = self._conn.execute(
+                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = ? AND tenant_id = ? AND role = 'system_context' ORDER BY id DESC LIMIT 1",
+                    (session_id, tenant_id),
+                ).fetchall()
+                recent_rows = self._conn.execute(
+                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = ? AND tenant_id = ? AND role != 'system_context' ORDER BY id DESC LIMIT ?",
+                    (session_id, tenant_id, max(1, max_recent_turns)),
+                ).fetchall()
+            else:
+                anchor_rows = self._conn.execute(
+                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = ? AND role = 'system_context' ORDER BY id DESC LIMIT 1",
+                    (session_id,),
+                ).fetchall()
+                recent_rows = self._conn.execute(
+                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = ? AND role != 'system_context' ORDER BY id DESC LIMIT ?",
+                    (session_id, max(1, max_recent_turns)),
+                ).fetchall()
 
-        turns = [
-            MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"])
-            for r in rows
-        ]
-        if not turns:
+        anchors = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in anchor_rows]
+        dialog = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in reversed(recent_rows)]
+        if not anchors and not dialog:
             return []
-
-        # 长期锚点：始终保留该会话绑定的初始硬件诊断摘要（system_context）
-        anchors = [t for t in turns if t.role == "system_context"][-1:]
-        dialog = [t for t in turns if t.role != "system_context"]
 
         budget = max_chars - sum(len(a.content) for a in anchors)
         kept_dialog: list[MemoryTurn] = []
         used = 0
-        for t in reversed(dialog[-max_recent_turns:]):
+        for t in reversed(dialog):
             if used + len(t.content) > budget and kept_dialog:
                 break
             kept_dialog.append(t)
@@ -455,15 +490,16 @@ class TraceAndMemoryStore:
         approver: str | None = None,
         approval_token: str | None = None,
         result: dict[str, Any] | None = None,
+        tenant_id: str = "default",
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO approval_tickets (
-                    thread_id, scenario_id, action_name, target_device, status,
+                    thread_id, tenant_id, scenario_id, action_name, target_device, status,
                     approver, approval_token, payload_json, result_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(thread_id) DO UPDATE SET
                     status=excluded.status,
                     approver=COALESCE(excluded.approver, approval_tickets.approver),
@@ -473,6 +509,7 @@ class TraceAndMemoryStore:
                 """,
                 (
                     thread_id,
+                    tenant_id,
                     scenario_id,
                     action_name,
                     target_device,
@@ -485,18 +522,24 @@ class TraceAndMemoryStore:
                     now,
                 ),
             )
-            self._conn.commit()
 
-    def get_approval_ticket(self, thread_id: str) -> dict[str, Any] | None:
+    def get_approval_ticket(self, thread_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM approval_tickets WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchone()
+            if tenant_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM approval_tickets WHERE thread_id = ? AND tenant_id = ?",
+                    (thread_id, tenant_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM approval_tickets WHERE thread_id = ?",
+                    (thread_id,),
+                ).fetchone()
         if not row:
             return None
         return {
             "thread_id": row["thread_id"],
+            "tenant_id": dict(row).get("tenant_id", "default"),
             "scenario_id": row["scenario_id"],
             "action_name": row["action_name"],
             "target_device": row["target_device"],
@@ -508,15 +551,22 @@ class TraceAndMemoryStore:
             "updated_at": row["updated_at"],
         }
 
-    def list_approval_tickets(self, limit: int = 30) -> list[dict[str, Any]]:
+    def list_approval_tickets(self, limit: int = 30, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM approval_tickets ORDER BY updated_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            if tenant_id is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM approval_tickets WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT ?",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM approval_tickets ORDER BY updated_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
         return [
             {
                 "thread_id": r["thread_id"],
+                "tenant_id": dict(r).get("tenant_id", "default"),
                 "scenario_id": r["scenario_id"],
                 "action_name": r["action_name"],
                 "target_device": r["target_device"],
@@ -530,13 +580,40 @@ class TraceAndMemoryStore:
             for r in rows
         ]
 
+    def claim_idempotency_key(
+        self,
+        *,
+        idempotency_key: str,
+        action_name: str,
+        thread_id: str,
+        target_device: str,
+    ) -> bool:
+        """原子占位认领幂等键，防止并发重复执行高危写操作。"""
+        now = datetime.now(UTC).isoformat()
+        placeholder = json.dumps({"__in_progress__": True, "action_name": action_name, "target_device": target_device})
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO action_idempotency_keys (
+                    idempotency_key, action_name, thread_id, target_device, result_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (idempotency_key, action_name, thread_id, target_device, placeholder, now),
+            )
+            return cur.rowcount == 1
+
     def get_idempotency_result(self, idempotency_key: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(
                 "SELECT result_json FROM action_idempotency_keys WHERE idempotency_key = ?",
                 (idempotency_key,),
             ).fetchone()
-        return json.loads(row["result_json"]) if row else None
+        if not row:
+            return None
+        parsed = json.loads(row["result_json"])
+        if parsed.get("__in_progress__"):
+            return None
+        return parsed
 
     def save_idempotency_result(
         self,
@@ -548,23 +625,25 @@ class TraceAndMemoryStore:
         result: dict[str, Any],
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._lock:
-            self._conn.execute(
+        res_json = json.dumps(result, ensure_ascii=False)
+        with self._lock, self._conn:
+            cur = self._conn.execute(
                 """
                 INSERT OR IGNORE INTO action_idempotency_keys (
                     idempotency_key, action_name, thread_id, target_device, result_json, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (
-                    idempotency_key,
-                    action_name,
-                    thread_id,
-                    target_device,
-                    json.dumps(result, ensure_ascii=False),
-                    now,
-                ),
+                (idempotency_key, action_name, thread_id, target_device, res_json, now),
             )
-            self._conn.commit()
+            if cur.rowcount == 0:
+                self._conn.execute(
+                    """
+                    UPDATE action_idempotency_keys
+                    SET result_json = ?
+                    WHERE idempotency_key = ? AND result_json LIKE '%"__in_progress__": true%'
+                    """,
+                    (res_json, idempotency_key),
+                )
 
     def create_ingest_job_with_outbox(
         self,
@@ -589,7 +668,7 @@ class TraceAndMemoryStore:
             "allowed_depts": allowed_depts,
             "created_at": now,
         }
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO ingest_jobs (
@@ -623,7 +702,6 @@ class TraceAndMemoryStore:
                     now,
                 ),
             )
-            self._conn.commit()
         return {"job_id": job_id, "event_id": event_id, "status": "QUEUED", "filename": filename}
 
     def update_ingest_job(
@@ -817,6 +895,8 @@ class TraceAndMemoryStore:
                     acl_json = excluded.acl_json,
                     summary_text = COALESCE(?, chat_sessions.summary_text),
                     updated_at = excluded.updated_at
+                WHERE chat_sessions.tenant_id = excluded.tenant_id
+                  AND chat_sessions.owner_user_id = excluded.owner_user_id
                 """,
                 (
                     session_id,
@@ -1508,6 +1588,39 @@ class TraceAndMemoryStore:
             return None
         return self._row_to_checkpoint(r)
 
+    def claim_tool_checkpoint(
+        self,
+        checkpoint_id: str,
+        *,
+        new_status: str = "executing",
+        reviewer: str | None = None,
+        decision_comment: str | None = None,
+        result: dict[str, Any] | None = None,
+    ) -> bool:
+        """原子状态认领（pending -> executing/rejected），杜绝并发双重执行。"""
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE tool_approval_checkpoints
+                SET status = ?,
+                    reviewer = COALESCE(?, reviewer),
+                    decision_comment = COALESCE(?, decision_comment),
+                    result_json = COALESCE(?, result_json),
+                    updated_at = ?
+                WHERE checkpoint_id = ? AND status = 'pending'
+                """,
+                (
+                    new_status,
+                    reviewer,
+                    decision_comment,
+                    json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    now,
+                    checkpoint_id,
+                ),
+            )
+            return cur.rowcount == 1
+
     def update_tool_checkpoint(
         self,
         checkpoint_id: str,
@@ -1783,27 +1896,46 @@ class TraceAndMemoryStore:
             for r in rows
         ]
 
-    def get_ops_overview_stats(self) -> dict[str, Any]:
-        """汇总只读可观测性监控后台所需的全链路聚合指标。"""
+    def get_ops_overview_stats(self, *, tenant_id: str | None = None) -> dict[str, Any]:
+        """汇总只读可观测性监控后台所需的全链路聚合指标（支持按 tenant_id 隔离统计）。"""
+        t_where = " WHERE tenant_id = ?" if tenant_id else ""
+        t_params: tuple[Any, ...] = (tenant_id,) if tenant_id else ()
         with self._lock:
             traces = self._conn.execute(
-                "SELECT endpoint, cache_hit, verified, retry_count, latency_ms, total_tokens FROM request_traces"
+                f"SELECT endpoint, cache_hit, verified, retry_count, latency_ms, total_tokens FROM request_traces{t_where}",
+                t_params,
             ).fetchall()
             approvals = self._conn.execute(
-                "SELECT status, COUNT(*) AS cnt FROM approval_tickets GROUP BY status"
+                f"SELECT status, COUNT(*) AS cnt FROM approval_tickets{t_where} GROUP BY status",
+                t_params,
             ).fetchall()
             tool_ckpts = self._conn.execute(
-                "SELECT status, COUNT(*) AS cnt FROM tool_approval_checkpoints GROUP BY status"
+                f"SELECT status, COUNT(*) AS cnt FROM tool_approval_checkpoints{t_where} GROUP BY status",
+                t_params,
             ).fetchall()
             incidents = self._conn.execute(
-                "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records"
+                f"SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records{t_where}",
+                t_params,
             ).fetchone()
             ingests = self._conn.execute(
                 "SELECT status, COUNT(*) AS cnt FROM ingest_jobs GROUP BY status"
             ).fetchall()
-            sess_cnt = self._conn.execute("SELECT COUNT(*) AS cnt FROM chat_sessions").fetchone()
-            users_cnt = self._conn.execute("SELECT COUNT(*) AS cnt FROM users WHERE is_active = 1").fetchone()
-            mcp_cnt = self._conn.execute("SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = 1").fetchone()
+            sess_cnt = self._conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM chat_sessions{t_where}",
+                t_params,
+            ).fetchone()
+            users_sql = (
+                "SELECT COUNT(*) AS cnt FROM users WHERE is_active = 1 AND tenant_id = ?"
+                if tenant_id
+                else "SELECT COUNT(*) AS cnt FROM users WHERE is_active = 1"
+            )
+            users_cnt = self._conn.execute(users_sql, t_params).fetchone()
+            mcp_sql = (
+                "SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = 1 AND tenant_id = ?"
+                if tenant_id
+                else "SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = 1"
+            )
+            mcp_cnt = self._conn.execute(mcp_sql, t_params).fetchone()
 
         total_req = len(traces)
         cache_hits = sum(1 for r in traces if r["cache_hit"])
@@ -1833,5 +1965,5 @@ class TraceAndMemoryStore:
             "active_sessions": int(sess_cnt["cnt"] or 0) if sess_cnt else 0,
             "active_users": int(users_cnt["cnt"] or 0) if users_cnt else 0,
             "runtime_mcp_count": int(mcp_cnt["cnt"] or 0) if mcp_cnt else 0,
-            "feedback": self.get_feedback_summary(),
+            "feedback": self.get_feedback_summary(tenant_id=tenant_id or "default"),
         }

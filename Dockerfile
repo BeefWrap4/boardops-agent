@@ -21,7 +21,13 @@ COPY ui ./ui
 COPY eval ./eval
 COPY data ./data
 
-RUN uv sync --frozen --no-dev --extra agent
+RUN uv sync --frozen --no-dev --extra agent && \
+    groupadd --system boardops && \
+    useradd --system --gid boardops --create-home boardops && \
+    mkdir -p /app/.local_data && \
+    chown -R boardops:boardops /app
+
+USER boardops
 
 EXPOSE 8008
 

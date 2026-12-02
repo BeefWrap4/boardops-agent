@@ -66,8 +66,13 @@ def validate_external_url(
         if ip_str in _METADATA_IPS:
             return False, f"禁止访问云元数据地址 {ip_str}"
         ip_obj = ipaddress.ip_address(ip_str)
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
-            return False, f"SSRF 拦截：目标主机解析到受限内网地址 {ip_str}"
+        # 还原 IPv4-mapped IPv6（如 ::ffff:127.0.0.1），并统一使用 is_global 阻断 CGNAT 100.64.0.0/10 等全部非公网段
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        if str(ip_obj) in _METADATA_IPS:
+            return False, f"禁止访问云元数据地址 {ip_obj}"
+        if not ip_obj.is_global or ip_obj.is_multicast or ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
+            return False, f"SSRF 拦截：目标主机解析到受限非公网地址 {ip_obj}"
     return True, "ok"
 
 
@@ -99,6 +104,23 @@ class MCPHub:
             return {}
         return dict(resp.json())
 
+    def _allowed_private_hosts(self) -> set[str]:
+        return {
+            h.strip().lower()
+            for h in (self.settings.mcp_allow_private_hosts or "").split(",")
+            if h.strip()
+        }
+
+    def _revalidate_url(self, url: str, *, allow_private: bool = False) -> None:
+        """每次出网请求前强制复验 URL 与最新 DNS 解析 IP，阻断 DNS Rebinding 与存储后重指向 SSRF。"""
+        ok, reason = validate_external_url(
+            url,
+            allow_private=allow_private,
+            allowed_private_hosts=self._allowed_private_hosts() or None,
+        )
+        if not ok:
+            raise ValueError(reason)
+
     def probe_and_list_tools(
         self,
         url: str,
@@ -106,14 +128,16 @@ class MCPHub:
         headers: dict[str, str] | None = None,
         cache_key: str | None = None,
         force_refresh: bool = False,
+        allow_private: bool = False,
     ) -> list[dict[str, Any]]:
-        """向标准 Streamable HTTP MCP Server 发起 `tools/list`，返回工具 Schema 列表。"""
+        """向标准 Streamable HTTP MCP Server 发起 `tools/list`，返回工具 Schema 列表（每次复验 SSRF 且禁自动重定向）。"""
         now = time.monotonic()
         if cache_key and not force_refresh and cache_key in self._schema_cache:
             ts, cached = self._schema_cache[cache_key]
             if now - ts < self.schema_ttl_sec:
                 return list(cached)
 
+        self._revalidate_url(url, allow_private=allow_private)
         req_headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -125,7 +149,7 @@ class MCPHub:
             "method": "tools/list",
             "params": {},
         }
-        with trace_span("mcp_hub.list_tools", {"mcp.url": url}), httpx.Client(timeout=self.timeout_sec) as client:
+        with trace_span("mcp_hub.list_tools", {"mcp.url": url}), httpx.Client(timeout=self.timeout_sec, follow_redirects=False) as client:
             resp = client.post(url, json=payload, headers=req_headers)
             resp.raise_for_status()
             body = self._parse_rpc_response(resp)
@@ -143,8 +167,10 @@ class MCPHub:
         arguments: dict[str, Any],
         *,
         headers: dict[str, str] | None = None,
+        allow_private: bool = False,
     ) -> Any:
-        """调用指定远程 MCP Server 的目标工具，统一提取结构化或文本返回。"""
+        """调用指定远程 MCP Server 的目标工具，统一复验 SSRF、禁自动重定向并提取结构化返回。"""
+        self._revalidate_url(url, allow_private=allow_private)
         req_headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -158,7 +184,7 @@ class MCPHub:
         }
         with trace_span("mcp_hub.call_tool", {"mcp.url": url, "mcp.tool": tool_name}):
             try:
-                with httpx.Client(timeout=self.timeout_sec) as client:
+                with httpx.Client(timeout=self.timeout_sec, follow_redirects=False) as client:
                     resp = client.post(url, json=payload, headers=req_headers)
                     resp.raise_for_status()
                     body = self._parse_rpc_response(resp)
@@ -199,23 +225,18 @@ class MCPHub:
         allow_private: bool = False,
     ) -> dict[str, Any]:
         """校验 URL（防 SSRF）→ 在线探测 `tools/list` → AES-GCM 加密凭据并持久化外部 MCP Server。"""
-        allow_hosts = {
-            h.strip().lower()
-            for h in (self.settings.mcp_allow_private_hosts or "").split(",")
-            if h.strip()
-        }
-        ok, reason = validate_external_url(
+        self._revalidate_url(url, allow_private=allow_private)
+        discovered_tools = self.probe_and_list_tools(
             url,
+            headers=auth_headers,
+            force_refresh=True,
             allow_private=allow_private,
-            allowed_private_hosts=allow_hosts or None,
         )
-        if not ok:
-            raise ValueError(reason)
-        discovered_tools = self.probe_and_list_tools(url, headers=auth_headers, force_refresh=True)
         slug = slugify_server_name(name)
         server_id = f"mcp_{slug}_{uuid.uuid4().hex[:6]}"
+        aad = f"{tenant_id}:{server_id}"
         enc = (
-            encrypt_secret_json(auth_headers, self.settings.secret_encryption_key)
+            encrypt_secret_json(auth_headers, self.settings.secret_encryption_key, aad=aad)
             if auth_headers
             else ""
         )
@@ -257,7 +278,8 @@ class MCPHub:
         rec = self.store.get_runtime_mcp_server(server_id)
         if not rec or not rec.get("enabled"):
             return []
-        headers = self._decrypt_headers(rec.get("encrypted_headers") or "")
+        aad = f"{rec.get('tenant_id', 'default')}:{server_id}"
+        headers = self._decrypt_headers(rec.get("encrypted_headers") or "", aad=aad)
         try:
             return self.probe_and_list_tools(rec["url"], headers=headers, cache_key=server_id)
         except Exception as exc:  # noqa: BLE001
@@ -273,7 +295,7 @@ class MCPHub:
         tenant_id: str,
         user_id: str,
     ) -> Any:
-        """按租户与用户归属校验权限后，仅在服务端内存解密凭据并调用外部 MCP 工具。"""
+        """按租户与用户归属校验权限后，仅在服务端内存解密凭据并复验 SSRF 后调用外部 MCP 工具。"""
         if self.store is None:
             raise RuntimeError("MCPHub has no store configured")
         rec = self.store.get_runtime_mcp_server(server_id)
@@ -283,14 +305,15 @@ class MCPHub:
             raise PermissionError("Cross-tenant runtime MCP access denied")
         if rec["owner_scope"] == "user" and rec["owner_user_id"] != user_id:
             raise PermissionError("Personal runtime MCP credentials cannot be accessed by another user")
-        headers = self._decrypt_headers(rec.get("encrypted_headers") or "")
+        aad = f"{tenant_id}:{server_id}"
+        headers = self._decrypt_headers(rec.get("encrypted_headers") or "", aad=aad)
         return self.call_remote_tool(rec["url"], tool_name, arguments, headers=headers)
 
-    def _decrypt_headers(self, encrypted_blob: str) -> dict[str, str]:
+    def _decrypt_headers(self, encrypted_blob: str, *, aad: str = "boardops-mcp-secret-v4") -> dict[str, str]:
         if not encrypted_blob:
             return {}
         try:
-            raw = decrypt_secret_json(encrypted_blob, self.settings.secret_encryption_key)
+            raw = decrypt_secret_json(encrypted_blob, self.settings.secret_encryption_key, aad=aad)
             return {str(k): str(v) for k, v in raw.items()}
         except Exception as exc:  # noqa: BLE001
             logger.warning("Failed to decrypt runtime MCP auth headers: %s", exc)

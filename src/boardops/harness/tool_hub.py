@@ -90,19 +90,32 @@ class ToolHub:
                 if not srv.get("enabled"):
                     continue
                 plugin_id = f"mcp-{slugify_server_name(srv['name'])}"
-                if enabled_plugins and plugin_id not in enabled_plugins and srv["server_id"] not in enabled_plugins:
-                    # 外部已启用 MCP 默认对授权用户开放，除非显式关闭
-                    pass
+                # 若调用方显式指定了仅允许部分外部 MCP（如 /use 单插件锁定），不越界暴露未选中的外部 MCP
+                if (
+                    enabled_plugins
+                    and plugin_id not in enabled_plugins
+                    and srv["server_id"] not in enabled_plugins
+                    and any(ep.startswith("mcp-") for ep in enabled_plugins)
+                ):
+                    continue
                 raw_tools = self.mcp_hub.list_tools_for_runtime_server(srv["server_id"])
                 for rt in raw_tools:
                     short = str(rt.get("name") or "").strip()
                     if not short:
                         continue
                     fname = f"{plugin_id}__{short}"
-                    risk_val = str(srv.get("default_risk_level") or "read")
-                    risk: RiskLevel = (
-                        risk_val if risk_val in ("read", "write", "destructive") else "read"  # type: ignore[assignment]
-                    )
+                    # 按工具级 MCP annotations 细粒度判定风险；未显式声明 readOnlyHint=True 时默认按 write 管控（Fail-Safe）
+                    annotations = rt.get("annotations") if isinstance(rt.get("annotations"), dict) else {}
+                    srv_risk = str(srv.get("default_risk_level") or "write")
+                    if annotations.get("destructiveHint") is True or srv_risk == "destructive":
+                        risk: RiskLevel = "destructive"
+                    elif annotations.get("readOnlyHint") is True:
+                        risk = "read"
+                    else:
+                        risk = "write"
+                    # guest/viewer 仅允许只读外部工具
+                    if risk != "read" and not can_use_plugin(principal, plugin_id, "read-write-guarded"):
+                        continue
                     visible.append(
                         ToolDescriptor(
                             full_name=fname,
@@ -146,10 +159,54 @@ class ToolHub:
         full_name: str,
         visible_tools: list[ToolDescriptor],
     ) -> ToolDescriptor | None:
+        """严格仅在当前会话已授权的 visible_tools 中解析工具，严禁回退全局注册表绕过 RBAC 与插件锁定。"""
         for d in visible_tools:
             if d.full_name == full_name or d.short_name == full_name:
                 return d
-        return self._descriptors.get(full_name)
+        return None
+
+    @staticmethod
+    def _validate_arguments(schema: dict[str, Any], arguments: Any) -> str | None:
+        """执行工具前严格按 input_schema 校验入参类型、必填字段与非法解析占位符。"""
+        if not isinstance(arguments, dict):
+            return "工具参数必须为 JSON 对象"
+        if "__parse_error__" in arguments or ("raw_arguments" in arguments and "raw_arguments" not in (schema.get("properties") or {})):
+            return f"工具参数 JSON 解析失败：{arguments.get('__parse_error__') or arguments.get('raw_arguments')}"
+        required = schema.get("required") or []
+        for req_key in required:
+            if req_key not in arguments or arguments[req_key] is None:
+                return f"缺少必填参数：{req_key}"
+        props = schema.get("properties")
+        if isinstance(props, dict) and props:
+            allow_extra = schema.get("additionalProperties", False)
+            if allow_extra is False:
+                unknown = [k for k in arguments if k not in props]
+                if unknown:
+                    return f"包含未声明的非法参数：{unknown}"
+            type_map: dict[str, tuple[type, ...]] = {
+                "string": (str,),
+                "integer": (int,),
+                "number": (int, float),
+                "boolean": (bool,),
+                "array": (list,),
+                "object": (dict,),
+            }
+            for k, val in arguments.items():
+                if k not in props or val is None:
+                    continue
+                pspec = props[k]
+                if not isinstance(pspec, dict):
+                    continue
+                expected_t = pspec.get("type")
+                if expected_t in type_map:
+                    if expected_t in ("integer", "number") and isinstance(val, bool):
+                        return f"参数 '{k}' 类型错误：期望 {expected_t}，实际为 bool"
+                    if not isinstance(val, type_map[expected_t]):
+                        return f"参数 '{k}' 类型错误：期望 {expected_t}，实际为 {type(val).__name__}"
+                enum_vals = pspec.get("enum")
+                if isinstance(enum_vals, list) and val not in enum_vals:
+                    return f"参数 '{k}' 取值非法：{val!r}，允许范围 {enum_vals}"
+        return None
 
     def invoke(
         self,
@@ -157,7 +214,11 @@ class ToolHub:
         arguments: dict[str, Any],
         context: dict[str, Any],
     ) -> Any:
-        """统一执行入口：内置/本地适配器走注册处理器，外部 MCP 走 MCPHub 加密凭据透传调用。"""
+        """统一执行入口：先做 Schema 校验，内置/本地适配器走注册处理器，外部 MCP 走 MCPHub 加密凭据透传调用。"""
+        validation_err = self._validate_arguments(descriptor.input_schema, arguments)
+        if validation_err:
+            record_tool_execution(descriptor.plugin, descriptor.short_name, "invalid_args")
+            raise ValueError(f"工具参数校验失败 ({descriptor.full_name}): {validation_err}")
         try:
             if descriptor.source_kind == "mcp_http" and descriptor.server_id:
                 if self.mcp_hub is None:

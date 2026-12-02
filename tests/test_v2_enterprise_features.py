@@ -87,8 +87,16 @@ def test_sha256_incremental_sync_and_metadata_filtering(tmp_path: Path) -> None:
         assert len(r2.skipped_unchanged_files) == 2
         assert r2.new_or_updated_chunks == 0
 
-        # 元数据过滤：只查 csv 时只返回 bom_eth.csv
-        hits_csv = rag.retrieve("DP83867IR 0x0086", top_k=3, use_reranker=False, doc_types=["csv"])
+        from boardops.ops.security import ACLContext
+
+        # 元数据过滤：只查 csv 时只返回 bom_eth.csv（需显式携带合规 ACL）
+        hits_csv = rag.retrieve(
+            "DP83867IR 0x0086",
+            top_k=3,
+            use_reranker=False,
+            doc_types=["csv"],
+            acl_context=ACLContext(user_dept="admin", security_clearance=2),
+        )
         assert hits_csv and all(h.doc_type == "csv" for h in hits_csv)
 
         # 修改 md1 并删除 csv1：验证精准更新与孤儿切片清理

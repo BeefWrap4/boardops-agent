@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
+import unicodedata
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -126,6 +128,9 @@ class PolicyHookEngine:
             descriptor.plugin,
             tainted_by_external=tainted_by_external,
         )
+        # 污点隔离：受外部不可信输入污染的轮次严禁持久化跨会话记忆（防长期记忆投毒）
+        if tainted_by_external and descriptor.short_name == "memory_save":
+            decision = "block"
         if hk is not None and hk.mode == "interrupt" and decision == "allow":
             decision = "ask_user"
 
@@ -199,8 +204,9 @@ class PolicyHookEngine:
 
         if descriptor.trust_boundary == "external":
             tainted = True
+            norm_text = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]+", "", unicodedata.normalize("NFKC", raw_text))
             for sig_name, pat in _INDIRECT_INJECTION_PATTERNS:
-                if pat.search(raw_text):
+                if pat.search(norm_text):
                     warnings.append(sig_name)
             if warnings:
                 record_prompt_injection_warning(descriptor.full_name)
@@ -235,10 +241,13 @@ class PolicyHookEngine:
                         details={"truncated": truncated, "redacted_tags": redacted_tags},
                     )
                 )
+            # 转义闭合标签并附加随机 nonce 边界，防止外源文本提前闭合围栏逃逸
+            escaped_raw = raw_text.replace("</untrusted_tool_output", "&lt;/untrusted_tool_output")
+            boundary_nonce = secrets.token_hex(6)
             safe_content = (
-                f'<untrusted_tool_output source="{descriptor.full_name}" trust="external">\n'
-                f"{raw_text}\n"
-                f"</untrusted_tool_output>"
+                f'<untrusted_tool_output source="{descriptor.full_name}" trust="external" nonce="{boundary_nonce}">\n'
+                f"{escaped_raw}\n"
+                f"</untrusted_tool_output nonce=\"{boundary_nonce}\">"
             )
         else:
             safe_content = raw_text

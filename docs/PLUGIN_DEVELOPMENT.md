@@ -94,18 +94,20 @@ from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 def register_crm_tools(hub: ToolHub) -> None:
     hub.register(
         ToolDescriptor(
-            name="crm_fetch_ticket",
+            full_name="my-crm-ops__crm_fetch_ticket",
             plugin="my-crm-ops",
+            short_name="crm_fetch_ticket",
             description="按客户名或工单号只读查询工单详情",
-            parameters={
+            input_schema={
                 "type": "object",
                 "properties": {"query": {"type": "string"}},
                 "required": ["query"],
+                "additionalProperties": False,
             },
             risk_level="read",
-            untrusted_output=True,  # 外源内容强制隔离并扫描间接提示词注入
-            handler=lambda args, ctx: {"tickets": [{"id": "TK-101", "query": args["query"]}]},
-        )
+            trust_boundary="external",  # 外源内容强制隔离并扫描间接提示词注入
+        ),
+        lambda args, ctx: {"tickets": [{"id": "TK-101", "query": args["query"]}]},
     )
 ```
 
@@ -125,10 +127,11 @@ def register_crm_tools(hub: ToolHub) -> None:
 - **REST API**：调用 `POST /plugins/mcp/connect`（带 `Authorization: Bearer <JWT or API Key>`）。
 
 ### 内置安全护栏
-- **SSRF 防护**：默认拦截回环地址（`127.0.0.1`）、链路本地云元数据（`169.254.169.254`）、非 HTTP(S) 协议与未放行内网 CIDR（企业受信任内网 MCP 可通过环境变量 `MCP_ALLOW_PRIVATE_HOSTS` 白名单精确放行）；
-- **鉴权头加密落盘**：Bearer Token / 自定义 Header 使用 **AES-256-GCM** 信封加密后存入 PostgreSQL/SQLite `runtime_mcp_servers` 表（受 PG 16 `FORCE ROW LEVEL SECURITY` 隔离）；
+- **SSRF 防护（含重定向与非公网段）**：默认拦截全部非全局公网 IP（含回环 `127.0.0.1`、CGNAT `100.64.0.0/10`、IPv4-Mapped IPv6、链路本地云元数据 `169.254.169.254`）、非 HTTP(S) 协议及重定向跳转；每次探测与调用前均重新校验目标地址（企业受信任内网 MCP 可通过环境变量 `MCP_ALLOW_PRIVATE_HOSTS` 白名单精确放行）；
+- **工具级风险注解（Fail-Safe）**：支持 MCP 标准 `annotations`（`readOnlyHint` / `destructiveHint`）；未显式声明 `readOnlyHint: true` 的外部工具默认按 `write` 管控，并在调用前执行 JSON Schema 参数校验；
+- **鉴权头加密落盘**：Bearer Token / 自定义 Header 使用 **HKDF + AES-256-GCM（绑定每行 `tenant_id:server_id` AAD）** 加密存入 PostgreSQL/SQLite `runtime_mcp_servers` 表（受 PG 16 `FORCE ROW LEVEL SECURITY` 隔离）；
 - **Fail-Open 故障隔离**：远程 MCP 超时或不可用不会影响其他插件与主对话流；
-- **外源输出隔离**：所有外部 MCP 工具返回结果默认视为不可信外源数据，自动包裹 `<untrusted_tool_output trust="external">` 并接受间接提示词注入扫描，一旦命中诱导越权指令，整轮后续写工具强制升级为对话内人工审批。
+- **外源输出隔离**：所有外部 MCP 工具返回结果默认视为不可信外源数据，自动包裹带随机 nonce 的 `<untrusted_tool_output trust="external">` 并接受 Unicode 归一化后的间接提示词注入扫描，一旦命中诱导越权指令，整轮后续写工具强制升级为对话内人工审批（`destructive` 工具自动阻断）。
 
 ---
 
@@ -136,8 +139,8 @@ def register_crm_tools(hub: ToolHub) -> None:
 
 ```powershell
 # 1. 代码风格与静态检查
-uv run --extra dev ruff check src tests eval scripts
+uv run --extra dev ruff check src tests eval scripts examples
 
-# 2. 全量单元测试（含微内核零硬编码红线 + 五维 RBAC + 安全防护）
+# 2. 全量单元测试（含微内核零硬编码红线 + 五维 RBAC + v4.3 全栈安全回归套件）
 uv run --extra dev --extra agent --extra distributed pytest -q
 ```

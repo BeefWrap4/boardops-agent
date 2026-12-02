@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class BitFieldSpec(BaseModel):
@@ -20,6 +20,12 @@ class BitFieldSpec(BaseModel):
     value_map: dict[int, str] = Field(default_factory=dict)  # 数值到语义的映射表
     abnormal_values: set[int] = Field(default_factory=set)   # 命中该集合即视为告警异常
 
+    @model_validator(mode="after")
+    def _validate_bit_order(self) -> BitFieldSpec:
+        if self.msb < self.lsb:
+            raise ValueError(f"BitFieldSpec '{self.name}' invalid range: msb({self.msb}) < lsb({self.lsb})")
+        return self
+
 
 class RegisterSchema(BaseModel):
     """公开芯片寄存器的结构化描述（如锁相环 PLL 状态寄存器、FPGA 配置状态寄存器）。"""
@@ -28,9 +34,20 @@ class RegisterSchema(BaseModel):
     device: str
     register_name: str
     address: str
-    bit_width: int = Field(default=32)  # 寄存器位宽（常见 8 / 16 / 32 bit）
+    bit_width: int = Field(default=32)  # 寄存器位宽（常见 8 / 16 / 32 / 64 bit）
     datasheet_ref: str                  # 对应公开手册出处，用于溯源引用
     fields: list[BitFieldSpec]
+
+    @model_validator(mode="after")
+    def _validate_schema_bounds(self) -> RegisterSchema:
+        if self.bit_width not in (8, 16, 32, 64):
+            raise ValueError(f"RegisterSchema '{self.schema_id}' bit_width must be 8/16/32/64, got {self.bit_width}")
+        for field in self.fields:
+            if field.msb >= self.bit_width:
+                raise ValueError(
+                    f"RegisterSchema '{self.schema_id}' field '{field.name}' msb={field.msb} exceeds bit_width={self.bit_width}"
+                )
+        return self
 
 
 class DecodedBitField(BaseModel):

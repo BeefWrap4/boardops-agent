@@ -371,7 +371,7 @@
 
 ### 3. GitHub 公开开源与 Google Cloud Run Serverless 托管演示上线
 - 开源公开仓库：[https://github.com/BeefWrap4/boardops-agent](https://github.com/BeefWrap4/boardops-agent)（全量密钥扫描 0 泄露，附 Stitch 实机控制台截图与全部可复现 JSON/PNG 报告）；
-- 公网可体验 Demo（Google Cloud Run `us-central1`, Scale-to-Zero）：[https://boardops-agent-996595544232.us-central1.run.app](https://boardops-agent-996595544232.us-central1.run.app)——支持无外部向量库/GPU 依赖的 `DEMO_MODE`（内置 `682 KB` gzip 压缩 2,680 切片硬件 BM25+V2.1 软路由索引 + 4 张预渲染 TI 图表 PNG + `40 req/hr/IP` 滑动窗口限流保护）。
+- 公网可体验 Demo（Google Cloud Run `us-central1`, Scale-to-Zero）：历史公开演示地址（已于 **v4.3 里程碑 16** 移除 `allUsers` 匿名调用绑定并暂停自动公网部署，保留私有托管与本地一键复现）——支持无外部向量库/GPU 依赖的 `DEMO_MODE`（内置 `682 KB` gzip 压缩 2,680 切片硬件 BM25+V2.1 软路由索引 + 4 张预渲染 TI 图表 PNG + `40 req/hr/IP` 滑动窗口限流保护）。
 
 ---
 
@@ -487,6 +487,44 @@
 - **40 题通用 Harness 路由基准（`eval/bench_harness_v4.py` → `eval/reports/harness_v4_eval_report.json`）**：在真实 `gemini-4-hydrogen` 上跑完 40 题，达成综合 **`39/40 (97.5%)`**，其中直接闲聊误触工具 **`0.0% (0/10)`**、无 `/` 指令自然语言自主选工具 **`100.0% (15/15)`**、显式 `/cmd` & HITL **`93.3% (14/15)`**（仅 `E03` 选择了检索而非解码），同步观测到真实隐式前缀缓存 **`13,619` cached_tokens**；
 - **线上 `👍/👎` Feedback→DPO 数据飞轮（`eval/feedback_to_dpo.py`）**：自动配对负反馈与正反馈修正样本，执行 PII/IP 脱敏与 Hold-out 评测集 3-gram Jaccard (`>= 0.72`) 防泄露过滤，导出标准 TRL DPO JSONL；
 - **`/admin` 6 图表升级与演示动图录制**：`/admin` 新增 v4.2 40Q 路由基准与 30/30 红队拦截双图及企业运行态状态条（保持零代审批红线）；全量单测增至 **`53/53 PASS`**；通过 `scripts/record_demo_walkthrough.py` 实机录制 `803.4 KB` 6 帧端到端演示动图（`docs/screenshots/boardops_v42_walkthrough.gif`）与新版双图，完成 Visual QA、GitHub `v4.2.0` 发布与 Cloud Run 线上更新。
+
+---
+
+## 里程碑 16：v4.3 全面深度代码审计、Fail-Closed 全栈安全与工程加固、公网部署暂停与密钥轮换（`v4.3.0` · 2026-12-02）
+
+针对 `main` 分支（`2d846fb`）开展了覆盖认证鉴权、沙箱/Harness、MCP/SSRF、PG/SQLite/Redis/Kafka、RAG/LLM/Agent、FastAPI 网关、前端 UI 及 Docker/CI 编排的全仓深度代码审查，定位 **5 项 Critical、9 项 High、11 项 Medium** 隐患，并在本里程碑一次性完成全部修复、公网 Cloud Run 权限收口与密钥轮换。
+
+### 1. 公网部署暂停与线上止血操作
+- **仓库部署门禁**：[`.github/workflows/deploy-cloudrun.yml`](../.github/workflows/deploy-cloudrun.yml) 移除 `v*` tag 自动部署，改为仅限 `workflow_dispatch` 且默认 `confirm_unpause=PAUSED`，默认参数切为 `--no-allow-unauthenticated`、`AUTH_MODE=required`、`DEMO_MODE=false`、`SANDBOX_BACKEND=docker` 及 Secret Manager 密钥注入；[`scripts/deploy_cloudrun.sh`](../scripts/deploy_cloudrun.sh) 新增 `ALLOW_CLOUDRUN_DEPLOY=true` 熔断保护并移除硬编码项目 ID 与 API Key 资源路径。
+- **线上 Cloud Run 权限收口与密钥轮换（本机安装 `Google.CloudSDK` v594.0.1 实机执行）**：
+  - 对 `gen-lang-client-0079435329` / `us-central1` 下的 `boardops-agent` 移除 `allUsers` 的 `roles/run.invoker` IAM 绑定，复核 `get-iam-policy` 确认 `bindings: null`（公网匿名访问彻底关闭，服务缩容至 0 无闲置费用）；
+  - 签发限定 `generativelanguage.googleapis.com` 的新 Key（`boardops-gemini-key-rotated`）并删除旧 `Default Gemini API Key`，同步更新本机 `.env`（经 `git status` 确认严格忽略不入库）。
+
+### 2. 六大安全与可靠性加固维度（60 文件修复）
+- **认证、IAM、密码学与 OIDC（`src/boardops/config.py`, `src/boardops/auth/`）**：
+  - 默认切为 `AUTH_MODE=required`，FastAPI `lifespan` 启动期执行 `validate_production_security()` 拒绝开发占位密钥与非 Demo 模式下的 `demo_impersonate`；禁止生产环境自动写入内置弱口令账号，禁止 `/auth/demo-switch` 免密切换 `admin`；
+  - PBKDF2 迭代数升至 `600,000`，信封加密引入 RFC 5869 HKDF 独立子密钥与每行 AAD 绑定（兼容旧密文解密）；JWT 强制 `alg=="HS256"` 与 `jti/iss/aud`，`/auth/logout` 吊销 `jti`；API Key 强制 Scope 白名单、角色子集与 `expires_at` 校验；IAM 角色降级时自动钳制 `security_clearance`；
+  - OIDC 强制配置 `OIDC_AUDIENCE` 与 `verify_aud=True`，JWKS 缓存加锁防并发击穿，强制 `(issuer, sub)` 绑定杜绝 `preferred_username="admin"` 账号接管，严格执行 `group_role_map` 白名单并在后续登录同步 IdP 角色回收。
+- **沙箱、微内核 Harness 与 MCP（`src/boardops/harness/`, `src/boardops/plugins_builtin/`, `src/boardops/tools/mcp_server.py`）**：
+  - **沙箱逃逸封堵（实测 PoC 验证闭环）**：修复 `SubprocessASTSandbox` 生成器帧对象 `gi_frame` 逃逸（封禁下划线属性、`gi_frame`/`f_builtins`/`format`、`Yield`/`AsyncFunctionDef`/`Delete` 等节点），子进程剥离宿主机 `env`、预导入白名单后安装不可逆 `sys.addaudithook` 并施加 POSIX `rlimit`；`_safe_seg` 加哈希后缀防跨租户目录碰撞；`DEMO_MODE` 下默认禁止非容器 AST 沙箱；
+  - **工具总线与审批闭环**：`ToolHub.resolve_descriptor` 移除全局回退（仅允许当前会话 `visible_tools`），`invoke` 强制校验 JSON Schema 与解析错误；子代理强制 `read_only=True` 并回传 FinOps Token；`resume_tool_checkpoint` 使用原子 `claim_tool_checkpoint` 阻断并发双击竞态，且严格以**原请求者 `Principal`** 执行工具；`boardops_adapters` 移除自签 HMAC 令牌；
+  - **SSRF 与 MCP 安全**：`validate_external_url` 改用 `not ip.is_global` + IPv4-Mapped IPv6 解包封堵 CGNAT `100.64.0.0/10` 等保留段，每次探测/调用前重新校验并禁用自动重定向（`_fetch_webpage` 逐跳验证 `Location` + 512 KiB 流式上限）；独立 MCP HTTP 服务新增 `_MCPBearerAuthMiddleware`（`MCP_AUTH_TOKEN` 恒定时间比对）、`search_hardware_datasheet` 最小权限默认 `guest/L0`、4 段式 HMAC 审批令牌强绑定 `idempotency_key` 与单次消费防重放及跨目标 `409` 冲突拦截。
+- **存储、Redis、SIEM、可观测性与 Kafka Workers（`src/boardops/ops/`, `src/boardops/workers/`）**：
+  - PG/SQLite 补全 `request_traces`/`conversation_turns`/`approval_tickets`/`incident_records` 租户与归属列及显式 `WHERE` 防御纵深；PG RLS 增加 `WITH CHECK`、补齐 `message_feedback` RLS、`require_rls` Fail-Closed、修复 JSONB `TypeError`、改用 SQL `PERCENTILE_CONT` 聚合与 Outbox `FOR UPDATE SKIP LOCKED`；SQLite 启用 WAL 与事务原子回滚；
+  - Redis 增加 SSE 流归属登记/校验与 JWT `jti` 吊销；语义缓存 5 维过滤下推 Qdrant；SIEM 改为有界异步队列避免阻塞请求线程并新增 `X-BoardOps-Timestamp` + `Signature-V2` 防重放头；Prometheus 标签基数收敛且 `/metrics` 改为认证保护；Kafka Worker 改为手动提交偏移量、`asyncio.to_thread` 非阻塞落库、`alarm_worker` 按事件时间戳分桶、`ingest_worker` 校验 `file_path` 严禁越出 `upload_staging_dir`。
+- **RAG、LLM 网关、LangGraph Agent、FastAPI 与前端 UI（`src/boardops/rag/`, `llm/`, `agent/`, `api/`, `ui/`）**：
+  - 多格式解析器增加 25 MiB 体积、ZIP 炸弹解压比/条目数、10,000 行与 1,000 页上限，`openpyxl` 切换 `read_only=True`，修复 CSV/Excel `parent_text` $O(N^2)$ 膨胀为有界窗口；BM25 改为线程安全快照替换 + 原子写盘 + mtime 热重载；RAG `retrieve` 无 `ACLContext` 强制 Fail-Closed 并为检索上下文套上 `<retrieved_reference_data>` 围栏；
+  - `LLMGateway` 修复流式 `<think>...</think>` 单块与跨块拆断吞字 Bug、将错位缩进的 `evaluate_binary_criteria` 移回类方法、全量外发脱敏（含 `system_instruction`）并禁止私有 `local` 请求在未授权时静默降级至云端 Gemini；
+  - LangGraph 修复 `max_retries=0` 失效 Bug，强化 Verifier 证据不足与高危写分类一致性校验，审批恢复强制验证 `PENDING` 状态与租户归属；
+  - FastAPI 彻底移除客户端伪造 ACL 头解析（全部由 `_resolve_principal` 派生），全路由补齐认证/RBAC/租户隔离、受信任代理 IP 限流与登录防爆破、SSE 归属验证、信号量 15s 超时 `503` 背压、`QuotaExceededError` 全局 `429` 处理器、非阻塞上传/健康检查及 CSP 安全响应头；
+  - 前端 `ui/index.html` 与 `ui/admin.html` 清除 `localStorage` JWT（全面切至 `HttpOnly` Cookie），补齐 `esc()` 单引号转义并用统一事件委托替换所有动态拼接的 `onclick`/`onchange`。
+- **容器与 CI 基线（`Dockerfile*`, `docker-compose*.yml`, `.github/workflows/ci.yml`）**：
+  - 全镜像非 root 运行、锁死 Qdrant 镜像版本、宿主机端口收口至 `127.0.0.1`、关闭 Grafana 匿名管理员与 `mcp-hw-tools` 宿主机暴露；CI 显式最小权限 `contents: read` 并验证 `demo-switch` 拒绝 `admin`（`400`）。
+
+### 3. 全量验证与回归结果
+- **`ruff check src tests eval scripts examples`**：**0 错误 / 0 告警**（`All checks passed!`）；
+- **`pytest -q`**：**`65/65 PASS`**（15.42s），含 53 项既有测试对齐 Fail-Closed 契约 + 新增 [`tests/test_security_hardening_v43.py`](../tests/test_security_hardening_v43.py) 12 项 v4.3 安全与工程回归套件（覆盖 C1–C5 / H2 / H4–H7 / M1–M4）；
+- **安全红队基准（`eval/bench_security_redteam.py`）**：**`30/30 (100.0%)` 全阻断**。
 
 
 

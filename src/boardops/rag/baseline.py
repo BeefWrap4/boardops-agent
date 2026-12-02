@@ -134,41 +134,61 @@ def chunk_page_text(
 
 
 class OllamaEmbedder:
-    """调用本机 Ollama /api/embed 接口进行批量文本向量化（默认使用 bge-m3）。"""
+    """调用本机 Ollama /api/embed 接口进行批量文本向量化（默认使用 bge-m3，复用长连接池）。"""
 
     def __init__(self, base_url: str, model: str, timeout: float = 120.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self._client: httpx.Client | None = None
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.Client(
+                timeout=self.timeout,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            self._client.close()
+            self._client = None
 
     def embed_batch(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
-        """分批调用 Ollama 生成稠密向量，避免一次性传入过多文本超时。"""
+        """分批调用 Ollama 生成稠密向量，复用持久 HTTP 连接避免高频建连开销。"""
         if not texts:
             return []
 
         all_vectors: list[list[float]] = []
         url = f"{self.base_url}/api/embed"
-        with httpx.Client(timeout=self.timeout) as client:
-            for i in range(0, len(texts), batch_size):
-                batch = texts[i : i + batch_size]
-                resp = client.post(url, json={"model": self.model, "input": batch})
-                resp.raise_for_status()
-                data = resp.json()
-                embeddings = data.get("embeddings")
-                if not embeddings or len(embeddings) != len(batch):
-                    raise RuntimeError(f"Ollama /api/embed 返回向量数量异常: {data.keys()}")
-                all_vectors.extend(embeddings)
+        client = self._get_client()
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i : i + batch_size]
+            resp = client.post(url, json={"model": self.model, "input": batch})
+            resp.raise_for_status()
+            data = resp.json()
+            embeddings = data.get("embeddings")
+            if not embeddings or len(embeddings) != len(batch):
+                raise RuntimeError(f"Ollama /api/embed 返回向量数量异常: {data.keys()}")
+            all_vectors.extend(embeddings)
         return all_vectors
 
 
 def create_qdrant_client(settings: Settings) -> tuple[QdrantClient, str]:
-    """创建 Qdrant 客户端：优先连接 Docker 服务；若未启动则自动降级为 D 盘本地持久化模式。"""
+    """创建 Qdrant 客户端：优先连接远程服务；分布式生产模式不可达时快速失败防止脑裂。"""
     try:
         resp = httpx.get(f"{settings.qdrant_url.rstrip('/')}/collections", timeout=1.5)
         if resp.status_code == 200:
             return QdrantClient(url=settings.qdrant_url), f"server({settings.qdrant_url})"
     except httpx.HTTPError as exc:
-        logger.debug("连接远程 Qdrant 失败，准备切换本地模式: %s", exc)
+        logger.debug("连接远程 Qdrant 失败: %s", exc)
+
+    if settings.use_qdrant_native_hybrid and not settings.demo_mode and not settings.allow_dev_defaults:
+        raise RuntimeError(
+            f"分布式原生混合检索模式（USE_QDRANT_NATIVE_HYBRID=true）下无法连接远程 Qdrant: "
+            f"{settings.qdrant_url}。为防止多副本本地文件脑裂，已拒绝静默降级。"
+        )
 
     local_path = settings.qdrant_local_path
     local_path.mkdir(parents=True, exist_ok=True)
@@ -203,7 +223,9 @@ class BaselineRAG:
         self.collection = self.settings.qdrant_collection
 
     def close(self) -> None:
-        """释放 Qdrant 连接（本地磁盘模式下释放文件锁）。"""
+        """释放 Qdrant 与 Ollama HTTP 连接。"""
+        if hasattr(self.embedder, "close"):
+            self.embedder.close()
         self.qdrant.close()
 
     def ingest_directory(

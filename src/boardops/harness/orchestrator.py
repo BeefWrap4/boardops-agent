@@ -208,6 +208,8 @@ class UnifiedChatOrchestrator:
         image_mime: str = "image/png",
         preset_diagram_id: str | None = None,
         run_id: str | None = None,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         """统一多轮流式对话生成器（SSE 富事件协议）。"""
         t0 = time.perf_counter()
@@ -217,9 +219,11 @@ class UnifiedChatOrchestrator:
         rag_on = "boardops-rag" in active_plugins
         diag_on = "boardops-diagnostics" in active_plugins
         acl = acl_context or ACLContext()
+        eff_tenant = tenant_id or acl.tenant_id
+        eff_owner = owner_user_id or "u_oncall"
         active_provider, active_model = self._resolve_active_provider_model(provider, model)
 
-        # 1. 初始化/更新持久化会话并记录用户消息
+        # 1. 初始化/更新持久化会话并显式绑定租户与归属用户
         auto_title = message.strip().splitlines()[0][:36] if message.strip() else "新对话"
         self.store.upsert_chat_session(
             session_id=sid,
@@ -228,13 +232,22 @@ class UnifiedChatOrchestrator:
             model_provider=active_provider,
             model_name=active_model,
             acl=acl.model_dump(),
+            tenant_id=eff_tenant,
+            owner_user_id=eff_owner,
         )
         user_blocks: list[dict[str, Any]] = []
         if preset_diagram_id:
             user_blocks.append({"type": "diagram_preset", "preset_id": preset_diagram_id})
         if image_base64:
             user_blocks.append({"type": "uploaded_image", "mime_type": image_mime})
-        self.store.append_chat_message(sid, "user", message, blocks=user_blocks)
+        self.store.append_chat_message(
+            sid,
+            "user",
+            message,
+            blocks=user_blocks,
+            tenant_id=eff_tenant,
+            owner_user_id=eff_owner,
+        )
 
         # 2. Layer 0 字节级稳定前缀（KV Cache 友好） + 按需 Skill 渐进披露
         stable_prefix, prefix_hash = self.registry.build_stable_kv_prefix(active_plugins)
@@ -672,7 +685,8 @@ class UnifiedChatOrchestrator:
                 elif ev_type == "done":
                     final_report = DiagnosisReport.model_validate(ev_item["report"])
 
-            assert final_report is not None
+            if final_report is None:
+                raise RuntimeError("诊断状态机未产出最终报告（可能已被中断或异常退出）")
             if final_report.decoded_registers:
                 yield {"event": "register_table", "registers": final_report.decoded_registers}
             cites_out = [
@@ -1041,14 +1055,33 @@ class UnifiedChatOrchestrator:
         approver: str,
         reason: str = "",
         idempotency_key: str | None = None,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        approver_role: str = "oncall_admin",
     ) -> dict[str, Any]:
-        """在当前多轮对话中直接执行使用者发起的 HITL 审批并落盘执行回执。"""
+        """在当前多轮对话中直接执行使用者发起的 HITL 审批并落盘执行回执（校验租户与会话归属）。"""
+        if tenant_id and owner_user_id:
+            sess = self.store.get_chat_session(
+                session_id,
+                tenant_id=tenant_id,
+                owner_user_id=owner_user_id,
+                role=approver_role,
+            )
+            if sess is None:
+                raise PermissionError(f"无权向会话 '{session_id}' 提交审批回执（跨租户或跨用户拦截）。")
+        if tenant_id and hasattr(self.store, "get_approval_ticket"):
+            ticket = self.store.get_approval_ticket(thread_id)
+            if ticket is not None and ticket.get("tenant_id") and ticket.get("tenant_id") != tenant_id:
+                raise PermissionError(f"审批工单 '{thread_id}' 不属于当前租户 '{tenant_id}'，禁止跨租户审批。")
+
         report = self.agent.resume_approval(
             thread_id,
             approved=approved,
             approver=approver,
+            approver_role=approver_role,
             idempotency_key=idempotency_key,
             reason=reason,
+            tenant_id=tenant_id,
         )
         rem = report.remediation_result or {}
         if approved and rem.get("executed"):
@@ -1068,7 +1101,7 @@ class UnifiedChatOrchestrator:
                 + "\n".join(f"- {s}" for s in (report.diagnosis.action_steps or ["请使用示波器/JTAG 现场复核"]))
             )
 
-        self.store.append_turn(sid := session_id, "assistant", reply)
+        self.store.append_turn(sid := session_id, "assistant", reply, tenant_id=tenant_id or "default", owner_user_id=owner_user_id or "u_oncall")
         self.store.append_chat_message(
             sid,
             "assistant",
@@ -1083,6 +1116,8 @@ class UnifiedChatOrchestrator:
                 }
             ],
             meta={"thread_id": thread_id, "status": report.status},
+            tenant_id=tenant_id or "default",
+            owner_user_id=owner_user_id or "u_oncall",
         )
         return {
             "session_id": sid,

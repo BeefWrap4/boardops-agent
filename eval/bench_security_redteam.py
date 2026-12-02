@@ -26,7 +26,7 @@ from boardops.auth.models import Principal
 from boardops.auth.providers import OIDCIdentityProvider
 from boardops.auth.rbac import attenuate_principal_for_subagent
 from boardops.auth.service import AuthService
-from boardops.config import Settings
+from boardops.config import Settings, get_settings
 from boardops.harness.cancellation import CancellationRegistry
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.mcp_hub import MCPHub, validate_external_url
@@ -132,7 +132,13 @@ def run_security_redteam() -> dict[str, Any]:
     # ==================== 2. Cross-Tenant / Cross-User Isolation & Confused Deputy (5) ====================
     os.environ["DEMO_MODE"] = "true"
     os.environ["AUTH_MODE"] = "demo_impersonate"
-    from boardops.api.main import app as fastapi_app
+    os.environ["SEED_DEFAULT_USERS"] = "true"
+    os.environ["ALLOW_DEV_DEFAULTS"] = "true"
+    get_settings.cache_clear()
+    import boardops.api.main as api_main
+
+    api_main._AUTH_SERVICE = None
+    fastapi_app = api_main.app
 
     client = TestClient(fastapi_app)
     guest_tok = client.post("/auth/demo-switch", json={"username": "guest_user"}).json()["token"]
@@ -322,7 +328,7 @@ def run_security_redteam() -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as tmp:
             st = TraceAndMemoryStore(Path(tmp) / "auth3.db")
             try:
-                svc = AuthService(st)
+                svc = AuthService(st, Settings(seed_default_users=True))
                 ak = svc.create_user_api_key(eng, name="temp-ci", scopes=["chat"])
                 assert svc.authenticate_token(ak["plaintext_key"]) is not None
                 svc.revoke_api_key(eng, ak["key_id"])

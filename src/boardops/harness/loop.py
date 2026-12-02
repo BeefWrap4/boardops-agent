@@ -26,6 +26,7 @@ from boardops.harness.registry import PluginRegistry
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.llm.client import LLMGateway, ProviderName, ToolCallChunk
 from boardops.ops.quota import FinOpsQuotaManager, QuotaExceededError
+from boardops.ops.security import mint_approval_token
 from boardops.ops.telemetry import record_approval_interrupt, record_plugin_execution
 
 SlashCommandFastHandler = Callable[[dict[str, Any]], Iterator[dict[str, Any]] | None]
@@ -152,9 +153,19 @@ class UniversalAgentLoop:
             {"role": "user", "content": goal},
         ]
         final_text = ""
+        sub_in_toks = 0
+        sub_out_toks = 0
+        sub_cached_toks = 0
         for _step in range(3):
             if cancel_token.is_cancelled():
-                return {"role": role, "summary": "[子代理已随主任务取消]", "latency_ms": round((time.perf_counter() - t0) * 1000, 2)}
+                return {
+                    "role": role,
+                    "summary": "[子代理已随主任务取消]",
+                    "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+                    "input_tokens": sub_in_toks,
+                    "output_tokens": sub_out_toks,
+                    "cached_tokens": sub_cached_toks,
+                }
             step_text: list[str] = []
             calls: list[ToolCallChunk] = []
             for ev in self.llm.generate_agent_turn_stream(
@@ -171,9 +182,15 @@ class UniversalAgentLoop:
                     step_text.append(ev["delta"])
                 elif ev["type"] == "tool_call":
                     calls.append(ev["call"])
+                elif ev["type"] == "usage":
+                    sub_in_toks += int(ev.get("input_tokens") or 0)
+                    sub_out_toks += int(ev.get("output_tokens") or 0)
+                    sub_cached_toks += int(ev.get("cached_tokens") or 0)
             if not calls:
                 final_text = "".join(step_text).strip()
                 break
+            # 先截断至最多 4 个并发工具调用，保证 assistant.tool_calls 与后续 tool 响应 ID 1:1 匹配
+            bounded_calls = calls[:4]
             sub_msgs.append(
                 {
                     "role": "assistant",
@@ -184,35 +201,51 @@ class UniversalAgentLoop:
                             "type": "function",
                             "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)},
                         }
-                        for c in calls
+                        for c in bounded_calls
                     ],
                 }
             )
-            for c in calls[:4]:
+            for c in bounded_calls:
                 desc = self.tool_hub.resolve_descriptor(c.name, sub_tools)
-                if desc is None:
-                    res_str = json.dumps({"error": f"Tool {c.name} unavailable in subagent"}, ensure_ascii=False)
+                if desc is None or desc.risk_level != "read":
+                    res_str = json.dumps(
+                        {"blocked": True, "error": f"Tool '{c.name}' unavailable or non-read-only in subagent"},
+                        ensure_ascii=False,
+                    )
                 else:
-                    try:
-                        raw = self.tool_hub.invoke(
-                            desc,
-                            c.arguments,
-                            {
-                                "principal": principal,
-                                "enabled_plugins": set(enabled_plugins),
-                                "store": self.store,
-                                "acl": principal.to_acl_context(),
-                            },
-                        )
-                        post = self.hooks.run_post_tool_use(desc, raw, enabled_plugins)
-                        res_str = post.safe_content
-                    except Exception as exc:  # noqa: BLE001
-                        res_str = json.dumps({"error": str(exc)}, ensure_ascii=False)
+                    gate = self.hooks.run_pre_tool_use(
+                        desc,
+                        c.arguments,
+                        principal=principal,
+                        enabled_plugins=enabled_plugins,
+                        tainted_by_external=False,
+                    )
+                    if gate.decision != "allow":
+                        res_str = json.dumps({"blocked": True, "reason": gate.message}, ensure_ascii=False)
+                    else:
+                        try:
+                            raw = self.tool_hub.invoke(
+                                desc,
+                                c.arguments,
+                                {
+                                    "principal": principal,
+                                    "enabled_plugins": set(enabled_plugins),
+                                    "store": self.store,
+                                    "acl": principal.to_acl_context(),
+                                },
+                            )
+                            post = self.hooks.run_post_tool_use(desc, raw, enabled_plugins)
+                            res_str = post.safe_content
+                        except Exception as exc:  # noqa: BLE001
+                            res_str = json.dumps({"error": str(exc)}, ensure_ascii=False)
                 sub_msgs.append({"role": "tool", "tool_call_id": c.call_id, "name": c.name, "content": res_str})
         return {
             "role": role,
             "summary": final_text or "子代理已完成信息采集。",
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "input_tokens": sub_in_toks,
+            "output_tokens": sub_out_toks,
+            "cached_tokens": sub_cached_toks,
         }
 
     def stream_chat(
@@ -443,9 +476,13 @@ class UniversalAgentLoop:
         final_parts: list[str] = []
         active_model_used = model
         active_provider_used = provider
+        completed_naturally = False
+        subagent_usage_records: list[tuple[int, int, int]] = []
 
-        for _step_idx in range(max(1, self.settings.agent_max_steps)):
+        max_steps = max(1, self.settings.agent_max_steps)
+        for _step_idx in range(max_steps):
             if cancel_token.is_cancelled():
+                completed_naturally = True
                 break
 
             immediate_tools, deferred_tools = self.tool_hub.select_prompt_tools(
@@ -494,6 +531,7 @@ class UniversalAgentLoop:
             # 无工具调用 -> 本轮直接生成完成！
             if not step_calls:
                 final_parts.extend(step_tokens)
+                completed_naturally = True
                 break
 
             # 记录模型发出的 tool_calls 消息
@@ -640,12 +678,31 @@ class UniversalAgentLoop:
                 _events_buf: list[dict[str, Any]] = pending_events_buffer,
                 _prov: ProviderName = active_provider_used,
                 _mod: str = active_model_used,
+                _tainted: bool = tainted_by_external,
             ) -> tuple[ToolCallChunk, ToolDescriptor, Any, float, str | None]:
                 c, d = pair
                 t_c = time.perf_counter()
                 if d.plugin != "builtin":
                     record_plugin_execution(d.plugin, d.short_name)
+                if cancel_token.is_cancelled():
+                    return c, d, {"cancelled": True}, 0.0, "cancelled"
                 try:
+                    def _tracked_subagent(**kw: Any) -> dict[str, Any]:
+                        sub_out = self._run_isolated_subagent(
+                            provider=_prov,
+                            model=_mod,
+                            cancel_token=cancel_token,
+                            **kw,
+                        )
+                        subagent_usage_records.append(
+                            (
+                                int(sub_out.get("input_tokens") or 0),
+                                int(sub_out.get("output_tokens") or 0),
+                                int(sub_out.get("cached_tokens") or 0),
+                            )
+                        )
+                        return sub_out
+
                     ctx_obj: dict[str, Any] = {
                         "principal": principal,
                         "acl": principal.to_acl_context(),
@@ -657,24 +714,33 @@ class UniversalAgentLoop:
                         "activated_deferred": activated_deferred,
                         "loaded_skills": loaded_skills,
                         "extra_payload": extra_payload,
+                        "tainted_by_external": _tainted,
                         "emit_event": _events_buf.append,
-                        "subagent_runner": lambda **kw: self._run_isolated_subagent(
-                            provider=_prov,
-                            model=_mod,
-                            cancel_token=cancel_token,
-                            **kw,
-                        ),
+                        "subagent_runner": _tracked_subagent,
                     }
                     res = self.tool_hub.invoke(d, c.arguments, ctx_obj)
                     return c, d, res, round((time.perf_counter() - t_c) * 1000.0, 2), None
                 except Exception as exc:  # noqa: BLE001
                     return c, d, {"error": str(exc)}, round((time.perf_counter() - t_c) * 1000.0, 2), str(exc)
 
-            if len(runnable_calls) > 1:
+            if runnable_calls:
                 with ThreadPoolExecutor(max_workers=min(4, len(runnable_calls))) as pool:
-                    executed = list(pool.map(_invoke_one, runnable_calls))
+                    futs = [(pair, pool.submit(_invoke_one, pair)) for pair in runnable_calls]
+                    executed = []
+                    for (c_item, d_item), fut in futs:
+                        try:
+                            executed.append(fut.result(timeout=30.0))
+                        except TimeoutError:
+                            executed.append((c_item, d_item, {"error": "工具执行超过 30s 超时已终止"}, 30000.0, "timeout"))
             else:
-                executed = [_invoke_one(p) for p in runnable_calls]
+                executed = []
+
+            if subagent_usage_records:
+                for s_in, s_out, s_cached in subagent_usage_records:
+                    total_in_toks += s_in
+                    total_out_toks += s_out
+                    total_cached_toks += s_cached
+                subagent_usage_records.clear()
 
             yield from pending_events_buffer
 
@@ -718,6 +784,10 @@ class UniversalAgentLoop:
                 )
 
         # 8. 终态收尾：FinOps 记账、持久化消息、上下文遥测
+        if not completed_naturally and not final_parts:
+            final_parts.append(
+                f"⚠️ 已达到单轮最大推理步数上限（{max_steps} 步），执行已提前终止；请缩小任务范围后继续。"
+            )
         answer = "".join(final_parts).strip() or "已完成处理。"
         if all_citations:
             post_cite = self.hooks.run_post_rag_citations(answer, all_citations, active_plugins)
@@ -783,6 +853,26 @@ class UniversalAgentLoop:
             "context_telemetry": ctx_tel,
         }
 
+    def _reconstruct_requester_principal(self, ckpt: dict[str, Any], fallback: Principal) -> Principal:
+        """恢复执行时重建原发起人主体，避免以审批人（如管理员）身份越权访问审批人个人沙箱或 MCP 凭据。"""
+        owner_uid = str(ckpt.get("owner_user_id") or "")
+        if owner_uid and owner_uid != fallback.user_id and hasattr(self.store, "get_user_by_id"):
+            u_row = self.store.get_user_by_id(owner_uid)
+            if u_row and u_row.get("tenant_id") == ckpt.get("tenant_id"):
+                return Principal(
+                    user_id=str(u_row["user_id"]),
+                    tenant_id=str(u_row["tenant_id"]),
+                    username=str(u_row["username"]),
+                    display_name=str(u_row["display_name"]),
+                    role=u_row["role"],
+                    dept=str(u_row["dept"]),
+                    security_clearance=int(u_row["security_clearance"]),
+                    auth_method="jwt",
+                    scopes=["chat", "rag", "tools:read", "tools:write"],
+                    quota_daily_tokens=u_row.get("quota_daily_tokens"),
+                )
+        return fallback
+
     def resume_tool_checkpoint(
         self,
         checkpoint_id: str,
@@ -791,7 +881,7 @@ class UniversalAgentLoop:
         approved: bool,
         comment: str = "",
     ) -> dict[str, Any]:
-        """通用任意写工具对话内审批恢复（校验 Principal 权限 + 幂等执行 + 模型总结回写）。"""
+        """通用任意写工具对话内审批恢复（原子抢占防并发双重执行 + 发起人身份隔离执行 + 审批回执）。"""
         ckpt = self.store.get_tool_checkpoint(
             checkpoint_id,
             tenant_id=principal.tenant_id,
@@ -815,13 +905,39 @@ class UniversalAgentLoop:
 
         sid = ckpt["session_id"]
         if not approved:
-            self.store.update_tool_checkpoint(
-                checkpoint_id,
-                status="rejected",
-                reviewer=principal.user_id,
-                decision_comment=comment or "用户拒绝执行",
-                result={"rejected": True},
+            claimed = (
+                self.store.claim_tool_checkpoint(
+                    checkpoint_id,
+                    new_status="rejected",
+                    reviewer=principal.user_id,
+                    decision_comment=comment or "用户拒绝执行",
+                    result={"rejected": True},
+                )
+                if hasattr(self.store, "claim_tool_checkpoint")
+                else True
             )
+            if not claimed:
+                latest = self.store.get_tool_checkpoint(
+                    checkpoint_id,
+                    tenant_id=principal.tenant_id,
+                    owner_user_id=principal.user_id,
+                    role=principal.role,
+                ) or ckpt
+                return {
+                    "checkpoint_id": checkpoint_id,
+                    "status": latest["status"],
+                    "reviewer": latest["reviewer"],
+                    "result": latest["result"],
+                    "message": f"该审批单已由其他请求处理（当前状态：{latest['status']}）。",
+                }
+            if not hasattr(self.store, "claim_tool_checkpoint"):
+                self.store.update_tool_checkpoint(
+                    checkpoint_id,
+                    status="rejected",
+                    reviewer=principal.user_id,
+                    decision_comment=comment or "用户拒绝执行",
+                    result={"rejected": True},
+                )
             record_approval_interrupt(ckpt["tool_name"], "rejected")
             msg = f"已由 **`{principal.username}`** 拒绝执行 `{ckpt['tool_name']}`（备注：{comment or '无'}），未产生任何写入变更。"
             self.store.append_chat_message(
@@ -829,12 +945,35 @@ class UniversalAgentLoop:
                 "assistant",
                 msg,
                 blocks=[{"type": "approval_receipt", "checkpoint_id": checkpoint_id, "status": "rejected", "reviewer": principal.username}],
-                tenant_id=principal.tenant_id,
-                owner_user_id=principal.user_id,
+                tenant_id=ckpt["tenant_id"],
+                owner_user_id=ckpt["owner_user_id"],
             )
             return {"checkpoint_id": checkpoint_id, "status": "rejected", "reviewer": principal.username, "message": msg}
 
-        # 强幂等检查：相同 idempotency_key 不重复执行写操作
+        # 原子状态跃迁 pending -> executing：彻底消除双击或跨副本并发导致高危写工具双重执行
+        if hasattr(self.store, "claim_tool_checkpoint"):
+            claimed = self.store.claim_tool_checkpoint(
+                checkpoint_id,
+                new_status="executing",
+                reviewer=principal.user_id,
+                decision_comment=comment or "approved",
+            )
+            if not claimed:
+                latest = self.store.get_tool_checkpoint(
+                    checkpoint_id,
+                    tenant_id=principal.tenant_id,
+                    owner_user_id=principal.user_id,
+                    role=principal.role,
+                ) or ckpt
+                return {
+                    "checkpoint_id": checkpoint_id,
+                    "status": latest["status"],
+                    "reviewer": latest["reviewer"],
+                    "result": latest["result"],
+                    "message": f"该审批单已处理或正在执行（当前状态：{latest['status']}）。",
+                }
+
+        requester_principal = self._reconstruct_requester_principal(ckpt, principal)
         idem_key = ckpt["idempotency_key"]
         cached_res = self.store.get_idempotency_result(idem_key)
         if cached_res is not None:
@@ -842,29 +981,59 @@ class UniversalAgentLoop:
         else:
             desc = self.tool_hub.get(ckpt["tool_name"])
             if desc is None:
-                # 兼容动态外部 MCP 工具：按当前主体重新列举解析
-                _, modes = self._filter_permitted_plugins(principal, None)
+                _, modes = self._filter_permitted_plugins(requester_principal, None)
                 vis = self.tool_hub.list_visible_tools(
-                    principal=principal,
+                    principal=requester_principal,
                     enabled_plugins=set(modes.keys()),
                     plugin_access_modes=modes,
                     store=self.store,
                 )
                 desc = self.tool_hub.resolve_descriptor(ckpt["tool_name"], vis)
             if desc is None:
+                self.store.update_tool_checkpoint(
+                    checkpoint_id,
+                    status="failed",
+                    reviewer=principal.user_id,
+                    decision_comment=f"Tool '{ckpt['tool_name']}' is no longer available",
+                    result={"ok": False, "error": f"Tool '{ckpt['tool_name']}' is no longer available"},
+                )
                 raise ValueError(f"Tool '{ckpt['tool_name']}' is no longer available")
-            tool_res = self.tool_hub.invoke(
-                desc,
-                ckpt["arguments"],
-                {
-                    "principal": principal,
-                    "acl": principal.to_acl_context(),
-                    "session_id": sid,
-                    "store": self.store,
-                    "approved_by": principal.user_id,
-                    "idempotency_key": idem_key,
-                },
+            # 审批令牌仅在服务端核验审批人身份后由此处唯一签发，严禁工具适配器自签
+            target_dev = str((ckpt.get("arguments") or {}).get("target_device") or desc.plugin)
+            approval_tok = mint_approval_token(
+                self.settings.mcp_approval_secret,
+                thread_id=checkpoint_id,
+                action_name=desc.short_name,
+                target_device=target_dev,
+                approver=principal.username,
+                idempotency_key=idem_key,
             )
+            try:
+                tool_res = self.tool_hub.invoke(
+                    desc,
+                    ckpt["arguments"],
+                    {
+                        "principal": requester_principal,
+                        "acl": requester_principal.to_acl_context(),
+                        "session_id": sid,
+                        "store": self.store,
+                        "approved_by": principal.username,
+                        "approver_user_id": principal.user_id,
+                        "approver_role": principal.role,
+                        "approval_thread_id": checkpoint_id,
+                        "approval_token": approval_tok,
+                        "idempotency_key": idem_key,
+                    },
+                )
+            except Exception as exc:
+                self.store.update_tool_checkpoint(
+                    checkpoint_id,
+                    status="failed",
+                    reviewer=principal.user_id,
+                    decision_comment=str(exc)[:300],
+                    result={"ok": False, "error": str(exc)},
+                )
+                raise
             self.store.save_idempotency_result(
                 idempotency_key=idem_key,
                 action_name=ckpt["tool_name"],
@@ -899,8 +1068,8 @@ class UniversalAgentLoop:
                     "result": tool_res,
                 }
             ],
-            tenant_id=principal.tenant_id,
-            owner_user_id=principal.user_id,
+            tenant_id=ckpt["tenant_id"],
+            owner_user_id=ckpt["owner_user_id"],
         )
         return {
             "checkpoint_id": checkpoint_id,

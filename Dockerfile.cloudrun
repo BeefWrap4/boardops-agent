@@ -5,8 +5,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
-    DEMO_MODE=true \
-    AUTH_MODE=demo_impersonate \
+    DEMO_MODE=false \
+    AUTH_MODE=required \
     DEFAULT_LLM_PROVIDER=gemini \
     PORT=8080
 
@@ -27,7 +27,13 @@ COPY data/knowledge_docs ./data/knowledge_docs
 COPY data/finetune/dataset_quality_report.json ./data/finetune/dataset_quality_report.json
 COPY data/finetune/dpo_dataset_report.json ./data/finetune/dpo_dataset_report.json
 
-RUN uv sync --frozen --no-dev --extra agent
+RUN uv sync --frozen --no-dev --extra agent && \
+    groupadd --system boardops && \
+    useradd --system --gid boardops --create-home boardops && \
+    mkdir -p /app/.local_data /tmp/boardops_workspaces && \
+    chown -R boardops:boardops /app /tmp/boardops_workspaces
+
+USER boardops
 
 EXPOSE 8080
 

@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from boardops.config import get_settings
 from boardops.ops.telemetry import record_mcp_tool_call, trace_span
 from boardops.tools import mcp_server as local_mcp
 
@@ -78,13 +79,17 @@ class MCPHardwareToolClient:
                 },
             }
             try:
+                req_headers = {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                }
+                mcp_tok = get_settings().mcp_auth_token.strip()
+                if mcp_tok:
+                    req_headers["Authorization"] = f"Bearer {mcp_tok}"
                 resp = self._http.post(
                     f"{self.base_url}/mcp",
                     json=payload,
-                    headers={
-                        "Content-Type": "application/json",
-                        "Accept": "application/json, text/event-stream",
-                    },
+                    headers=req_headers,
                 )
                 resp.raise_for_status()
                 body = resp.json()

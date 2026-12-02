@@ -1,6 +1,6 @@
-# BoardOps-Agent 架构深度复盘（Architecture Deep Dive · v1.0 → v4.2）
+# BoardOps-Agent 架构深度复盘（Architecture Deep Dive · v1.0 → v4.3）
 
-> 本文系统复盘 BoardOps-Agent 从单一硬件 RAG 原型演进为**通用微内核插件化企业级 Agent Harness + 13 容器分布式云原生平台**过程中的 7 个核心工程权衡、真实踩坑与可复现量化实证。
+> 本文系统复盘 BoardOps-Agent 从单一硬件 RAG 原型演进为**通用微内核插件化企业级 Agent Harness + 13 容器分布式云原生平台**过程中的 8 个核心工程权衡、真实踩坑与可复现量化实证。
 
 ---
 
@@ -55,7 +55,7 @@ flowchart TB
 
 ---
 
-## 2. 七大核心工程权衡与真实踩坑复盘
+## 2. 八大核心工程权衡与真实踩坑复盘
 
 ### 权衡一：为什么从垂直诊断应用重构为“零业务硬编码微内核”？
 - **问题**：`v3.1` 虽然拆出了 `boardops-rag` 和 `boardops-diagnostics` 两个插件，但编排层依然直接依赖硬件寄存器、故障树与特定插件名称，导致接第三个非硬件插件必须改内核。
@@ -97,6 +97,13 @@ flowchart TB
   - 通过 **4 重确定性清洗零泄露数据集（848 SFT + 344 对 Verifier 偏好对）** + **True $\pi_{\text{ref}}$ DPO**（先把最优 SFT LoRA 合并为独立参考模型 $\pi_{\text{ref}}$ 再挂新 LoRA 训练），5 GB `boardops-qwen3-8b:v2-dpo` 达成 **Zero-Retry `93.33%`（+40pp vs 30B）、P95 `5.74 s`（提速 `3.84×`）、无脚手架纯模型 `100% / 100%`、通用防遗忘反升至 `97.7%`**；
   - 配合 `v4.2` 线上 `👍/👎` 反馈自动脱敏与 Hold-out 防泄露清洗飞轮（`eval/feedback_to_dpo.py`），形成可持续迭代的数据闭环。
 
+### 权衡八：为什么在 v4.3 全面转向 Fail-Closed 生产安全基线？
+- **深度审计暴露的真实风险**：在面向公网的演示模式与快速迭代过程中，容易出现“默认开发密钥可启动、未鉴权旧路由可绕过 JWT/ACL、AST 沙箱可通过生成器帧属性 `gi_frame` 逃逸、HTTP 重定向可绕过首跳 SSRF 校验、并发双击审批触发双写、前端 `localStorage` 存 JWT 与动态 `onclick` 存在 DOM XSS 风险”等系统性漏洞。
+- **v4.3 纵深兜底策略**：
+  1. **启动期与路由层 Fail-Closed**：默认 `AUTH_MODE=required`，`lifespan` 校验 32+ 字节高熵密钥，彻底删除客户端伪造 ACL 头解析，所有检索/诊断/SSE 续传/监控端点均强制绑定服务端可信 `Principal` 与租户归属；
+  2. **沙箱与工具执行最小权限**：AST 沙箱封禁帧/魔术属性 + 剥离宿主机 `env` + `sys.addaudithook`，且在 `DEMO_MODE` 下默认禁止非容器执行；`ToolHub` 仅解析 `visible_tools` 并强制 JSON Schema 校验；审批检查点通过数据库原子 `claim` 保证并发仅执行一次且严格以**原请求者身份**运行；
+  3. **协议与前端硬化**：SSRF 校验覆盖全部非公网地址（含 CGNAT / IPv4-Mapped IPv6）且逐跳拦截重定向；OIDC 强制 `aud` 与 `(issuer, sub)` 隔离防 `admin` 接管；前端改用 `HttpOnly` Cookie 与事件委托彻底消除 `localStorage` 令牌暴露与动态 inline handler。
+
 ---
 
 ## 3. 演进版本全景指标速查
@@ -108,3 +115,4 @@ flowchart TB
 | **v3.0** | 13 容器分布式云原生 + 8/8 混沌演练 | Qdrant 原生 Hybrid Recall@5 `99.0%` / `28.34 ms`、Kafka 告警降噪 `97.82%`、PG 断电恢复 `0` 丢失、总内存 `1.54 GiB` |
 | **v3.1–v4.0** | 通用微内核插件 Harness + 企业 IAM/RBAC/PG RLS | 4 标准插件 + 动态外部 MCP、微内核 `0` 业务硬编码、PG 16 `FORCE RLS` 泄漏 `0`、双界面 Visual QA PASS |
 | **v4.1–v4.2** | 容器真沙箱 + OIDC JWKS + 防风暴 SIEM + 自动化评测与红队 | Docker `--network=none --read-only` 真隔离、30/30 安全红队 **`100%`** 拦截、40Q 路由评测普通闲聊误触 **`0%`**、CI/CD 全绿 |
+| **v4.3** | 全栈深度审计加固 + Fail-Closed 基线 + 公网权限收口 | 5 Critical / 9 High / 11 Medium 全闭环、全量 **`65/65 pytest PASS`**、`30/30` 红队全阻断、Cloud Run 关闭匿名访问并完成密钥轮换 |

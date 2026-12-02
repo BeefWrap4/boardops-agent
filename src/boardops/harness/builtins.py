@@ -129,10 +129,14 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         principal: Principal = ctx["principal"]
         if not get_role_policy(principal.role).allow_memory_write:
             return {"ok": False, "error": f"当前角色 '{principal.role}' 仅限只读，不允许写入跨会话长期记忆。"}
+        if ctx.get("tainted_by_external"):
+            return {"ok": False, "error": "本轮接触过外部不可信输入，禁止自动写入长期记忆以防记忆投毒。"}
         content = str(args.get("content") or "").strip()
         if not content:
             return {"ok": False, "error": "记忆内容不能为空。"}
-        tags = [str(t).strip() for t in (args.get("tags") or []) if str(t).strip()]
+        if len(content) > 2000:
+            return {"ok": False, "error": "记忆内容超出 2000 字符上限。"}
+        tags = [str(t).strip()[:32] for t in (args.get("tags") or []) if str(t).strip()][:10]
         rec = store.save_user_memory(
             tenant_id=principal.tenant_id,
             owner_user_id=principal.user_id,
@@ -147,7 +151,7 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
             full_name="builtin__memory_save",
             plugin="builtin",
             short_name="memory_save",
-            description="将有价值的长期偏好、项目规范或关键工程结论沉淀到当前用户的跨会话长期记忆库中。",
+            description="将有价值的长期偏好、项目规范或关键工程结论沉淀到当前用户的跨会话长期记忆库中（受控写入）。",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -156,7 +160,7 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
                 },
                 "required": ["content"],
             },
-            risk_level="read",
+            risk_level="write",
             source_kind="builtin",
         ),
         _handle_memory_save,
@@ -178,7 +182,8 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         def _exec_one(t_spec: dict[str, Any]) -> dict[str, Any]:
             role_label = str(t_spec.get("role") or "research-subagent")[:40]
             goal = str(t_spec.get("goal") or "").strip()
-            read_only = bool(t_spec.get("read_only", True))
+            # 安全铁律：子代理始终强制只读衰减，禁止通过 read_only=false 绕过主循环 HITL 写审批
+            read_only = True
             req_plugs = t_spec.get("allowed_plugins")
             eff_plugs = (
                 sorted(parent_enabled.intersection(set(req_plugs)))

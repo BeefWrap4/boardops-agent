@@ -254,10 +254,12 @@ def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
 
 
 def test_v31_ui_and_readonly_admin_endpoints() -> None:
-    """校验全新明亮对话台 (/)、只读数据可视化后台 (/admin) 以及 /models、/plugins、/ops/overview 路由。"""
-    from boardops.api.main import app
+    """校验全新明亮对话台 (/)、只读数据可视化后台 (/admin) 以及鉴权保护后的 /plugins、/ops/overview 路由。"""
+    import boardops.api.main as api_main
+    from boardops.auth import AuthService
+    from boardops.config import Settings, get_settings
 
-    client = TestClient(app)
+    client = TestClient(api_main.app)
     r_chat = client.get("/")
     assert r_chat.status_code == 200 and "BoardOps-Agent" in r_chat.text and "对话工作台" in r_chat.text
 
@@ -267,8 +269,18 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
     r_models = client.get("/models")
     assert r_models.status_code == 200 and len(r_models.json()["models"]) >= 2
 
-    r_plugins = client.get("/plugins")
+    # 默认 AUTH_MODE=required 下匿名访问 /plugins 与 /ops/overview 必须返回 401
+    assert client.get("/plugins").status_code == 401
+    assert client.get("/ops/overview").status_code == 401
+
+    # 认证为 oncall_lead（oncall_admin）后可访问 /plugins 与只读 /ops/overview
+    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
+    assert login is not None
+    auth_hdr = {"Authorization": f"Bearer {login[1]}"}
+
+    r_plugins = client.get("/plugins", headers=auth_hdr)
     assert r_plugins.status_code == 200 and len(r_plugins.json()["plugins"]) >= 4
 
-    r_ov = client.get("/ops/overview")
+    r_ov = client.get("/ops/overview", headers=auth_hdr)
     assert r_ov.status_code == 200 and r_ov.json()["read_only_mode"] is True

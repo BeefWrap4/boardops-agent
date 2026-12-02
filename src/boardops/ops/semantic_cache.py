@@ -12,16 +12,26 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import uuid
 from typing import Any
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, Filter, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchValue,
+    PointStruct,
+    VectorParams,
+)
 
 from boardops.ops.telemetry import record_cache_lookup
 from boardops.rag.parser import extract_hardware_entities
+
+logger = logging.getLogger(__name__)
 
 CHIP_MODEL_RE = re.compile(r"\b(?:lmk\d{4,5}|lmx\d{4,5}|stm32[a-z0-9]*|xc7[a-z0-9]*)\b", re.IGNORECASE)
 
@@ -87,37 +97,51 @@ class HardwareSemanticCache:
             return None, 0.0
 
         req_entities = extract_cache_entity_signature(question)
+        # 下推 5 维隔离过滤条件到 Qdrant，避免多租户邻近向量挤占 top-8 导致缓存命中率坍塌
+        q_filter = Filter(
+            must=[
+                FieldCondition(key="provider", match=MatchValue(value=provider)),
+                FieldCondition(key="use_reranker", match=MatchValue(value=bool(use_reranker))),
+                FieldCondition(key="tenant_id", match=MatchValue(value=tenant_id)),
+                FieldCondition(key="acl_hash", match=MatchValue(value=acl_hash)),
+                FieldCondition(key="kb_version", match=MatchValue(value=int(kb_version))),
+                FieldCondition(key="model_id", match=MatchValue(value=model_id)),
+            ]
+        )
         resp = self.qdrant.query_points(
             collection_name=self.collection,
             query=query_vector,
+            query_filter=q_filter,
             limit=8,
         )
         now = time.time()
+        expired_ids: list[Any] = []
+        matched_result: tuple[dict[str, Any], float] | None = None
         for hit in resp.points:
             score = float(hit.score)
             if score < self.similarity_threshold:
                 continue
             payload = hit.payload or {}
-            if (
-                payload.get("provider") != provider
-                or bool(payload.get("use_reranker")) != use_reranker
-                or str(payload.get("tenant_id", "default")) != tenant_id
-                or str(payload.get("acl_hash", "default")) != acl_hash
-                or int(payload.get("kb_version", 1)) != kb_version
-                or str(payload.get("model_id", "default")) != model_id
-            ):
-                continue
             created_at = float(payload.get("created_at", 0.0))
             if now - created_at > self.ttl_seconds:
+                expired_ids.append(hit.id)
                 continue
             # 核心门控 2：硬件实体指纹必须完全一致，彻底杜绝 0x182 误命中 0x184！
             cached_entities = list(payload.get("entity_signature") or [])
             if cached_entities != req_entities:
                 continue
             cached_raw = payload.get("response_json")
-            if cached_raw:
-                record_cache_lookup("semantic", hit=True)
-                return json.loads(str(cached_raw)), round(score, 4)
+            if cached_raw and matched_result is None:
+                matched_result = (json.loads(str(cached_raw)), round(score, 4))
+
+        if expired_ids:
+            try:
+                self.qdrant.delete(collection_name=self.collection, points_selector=expired_ids)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Semantic cache expired point cleanup skipped: %s", exc)
+        if matched_result is not None:
+            record_cache_lookup("semantic", hit=True)
+            return matched_result
 
         record_cache_lookup("semantic", hit=False)
         return None, 0.0

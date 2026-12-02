@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 import time
 from abc import ABC, abstractmethod
 from typing import Any
@@ -13,12 +14,16 @@ import httpx
 
 from boardops.auth.crypto import hash_password, verify_password
 from boardops.auth.models import Principal, RoleName
+from boardops.auth.rbac import get_role_policy
 
 logger = logging.getLogger(__name__)
 
-_VALID_ROLES: frozenset[str] = frozenset({"platform_admin", "oncall_admin", "engineer", "guest"})
+_VALID_ROLES: frozenset[str] = frozenset({"platform_admin", "oncall_admin", "engineer", "viewer", "guest"})
 _ASYMMETRIC_OIDC_ALGS: tuple[str, ...] = ("RS256", "RS384", "RS512", "ES256")
-_ROLE_PRIORITY: dict[str, int] = {"platform_admin": 4, "oncall_admin": 3, "engineer": 2, "guest": 1}
+_ROLE_PRIORITY: dict[str, int] = {"platform_admin": 5, "oncall_admin": 4, "engineer": 3, "viewer": 2, "guest": 1}
+_SAFE_OIDC_DEPTS: frozenset[str] = frozenset({"sso", "rf_hw", "baseband", "oncall", "ops", "hw_qa", "general", "guest"})
+# 预计算固定哑哈希，用于未知用户名时做恒定时间抗枚举校验
+_DUMMY_PASSWORD_HASH: str = hash_password("boardops-constant-time-dummy-password-2026", salt_hex="00112233445566778899aabbccddeeff")
 
 
 class IdentityProvider(ABC):
@@ -42,9 +47,12 @@ class LocalPasswordProvider(IdentityProvider):
         if not username or not password:
             return None
         row = store.get_user_by_username(username)
-        if not row or not row.get("is_active"):
+        if not row:
+            # 恒定时间假校验，防止通过响应耗时枚举系统存在的用户名
+            verify_password(password, _DUMMY_PASSWORD_HASH)
             return None
-        if not verify_password(password, str(row.get("password_hash") or "")):
+        password_ok = verify_password(password, str(row.get("password_hash") or ""))
+        if not row.get("is_active") or not password_ok:
             return None
         return Principal(
             user_id=row["user_id"],
@@ -63,10 +71,11 @@ class DemoImpersonateProvider(IdentityProvider):
     """演示模式角色换签提供者：仅允许切换到预置演示账号，并由服务端签发真实 JWT。"""
 
     provider_name = "demo_impersonate"
-    ALLOWED_DEMO_USERNAMES = frozenset({"admin", "oncall_lead", "rf_eng", "guest_user"})
+    # 安全加固：演示换签严禁直接暴露 platform_admin（admin 必须走真实 /auth/login 密码认证）
+    ALLOWED_DEMO_USERNAMES = frozenset({"oncall_lead", "rf_eng", "guest_user"})
 
     def authenticate(self, credential: dict[str, Any], store: Any) -> Principal | None:
-        username = str(credential.get("username") or "oncall_lead").strip()
+        username = str(credential.get("username") or "guest_user").strip()
         if username not in self.ALLOWED_DEMO_USERNAMES:
             return None
         row = store.get_user_by_username(username)
@@ -100,6 +109,8 @@ class OIDCIdentityProvider(IdentityProvider):
         group_role_map: dict[str, str] | str | None = None,
         jwks_ttl_sec: float = 300.0,
         timeout_sec: float = 5.0,
+        default_tenant_id: str = "default",
+        allowed_tenants: set[str] | str | None = None,
     ) -> None:
         self.issuer_url = issuer_url.strip().rstrip("/")
         self.audience = audience.strip()
@@ -107,9 +118,19 @@ class OIDCIdentityProvider(IdentityProvider):
         self.role_claim = role_claim.strip() or "roles"
         self.jwks_ttl_sec = jwks_ttl_sec
         self.timeout_sec = timeout_sec
+        self.default_tenant_id = default_tenant_id.strip() or "default"
+        if isinstance(allowed_tenants, str):
+            self.allowed_tenants = {t.strip() for t in allowed_tenants.split(",") if t.strip()}
+        elif isinstance(allowed_tenants, set):
+            self.allowed_tenants = {str(t).strip() for t in allowed_tenants if str(t).strip()}
+        else:
+            self.allowed_tenants = set()
         self.group_role_map = self._parse_role_map(group_role_map)
         self._discovered_jwks_uri: str = ""
         self._jwks_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._jwks_lock = threading.Lock()
+        self._last_force_refresh: float = 0.0
+        self._force_refresh_cooldown_sec: float = 15.0
 
     @staticmethod
     def _parse_role_map(raw: dict[str, str] | str | None) -> dict[str, str]:
@@ -126,7 +147,8 @@ class OIDCIdentityProvider(IdentityProvider):
 
     @property
     def configured(self) -> bool:
-        return bool(self.issuer_url)
+        # 必须同时配置 issuer_url 与 audience，防止跨应用 ID Token 混用攻击
+        return bool(self.issuer_url and self.audience)
 
     def _resolve_jwks_uri(self) -> str:
         if self._explicit_jwks_uri:
@@ -134,7 +156,7 @@ class OIDCIdentityProvider(IdentityProvider):
         if self._discovered_jwks_uri:
             return self._discovered_jwks_uri
         disc_url = f"{self.issuer_url}/.well-known/openid-configuration"
-        with httpx.Client(timeout=self.timeout_sec) as client:
+        with httpx.Client(timeout=self.timeout_sec, follow_redirects=False) as client:
             resp = client.get(disc_url)
             resp.raise_for_status()
             data = resp.json()
@@ -146,16 +168,22 @@ class OIDCIdentityProvider(IdentityProvider):
 
     def _fetch_jwks_keys(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
         now = time.monotonic()
-        if not force_refresh and self._jwks_cache is not None and (now - self._jwks_cache[0]) < self.jwks_ttl_sec:
-            return list(self._jwks_cache[1])
-        jwks_uri = self._resolve_jwks_uri()
-        with httpx.Client(timeout=self.timeout_sec) as client:
-            resp = client.get(jwks_uri)
-            resp.raise_for_status()
-            body = resp.json()
-        keys = [dict(k) for k in (body.get("keys") or []) if isinstance(k, dict)]
-        self._jwks_cache = (now, keys)
-        return keys
+        with self._jwks_lock:
+            if not force_refresh and self._jwks_cache is not None and (now - self._jwks_cache[0]) < self.jwks_ttl_sec:
+                return list(self._jwks_cache[1])
+            if force_refresh and self._jwks_cache is not None and (now - self._last_force_refresh) < self._force_refresh_cooldown_sec:
+                # 冷却期防恶意随机 kid 触发出网 JWKS 放大攻击
+                return list(self._jwks_cache[1])
+            jwks_uri = self._resolve_jwks_uri()
+            with httpx.Client(timeout=self.timeout_sec, follow_redirects=False) as client:
+                resp = client.get(jwks_uri)
+                resp.raise_for_status()
+                body = resp.json()
+            keys = [dict(k) for k in (body.get("keys") or []) if isinstance(k, dict)]
+            self._jwks_cache = (now, keys)
+            if force_refresh:
+                self._last_force_refresh = now
+            return list(keys)
 
     def verify_id_token(self, id_token: str) -> dict[str, Any] | None:
         """按 JWKS 公钥严格核验 OIDC ID Token（仅允许非对称 RS/ES 算法，防止 alg=none 与 HS256 混淆攻击）。"""
@@ -180,12 +208,16 @@ class OIDCIdentityProvider(IdentityProvider):
             return None
         kid = str(unverified_header.get("kid") or "")
 
-        keys = self._fetch_jwks_keys(force_refresh=False)
-        jwk = self._match_jwk(keys, kid=kid)
-        if jwk is None:
-            # 支持 IdP 密钥轮换：未命中 kid 时强制刷新一次 JWKS
-            keys = self._fetch_jwks_keys(force_refresh=True)
+        try:
+            keys = self._fetch_jwks_keys(force_refresh=False)
             jwk = self._match_jwk(keys, kid=kid)
+            if jwk is None:
+                # 支持 IdP 密钥轮换：未命中 kid 时按冷却窗口安全刷新一次 JWKS
+                keys = self._fetch_jwks_keys(force_refresh=True)
+                jwk = self._match_jwk(keys, kid=kid)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OIDC JWKS fetch failed: %s", exc)
+            return None
         if jwk is None:
             logger.warning("No matching JWK found for kid=%s", kid)
             return None
@@ -197,13 +229,13 @@ class OIDCIdentityProvider(IdentityProvider):
                 if kty == "RSA"
                 else ECAlgorithm.from_jwk(json.dumps(jwk))
             )
-            options = {"verify_aud": bool(self.audience), "verify_iss": True, "verify_exp": True}
+            options = {"verify_aud": True, "verify_iss": True, "verify_exp": True}
             claims = jwt.decode(
                 id_token,
                 key=pub_key,
                 algorithms=[alg],
                 issuer=self.issuer_url,
-                audience=self.audience or None,
+                audience=self.audience,
                 options=options,
             )
             return dict(claims)
@@ -233,13 +265,14 @@ class OIDCIdentityProvider(IdentityProvider):
 
         best_role: str = "guest"
         for item in candidates:
-            mapped = self.group_role_map.get(item, item)
-            if mapped in _VALID_ROLES and _ROLE_PRIORITY[mapped] > _ROLE_PRIORITY[best_role]:
+            # 仅接受 group_role_map 显式白名单映射，绝不放行未映射的原始声明字符串（防自建 platform_admin 组提权）
+            mapped = self.group_role_map.get(item)
+            if mapped and mapped in _VALID_ROLES and _ROLE_PRIORITY[mapped] > _ROLE_PRIORITY[best_role]:
                 best_role = mapped
         return best_role  # type: ignore[return-value]
 
     def authenticate(self, credential: dict[str, Any], store: Any) -> Principal | None:
-        """核验 OIDC ID Token，按最小权限映射五维角色并执行 JIT 本地用户建档/同步。"""
+        """核验 OIDC ID Token，按 (issuer, sub) 严格绑定防用户名接管，并同步最小权限角色。"""
         id_token = str(credential.get("id_token") or "").strip()
         claims = self.verify_id_token(id_token)
         if claims is None:
@@ -248,40 +281,64 @@ class OIDCIdentityProvider(IdentityProvider):
         if not sub:
             return None
 
+        # 严格按 (issuer, sub) 派生全局唯一外部身份 ID，绝不按 preferred_username/email 合并已有本地账号（防 admin 接管）
+        uid_digest = hashlib.sha256(f"{self.issuer_url}:{sub}".encode()).hexdigest()[:16]
+        user_id = f"u_oidc_{uid_digest}"
+
         email = str(claims.get("email") or "").strip()
         preferred = str(claims.get("preferred_username") or "").strip()
-        username = (preferred or (email.split("@")[0] if "@" in email else "") or f"oidc_{sub[:12]}").strip()
-        display_name = str(claims.get("name") or username).strip()
-        tenant_id = str(claims.get("tenant_id") or claims.get("hd") or "default").strip() or "default"
-        dept = str(claims.get("dept") or claims.get("department") or "sso").strip() or "sso"
-        role = self._map_role_from_claims(claims)
-        clearance = 2 if role in ("platform_admin", "oncall_admin", "engineer") else 0
+        raw_username = (preferred or (email.split("@")[0] if "@" in email else "") or f"oidc_{sub[:12]}").strip()
+        display_name = str(claims.get("name") or raw_username).strip()
 
-        existing = store.get_user_by_username(username)
+        raw_tenant = str(claims.get("hd") or claims.get("tenant_id") or "").strip()
+        if self.allowed_tenants:
+            tenant_id = raw_tenant if raw_tenant in self.allowed_tenants else self.default_tenant_id
+        elif raw_tenant and raw_tenant != "default":
+            tenant_id = raw_tenant
+        else:
+            tenant_id = self.default_tenant_id
+
+        # 绝不信任外部 Token 声明 dept=admin 以免绕过 RAG 部门 ACL
+        raw_dept = str(claims.get("dept") or claims.get("department") or "sso").strip().lower()
+        dept = raw_dept if raw_dept in _SAFE_OIDC_DEPTS else "sso"
+
+        role = self._map_role_from_claims(claims)
+        clearance = get_role_policy(role).max_clearance
+
+        existing = store.get_user_by_id(user_id)
         if existing is None:
-            uid_digest = hashlib.sha256(f"{self.issuer_url}:{sub}".encode()).hexdigest()[:12]
-            user_id = f"u_oidc_{uid_digest}"
+            # 若目标 username 已被其他本地/外部账号占用，强制加命名空间前缀隔离
+            final_username = raw_username
+            if store.get_user_by_username(final_username) is not None:
+                final_username = f"oidc_{uid_digest[:8]}_{raw_username}"[:60]
             store.upsert_tenant(tenant_id=tenant_id, name=f"OIDC Org ({tenant_id})")
             store.create_user(
                 user_id=user_id,
                 tenant_id=tenant_id,
-                username=username,
+                username=final_username,
                 display_name=display_name,
                 password_hash=hash_password(f"oidc-unusable-{uid_digest}"),
                 role=role,
                 dept=dept,
                 security_clearance=clearance,
             )
+            username = final_username
             quota_override = None
         else:
             if not existing.get("is_active"):
                 return None
-            user_id = str(existing["user_id"])
+            username = str(existing["username"])
             tenant_id = str(existing["tenant_id"])
-            role = existing["role"]
             dept = str(existing["dept"])
-            clearance = int(existing["security_clearance"])
             quota_override = existing.get("quota_daily_tokens")
+            # 每次 SSO 登录同步 IdP 最新角色与密级，确保 IdP 撤销权限即时生效
+            if existing["role"] != role or int(existing["security_clearance"]) != clearance:
+                store.update_user(
+                    user_id=user_id,
+                    tenant_id=tenant_id,
+                    role=role,
+                    security_clearance=clearance,
+                )
 
         return Principal(
             user_id=user_id,

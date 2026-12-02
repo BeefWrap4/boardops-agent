@@ -43,14 +43,24 @@ class FinOpsQuotaManager:
     def _day_bucket() -> str:
         return datetime.now(UTC).strftime("%Y-%m-%d")
 
+    def _prune_stale_local_buckets(self, current_day: str) -> None:
+        if len(self._local_usage) > 1024:
+            suffix = f":{current_day}"
+            self._local_usage = {k: v for k, v in self._local_usage.items() if k.endswith(suffix)}
+
     def _get_count(self, key: str) -> int:
         if self.redis is not None and getattr(self.redis, "enabled", False):
-            try:
-                val = self.redis._client.get(key)
+            if hasattr(self.redis, "get_int"):
+                val = self.redis.get_int(key)
                 if val is not None:
-                    return int(val)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Redis quota read fail-open: %s", exc)
+                    return val
+            else:
+                try:
+                    raw = self.redis._client.get(key)
+                    if raw is not None:
+                        return int(raw)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Redis quota read fail-open: %s", exc)
         with self._lock:
             return int(self._local_usage.get(key, 0))
 
@@ -58,15 +68,21 @@ class FinOpsQuotaManager:
         if delta <= 0:
             return self._get_count(key)
         if self.redis is not None and getattr(self.redis, "enabled", False):
-            try:
-                pipe = self.redis._client.pipeline()
-                pipe.incrby(key, int(delta))
-                pipe.expire(key, 90_000)
-                res = pipe.execute()
-                return int(res[0])
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Redis quota incr fail-open: %s", exc)
+            if hasattr(self.redis, "incr_with_ttl"):
+                res_val = self.redis.incr_with_ttl(key, int(delta), ttl_sec=90_000)
+                if res_val is not None:
+                    return res_val
+            else:
+                try:
+                    pipe = self.redis._client.pipeline()
+                    pipe.incrby(key, int(delta))
+                    pipe.expire(key, 90_000)
+                    res = pipe.execute()
+                    return int(res[0])
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Redis quota incr fail-open: %s", exc)
         with self._lock:
+            self._prune_stale_local_buckets(self._day_bucket())
             new_val = int(self._local_usage.get(key, 0)) + int(delta)
             self._local_usage[key] = new_val
             return new_val

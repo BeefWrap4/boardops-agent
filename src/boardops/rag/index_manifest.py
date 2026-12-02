@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -66,17 +68,32 @@ class IndexManifestStore:
         }
 
     def save(self) -> None:
-        """原子写回清单文件。"""
+        """原子写回清单文件（临时文件 + fsync + os.replace，防进程中断导致半截 JSON）。"""
         self.manifest_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": "2.0",
             "updated_at": datetime.now(UTC).isoformat(),
             "files": {k: v.model_dump() for k, v in sorted(self._records.items())},
         }
-        self.manifest_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(self.manifest_path.parent),
+                prefix=f".{self.manifest_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(json.dumps(payload, ensure_ascii=False, indent=2))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, self.manifest_path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
 
     def clear(self) -> None:
         """清空内存与磁盘清单（全量重建时调用）。"""

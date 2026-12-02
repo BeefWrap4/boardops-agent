@@ -61,25 +61,33 @@ class Settings(BaseSettings):
     # ==================== Phase 2.5 / Phase 3 分布式云原生配置（默认关闭，单机零破坏兼容） ====================
     instance_id: str = "api-local"
     pg_dsn: str = ""
+    pg_require_rls: bool = True
     redis_url: str = ""
     redis_socket_timeout_sec: float = 0.15
     qdrant_collection_v3: str = "hardware_datasheets_v3"
     use_qdrant_native_hybrid: bool = False
     mcp_tools_url: str = ""
     mcp_approval_secret: str = "boardops-v3-dev-hmac-secret"
+    mcp_auth_token: str = ""  # 内部硬件 MCP 服务间鉴权 Bearer Token
     kafka_bootstrap_servers: str = ""
     otel_exporter_otlp_endpoint: str = ""
+    otel_exporter_otlp_insecure: bool = False
     otel_service_name: str = "boardops-api"
     upload_staging_dir: Path = Path("./.local_data/uploads")
     distributed_rate_limit_per_min: int = 120
+    trusted_proxy_ips: str = "127.0.0.1,::1"
 
     # ==================== v4.0 通用微内核 Harness + 企业级 IAM/RBAC + FinOps 加固配置 ====================
-    auth_mode: Literal["required", "demo_impersonate"] = "demo_impersonate"
+    auth_mode: Literal["required", "demo_impersonate"] = "required"
+    allow_dev_defaults: bool = False  # 仅限本地开发或离线测试显式开启，生产严禁开启
+    seed_default_users: bool = False  # 仅在显式开启或 demo_mode 下初始化演示种子用户
     jwt_secret: str = "boardops-v4-dev-jwt-secret-change-in-prod"
     jwt_expire_hours: int = 24
     secret_encryption_key: str = "boardops-v4-dev-envelope-key-32b"
+    api_key_default_expire_days: int = 90
     allow_stdio_mcp: bool = False
     llm_fallback_chain: str = ""  # 逗号分隔主备链，如 "gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo"
+    allow_cloud_fallback_for_confidential: bool = False
     default_tenant_daily_tokens: int = 500_000
     default_user_daily_tokens: int = 120_000
     agent_max_steps: int = 8
@@ -87,6 +95,8 @@ class Settings(BaseSettings):
     agent_max_turn_tokens: int = 32_000
     workspace_sandbox_dir: Path = Path("./.local_data/workspaces")
     oidc_issuer_url: str = ""
+    oidc_default_tenant_id: str = "default"
+    oidc_allowed_tenants: str = ""
     siem_webhook_url: str = ""
 
     # ==================== v4.1 生产扩展槽位配置（真容器沙箱 / OIDC JWKS / 防风暴 SIEM+IM 告警 / 可信内网 MCP） ====================
@@ -109,6 +119,37 @@ class Settings(BaseSettings):
     alert_burst_threshold: int = 5
     alert_max_per_min: int = 5
     mcp_allow_private_hosts: str = ""  # 逗号分隔可信内网 MCP 主机白名单（绝不放行云元数据地址）
+
+    def validate_production_security(self) -> None:
+        """启动期安全红线校验（Fail-Closed）：拒绝在生产模式使用公开默认密钥或未受控的模拟模式。"""
+        if self.allow_dev_defaults:
+            return
+        if self.auth_mode == "demo_impersonate" and not self.demo_mode:
+            raise RuntimeError(
+                "安全配置拦截：非 DEMO_MODE 下禁止开启 AUTH_MODE=demo_impersonate（本地开发需显式设置 ALLOW_DEV_DEFAULTS=true）。"
+            )
+        if self.oidc_issuer_url.strip() and not self.oidc_audience.strip():
+            raise RuntimeError(
+                "安全配置拦截：配置 OIDC_ISSUER_URL 时必须同时显式配置 OIDC_AUDIENCE 以防跨应用 Token 混用。"
+            )
+        if self.demo_mode:
+            return
+        dev_defaults = {
+            "boardops-v3-dev-hmac-secret",
+            "boardops-v4-dev-jwt-secret-change-in-prod",
+            "boardops-v4-dev-envelope-key-32b",
+            "boardops-v3-hmac-prod-secret",
+        }
+        for name, val in (
+            ("JWT_SECRET", self.jwt_secret),
+            ("SECRET_ENCRYPTION_KEY", self.secret_encryption_key),
+            ("MCP_APPROVAL_SECRET", self.mcp_approval_secret),
+        ):
+            clean = (val or "").strip()
+            if len(clean) < 32 or clean in dev_defaults:
+                raise RuntimeError(
+                    f"安全配置拦截：{name} 必须配置为至少 32 字符的随机高熵密钥，严禁使用仓库默认占位值（本地开发请设置 ALLOW_DEV_DEFAULTS=true）。"
+                )
 
 
 @lru_cache

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import threading
 import uuid
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -145,10 +147,10 @@ def search_hardware_datasheet(
     doc_types: list[str] | None = None,
     subsystems: list[str] | None = None,
     tenant_id: str = "default",
-    user_dept: str = "admin",
-    security_clearance: int = 2,
+    user_dept: str = "guest",
+    security_clearance: int = 0,
 ) -> list[dict[str, Any]]:
-    """调用 V2/V3 混合 RAG（含 Chunk 级 ACL 前置过滤与元数据过滤）检索芯片手册与工程文档。"""
+    """调用 V2/V3 混合 RAG（含 Chunk 级 ACL 前置过滤，默认最小权限 guest/L0）。"""
     with trace_span(
         "mcp.tool.search_hardware_datasheet",
         {"user_dept": user_dept, "security_clearance": security_clearance},
@@ -204,12 +206,12 @@ def _execute_privileged_write(
             "idempotency_key": idempotency_key,
         },
     ):
-        if role != "oncall_admin":
+        if role not in ("oncall_admin", "platform_admin"):
             return {
                 "authorized": False,
                 "http_status": 403,
                 "executed": False,
-                "error": f"RBAC 拒绝：写操作 '{action_name}' 需要 oncall_admin 角色，当前为 '{role}'",
+                "error": f"RBAC 拒绝：写操作 '{action_name}' 需要 oncall_admin/platform_admin 角色，当前为 '{role}'",
             }
         if not idempotency_key.strip():
             return {
@@ -220,12 +222,15 @@ def _execute_privileged_write(
             }
 
         settings = get_settings()
+        # 1. 先验签+过期+上下文/幂等键绑定（不消耗单次 nonce），防止未认证探测幂等缓存
         valid, approver_or_err = verify_approval_token(
             settings.mcp_approval_secret,
             approval_token,
             thread_id=thread_id,
             action_name=action_name,
             target_device=target_device,
+            idempotency_key=idempotency_key,
+            consume_once=False,
         )
         if not valid:
             return {
@@ -237,12 +242,60 @@ def _execute_privileged_write(
 
         store = _get_audit_store()
         with _WRITE_EXEC_LOCK:
+            # 2. 命中同一 idempotency_key 的合法网络重试 -> 直接返回幂等缓存（校验 action/target 一致性）
             cached = store.get_idempotency_result(idempotency_key)
             if cached is not None:
+                if (
+                    cached.get("action_name")
+                    and cached.get("action_name") != action_name
+                ) or (
+                    cached.get("target_device")
+                    and cached.get("target_device") != target_device
+                ):
+                    return {
+                        "authorized": False,
+                        "http_status": 409,
+                        "executed": False,
+                        "error": "幂等键冲突：该 idempotency_key 已绑定至其他动作或目标器件",
+                    }
                 return {
                     **cached,
                     "idempotent_replay": True,
                 }
+            # 3. 首次新执行：原子消费令牌防重放 nonce 并认领幂等键
+            valid_once, once_err = verify_approval_token(
+                settings.mcp_approval_secret,
+                approval_token,
+                thread_id=thread_id,
+                action_name=action_name,
+                target_device=target_device,
+                idempotency_key=idempotency_key,
+                consume_once=True,
+            )
+            if not valid_once:
+                return {
+                    "authorized": False,
+                    "http_status": 403,
+                    "executed": False,
+                    "error": f"审批令牌重放拦截：{once_err}",
+                }
+            if hasattr(store, "claim_idempotency_key"):
+                claimed = store.claim_idempotency_key(
+                    idempotency_key=idempotency_key,
+                    action_name=action_name,
+                    thread_id=thread_id,
+                    target_device=target_device,
+                )
+                if not claimed:
+                    cached_after = store.get_idempotency_result(idempotency_key)
+                    if cached_after is not None:
+                        return {**cached_after, "idempotent_replay": True}
+                    return {
+                        "authorized": False,
+                        "http_status": 409,
+                        "executed": False,
+                        "error": "相同 idempotency_key 正在执行中，请勿并发重放",
+                    }
 
             counter_key = f"{action_name}:{idempotency_key}"
             _WRITE_EXEC_COUNTS[counter_key] = _WRITE_EXEC_COUNTS.get(counter_key, 0) + 1
@@ -377,6 +430,23 @@ async def _mcp_health(request: Request) -> JSONResponse:
     )
 
 
+class _MCPBearerAuthMiddleware(BaseHTTPMiddleware):
+    """内部硬件 MCP Server 传输层服务间 Bearer 鉴权中间件（恒定时间验签）。"""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path == "/health":
+            return await call_next(request)
+        expected = get_settings().mcp_auth_token.strip()
+        if expected:
+            provided = (request.headers.get("authorization") or "").strip()
+            if not hmac.compare_digest(provided, f"Bearer {expected}"):
+                return JSONResponse(
+                    {"error": "Unauthorized: missing or invalid MCP service Bearer token"},
+                    status_code=401,
+                )
+        return await call_next(request)
+
+
 def build_mcp_http_app():
     """构建无状态 JSON Streamable HTTP ASGI 应用（供独立容器 uvicorn 托管或单测接入）。"""
     app = mcp.streamable_http_app(
@@ -386,6 +456,7 @@ def build_mcp_http_app():
         host="0.0.0.0",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
+    app.add_middleware(_MCPBearerAuthMiddleware)
     init_telemetry(app, service_name="boardops-mcp-hw-tools")
     return app
 

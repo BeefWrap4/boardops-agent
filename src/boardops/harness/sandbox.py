@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import logging
 import re
@@ -21,6 +22,40 @@ logger = logging.getLogger(__name__)
 
 _SAFE_SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 _ALLOWED_IMPORTS = frozenset({"math", "statistics", "json", "re", "datetime", "collections", "itertools", "decimal"})
+_FORBIDDEN_ATTRS = frozenset(
+    {
+        "gi_frame",
+        "gi_code",
+        "gi_yieldfrom",
+        "gi_running",
+        "cr_frame",
+        "cr_code",
+        "cr_await",
+        "cr_origin",
+        "ag_frame",
+        "ag_code",
+        "ag_await",
+        "f_back",
+        "f_globals",
+        "f_locals",
+        "f_builtins",
+        "f_code",
+        "f_trace",
+        "tb_frame",
+        "tb_next",
+        "co_consts",
+        "co_code",
+        "co_names",
+        "func_globals",
+        "func_code",
+        "im_func",
+        "im_self",
+        "format",
+        "format_map",
+        "mro",
+        "subclasses",
+    }
+)
 _FORBIDDEN_CALLS = frozenset(
     {
         "eval",
@@ -35,14 +70,23 @@ _FORBIDDEN_CALLS = frozenset(
         "getattr",
         "setattr",
         "delattr",
+        "hasattr",
         "breakpoint",
         "memoryview",
+        "type",
+        "object",
+        "super",
+        "dir",
     }
 )
 
 
 def _safe_seg(raw: str) -> str:
-    return _SAFE_SEGMENT_RE.sub("_", raw.strip()).strip("._")[:48] or "default"
+    """防工作区目录碰撞的安全段名：清洗字符并附加原串哈希后缀，避免 alice@x 与 alice_x 撞车。"""
+    norm = raw.strip() or "default"
+    clean = _SAFE_SEGMENT_RE.sub("_", norm).strip("._")[:32] or "seg"
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:10]
+    return f"{clean}_{digest}"
 
 
 def resolve_jailed_workspace_root(
@@ -88,10 +132,15 @@ def validate_python_ast(code: str) -> tuple[bool, str]:
             top = (node.module or "").split(".")[0]
             if top not in _ALLOWED_IMPORTS:
                 return False, f"沙箱禁止从模块导入：{top}"
-        elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
-            return False, f"沙箱禁止访问双下划线魔术属性：{node.attr}"
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("_") or node.attr in _FORBIDDEN_ATTRS:
+                return False, f"沙箱禁止访问受限/内省属性：{node.attr}"
+        elif isinstance(node, ast.Name) and node.id.startswith("_"):
+            return False, f"沙箱禁止访问下划线内部标识符：{node.id}"
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_CALLS:
             return False, f"沙箱禁止调用危险内建函数：{node.func.id}"
+        elif isinstance(node, (ast.Global, ast.Nonlocal, ast.Delete, ast.Yield, ast.YieldFrom, ast.AsyncFunctionDef, ast.Await)):
+            return False, f"沙箱禁止使用受限语法节点：{type(node).__name__}"
     return True, "ok"
 
 
@@ -129,12 +178,40 @@ class SubprocessASTSandbox(SandboxExecutor):
             return {"ok": False, "backend": self.backend_name, "error": reason, "stdout": ""}
 
         runner = (
-            "import builtins, io, json, sys, contextlib\n"
+            "import builtins, contextlib, io, json, os, sys\n"
             f"ALLOWED = {sorted(_ALLOWED_IMPORTS)!r}\n"
+            "for _m in ALLOWED:\n"
+            "    __import__(_m)\n"
+            "os.environ.clear()\n"
+            "try:\n"
+            "    import resource\n"
+            "    resource.setrlimit(resource.RLIMIT_CPU, (5, 5))\n"
+            "    resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))\n"
+            "    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))\n"
+            "    resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))\n"
+            "except Exception:\n"
+            "    pass\n"
+            "_code_src = sys.stdin.read()\n"
+            "_BLOCKED_MODS = frozenset({'os','posix','nt','subprocess','socket','ssl','http','urllib','ctypes','shutil','pathlib','glob','tempfile','multiprocessing','pty','fcntl','signal','gc','inspect','importlib','webbrowser','winreg','msvcrt'})\n"
+            "_BLOCKED_EVENTS = ('open', 'os.', 'posix.', 'nt.', 'subprocess.', 'socket.', 'ctypes.', 'sys._getframe', 'gc.', 'shutil.', 'winreg.', 'msvcrt.', 'webbrowser.', 'urllib.', 'http.', 'ftplib.', 'smtplib.')\n"
+            "_guard_active = False\n"
+            "def _audit_guard(event, args):\n"
+            "    if not _guard_active:\n"
+            "        return\n"
+            "    if event == 'import':\n"
+            "        mod = str(args[0] if args else '').split('.')[0]\n"
+            "        if mod in _BLOCKED_MODS:\n"
+            "            raise PermissionError(f'Sandbox audit blocked import: {mod}')\n"
+            "        return\n"
+            "    for pref in _BLOCKED_EVENTS:\n"
+            "        if event == pref or event.startswith(pref):\n"
+            "            raise PermissionError(f'Sandbox audit blocked event: {event}')\n"
+            "sys.addaudithook(_audit_guard)\n"
+            "_real_import = builtins.__import__\n"
             "def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):\n"
             "    if name.split('.')[0] not in ALLOWED:\n"
             "        raise ImportError(f'Blocked import: {name}')\n"
-            "    return __import__(name, globals, locals, fromlist, level)\n"
+            "    return _real_import(name, globals, locals, fromlist, level)\n"
             "safe_builtins = {k: getattr(builtins, k) for k in ("
             "'abs','all','any','bool','dict','enumerate','float','int','len','list','max','min',"
             "'pow','print','range','reversed','round','set','sorted','str','sum','tuple','zip',"
@@ -143,18 +220,27 @@ class SubprocessASTSandbox(SandboxExecutor):
             "safe_builtins['__import__'] = _safe_import\n"
             "buf = io.StringIO()\n"
             "ns = {'__builtins__': safe_builtins}\n"
-            f"code = {code!r}\n"
+            "compiled = compile(_code_src, '<sandbox>', 'exec')\n"
             "try:\n"
+            "    _guard_active = True\n"
             "    with contextlib.redirect_stdout(buf):\n"
-            "        exec(compile(code, '<sandbox>', 'exec'), ns, ns)\n"
+            "        exec(compiled, ns, ns)\n"
+            "    _guard_active = False\n"
             "    out = {'ok': True, 'stdout': buf.getvalue()[:4000], 'result': repr(ns.get('result')) if 'result' in ns else None}\n"
             "except Exception as exc:\n"
+            "    _guard_active = False\n"
             "    out = {'ok': False, 'stdout': buf.getvalue()[:2000], 'error': f'{type(exc).__name__}: {exc}'}\n"
             "sys.stdout.write(json.dumps(out, ensure_ascii=False))\n"
         )
+        # 严格剥离父进程全部环境变量，严禁泄露 GEMINI_API_KEY / JWT_SECRET / PG_DSN 等凭据
+        minimal_env = {"PYTHONIOENCODING": "utf-8", "PATH": ""}
+        if sys.platform == "win32" and "SYSTEMROOT" in __import__("os").environ:
+            minimal_env["SYSTEMROOT"] = __import__("os").environ["SYSTEMROOT"]
         try:
             proc = subprocess.run(
                 [sys.executable, "-I", "-c", runner],
+                input=code,
+                env=minimal_env,
                 capture_output=True,
                 text=True,
                 timeout=max(1.0, min(timeout_sec, 10.0)),

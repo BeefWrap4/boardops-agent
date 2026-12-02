@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 from boardops.auth.models import Principal
-from boardops.config import get_settings
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
-from boardops.ops.security import mint_approval_token
 from boardops.tools.fault_tree import query_fault_tree
 from boardops.tools.register_tools import parse_register_hex
 
@@ -173,31 +170,41 @@ def register_boardops_domain_plugins(
             _run_diag,
         )
 
-    # 3 个高危硬件写工具（risk_level="write"，经 UniversalAgentLoop PreToolUse 自动触发对话内审批卡！）
+    # 3 个高危硬件写工具（risk_level="write"，严禁适配器内自签令牌，必须由服务端审批恢复接口签发注入）
     def _make_hw_write_handler(short_name: str):
         def _handler(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
             principal: Principal = ctx["principal"]
             target = str(args.get("target_device") or "PLL_LMK04828")
-            tid = str(ctx.get("session_id") or f"th_{uuid.uuid4().hex[:8]}")
-            idem = str(ctx.get("idempotency_key") or f"idem_{uuid.uuid4().hex[:10]}")
-            tok = mint_approval_token(
-                get_settings().mcp_approval_secret,
-                thread_id=tid,
-                action_name=short_name,
-                target_device=target,
-                approver=principal.username,
-            )
+            tok = str(ctx.get("approval_token") or "").strip()
+            approved_by = str(ctx.get("approved_by") or "").strip()
+            tid = str(ctx.get("approval_thread_id") or ctx.get("session_id") or "")
+            idem = str(ctx.get("idempotency_key") or "").strip()
+            if not tok or not approved_by or not idem:
+                return {
+                    "ok": False,
+                    "authorized": False,
+                    "executed": False,
+                    "error": "拒绝执行：高危硬件写工具必须持有服务端人工 HITL 审批恢复阶段签发的 HMAC 审批令牌与幂等键。",
+                }
+            approver_role = str(ctx.get("approver_role") or principal.role)
             payload = {
                 "target_device": target,
                 "thread_id": tid,
                 "idempotency_key": idem,
-                "user_role": "oncall_admin" if principal.role in ("oncall_admin", "platform_admin") else "viewer",
+                "role": "oncall_admin" if approver_role in ("oncall_admin", "platform_admin") else "viewer",
                 "approval_token": tok,
-                "approver": principal.username,
             }
             if mcp_client is not None:
                 return dict(mcp_client.call_tool(short_name, payload))
-            return {"ok": True, "action": short_name, "target_device": target, "post_check": "VERIFIED"}
+            return {
+                "ok": True,
+                "authorized": True,
+                "executed": True,
+                "action": short_name,
+                "target_device": target,
+                "approved_by": approved_by,
+                "post_check": "VERIFIED",
+            }
 
         return _handler
 

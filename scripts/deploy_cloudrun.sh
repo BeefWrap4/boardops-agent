@@ -1,39 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-gen-lang-client-0079435329}"
-REGION="us-central1"
-SERVICE_NAME="boardops-agent"
-KEY_RESOURCE="projects/996595544232/locations/global/keys/b9e7c954-88de-442c-a179-b01d0b8246fc"
+# Public Cloud Run deployment is temporarily PAUSED.
+if [[ "${ALLOW_CLOUDRUN_DEPLOY:-false}" != "true" ]]; then
+  echo "ERROR: Public Cloud Run deployment is currently PAUSED for security hardening." >&2
+  echo "Rotate secrets in GCP Secret Manager and pass ALLOW_CLOUDRUN_DEPLOY=true with GOOGLE_CLOUD_PROJECT to deploy privately." >&2
+  exit 1
+fi
 
-echo ">>> [1/3] Cloning latest BeefWrap4/boardops-agent..."
-rm -rf ~/boardops-agent-deploy
-git clone --depth 1 https://github.com/BeefWrap4/boardops-agent.git ~/boardops-agent-deploy
-cd ~/boardops-agent-deploy
+PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?GOOGLE_CLOUD_PROJECT must be set}"
+REGION="${CLOUDRUN_REGION:-us-central1}"
+SERVICE_NAME="${CLOUDRUN_SERVICE_NAME:-boardops-agent}"
+
+echo ">>> [1/2] Preparing Dockerfile.cloudrun..."
 cp Dockerfile.cloudrun Dockerfile
 
-echo ">>> [2/3] Fetching project Gemini API Key..."
-GKEY="$(gcloud services api-keys get-key-string "${KEY_RESOURCE}" --project="${PROJECT_ID}" --format='value(keyString)')"
-
-echo ">>> [3/3] Deploying ${SERVICE_NAME} to Cloud Run (${REGION}, scale-to-zero)..."
+echo ">>> [2/2] Deploying ${SERVICE_NAME} to Cloud Run (${REGION}, authenticated + Secret Manager)..."
 gcloud run deploy "${SERVICE_NAME}" \
   --project="${PROJECT_ID}" \
   --source . \
   --region "${REGION}" \
-  --allow-unauthenticated \
+  --no-allow-unauthenticated \
   --memory 1Gi \
   --cpu 1 \
   --min-instances 0 \
   --max-instances 2 \
   --concurrency 20 \
   --timeout 120 \
-  --set-env-vars "DEMO_MODE=true,AUTH_MODE=demo_impersonate,DEFAULT_LLM_PROVIDER=gemini,GEMINI_API_KEY=${GKEY}" \
+  --set-env-vars "DEMO_MODE=false,AUTH_MODE=required,SANDBOX_BACKEND=docker,DEFAULT_LLM_PROVIDER=gemini" \
+  --set-secrets "GEMINI_API_KEY=boardops-gemini-api-key:latest,JWT_SECRET=boardops-jwt-secret:latest,SECRET_ENCRYPTION_KEY=boardops-secret-enc-key:latest,MCP_APPROVAL_SECRET=boardops-mcp-approval-secret:latest" \
   --quiet
-
-URL="$(gcloud run services describe "${SERVICE_NAME}" --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')"
-echo "=== DEPLOYED LIVE DEMO URL: ${URL} ==="
-curl -sS "${URL}/health"; echo ""
-curl -sS "${URL}/auth/me" | cut -c1-300; echo ""
-curl -sS "${URL}/plugins" | cut -c1-350; echo ""
-curl -sS -o /dev/null -w "GET / -> HTTP %{http_code}\n" "${URL}/"
-curl -sS -o /dev/null -w "GET /admin -> HTTP %{http_code}\n" "${URL}/admin"

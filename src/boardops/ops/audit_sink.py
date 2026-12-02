@@ -99,9 +99,14 @@ class WebhookSIEMAuditSink(AuditSink):
 
         self._lock = threading.Lock()
         self._siem_buffer: list[dict[str, Any]] = []
+        self._pending_batches: deque[list[dict[str, Any]]] = deque(maxlen=128)
+        self._pending_alerts: deque[dict[str, Any]] = deque(maxlen=128)
+        self._dead_letter: deque[dict[str, Any]] = deque(maxlen=64)
         self._burst_tracker: dict[tuple[str, str, str], deque[float]] = {}
         self._cooldown_state: dict[tuple[str, str], dict[str, Any]] = {}
         self._alert_timestamps: deque[float] = deque()
+        self._async_mode = bool(start_background_flusher)
+        self._wake_event = threading.Event()
 
         self._stats: dict[str, int] = {
             "events_received": 0,
@@ -136,9 +141,21 @@ class WebhookSIEMAuditSink(AuditSink):
 
     def _post_with_retry(self, url: str, payload_obj: dict[str, Any]) -> bool:
         body_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        headers = {"Content-Type": "application/json", "User-Agent": "BoardOps-AuditSink/4.1"}
+        ts_str = str(int(time.time()))
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "BoardOps-AuditSink/4.2",
+            "X-BoardOps-Timestamp": ts_str,
+        }
         if self.webhook_secret:
             headers["X-BoardOps-Signature"] = sign_webhook_body(body_bytes, self.webhook_secret)
+            # 防重放时间戳签名（t=<ts>,v1=<hmac>）
+            ts_sig = hmac.new(
+                self.webhook_secret.encode("utf-8"),
+                f"{ts_str}.".encode("ascii") + body_bytes,
+                hashlib.sha256,
+            ).hexdigest()
+            headers["X-BoardOps-Signature-V2"] = f"t={ts_str},v1={ts_sig}"
 
         for attempt in range(self.max_retries):
             try:
@@ -146,7 +163,7 @@ class WebhookSIEMAuditSink(AuditSink):
                 return True
             except Exception as exc:  # noqa: BLE001
                 if attempt + 1 >= self.max_retries:
-                    logger.debug("Audit webhook delivery failed after %d attempts (%s): %s", self.max_retries, url, exc)
+                    logger.warning("Audit webhook delivery failed after %d attempts (%s): %s", self.max_retries, url, exc)
                     return False
                 time.sleep(min(1.5, 0.1 * (2**attempt)))
         return False
@@ -185,6 +202,17 @@ class WebhookSIEMAuditSink(AuditSink):
 
             if self.alert_configured:
                 alert_to_send = self._evaluate_human_alert_locked(envelope, ts_mono)
+
+        if self._async_mode and self._worker is not None and self._worker.is_alive():
+            # 生产异步模式：绝不在业务请求线程同步发起阻塞 HTTP 外发，入有界队列并唤醒后台线程
+            with self._lock:
+                if batch_to_send:
+                    self._pending_batches.append(batch_to_send)
+                if alert_to_send is not None:
+                    self._pending_alerts.append(alert_to_send)
+            if batch_to_send or alert_to_send is not None:
+                self._wake_event.set()
+            return
 
         if batch_to_send:
             self._deliver_siem_batch(batch_to_send)
@@ -301,6 +329,7 @@ class WebhookSIEMAuditSink(AuditSink):
                 self._stats["siem_events_sent"] += len(batch)
             else:
                 self._stats["siem_failed"] += 1
+                self._dead_letter.append({"channel": "siem", "failed_at": datetime.now(UTC).isoformat(), "body": body})
         return ok
 
     def _deliver_human_alert(self, alert: dict[str, Any]) -> bool:
@@ -311,6 +340,7 @@ class WebhookSIEMAuditSink(AuditSink):
                 self._stats["alerts_sent"] += 1
             else:
                 self._stats["alerts_failed"] += 1
+                self._dead_letter.append({"channel": "alert", "failed_at": datetime.now(UTC).isoformat(), "body": body})
         return ok
 
     def flush(self, *, now_ts: float | None = None) -> dict[str, int]:
@@ -319,7 +349,13 @@ class WebhookSIEMAuditSink(AuditSink):
         batch_to_send: list[dict[str, Any]] | None = None
         summaries_to_send: list[dict[str, Any]] = []
 
+        queued_batches: list[list[dict[str, Any]]] = []
+        queued_alerts: list[dict[str, Any]] = []
         with self._lock:
+            while self._pending_batches:
+                queued_batches.append(self._pending_batches.popleft())
+            while self._pending_alerts:
+                queued_alerts.append(self._pending_alerts.popleft())
             if self.configured and self._siem_buffer:
                 batch_to_send = list(self._siem_buffer)
                 self._siem_buffer.clear()
@@ -352,21 +388,30 @@ class WebhookSIEMAuditSink(AuditSink):
                         st["sample_traces"] = []
                         self._alert_timestamps.append(ts_mono)
 
+        for qb in queued_batches:
+            self._deliver_siem_batch(qb)
         if batch_to_send:
             self._deliver_siem_batch(batch_to_send)
+        for qa in queued_alerts:
+            self._deliver_human_alert(qa)
         for summary in summaries_to_send:
             self._deliver_human_alert(summary)
         return self.get_stats()
 
     def _flush_loop(self) -> None:
-        while not self._stop_event.wait(self.flush_interval_sec):
+        while not self._stop_event.is_set():
+            self._wake_event.wait(timeout=self.flush_interval_sec)
+            self._wake_event.clear()
+            if self._stop_event.is_set():
+                break
             try:
                 self.flush()
             except Exception as exc:  # noqa: BLE001
-                logger.debug("Background audit sink flush error: %s", exc)
+                logger.warning("Background audit sink flush error: %s", exc)
 
     def close(self) -> None:
         self._stop_event.set()
+        self._wake_event.set()
         self.flush()
 
     def get_stats(self) -> dict[str, Any]:
@@ -380,6 +425,7 @@ class WebhookSIEMAuditSink(AuditSink):
                 "alert_burst_threshold": self.alert_burst_threshold,
                 "alert_max_per_min": self.alert_max_per_min,
                 "pending_siem_events": len(self._siem_buffer),
+                "dead_letter_count": len(self._dead_letter),
                 **self._stats,
             }
 

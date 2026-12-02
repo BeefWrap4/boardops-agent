@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import uuid
@@ -53,6 +54,7 @@ _TOOLS: list[dict[str, Any]] = [
     {
         "name": "ticket_search",
         "description": "按关键词或状态（open/resolved）检索企业工单列表。",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -64,6 +66,7 @@ _TOOLS: list[dict[str, Any]] = [
     {
         "name": "service_status",
         "description": "查询指定企业微服务的实时健康状态、P95 延迟与错误率。",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -74,6 +77,7 @@ _TOOLS: list[dict[str, Any]] = [
     {
         "name": "ticket_create",
         "description": "创建一条新的企业跟踪工单（外部写操作，应受对话内 HITL 审批管控）。",
+        "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -90,8 +94,11 @@ _TOOLS: list[dict[str, Any]] = [
 def _check_auth(authorization: str | None) -> None:
     expected = os.getenv("EXT_MCP_AUTH_TOKEN", "").strip()
     if not expected:
-        return
-    if not authorization or authorization.strip() != f"Bearer {expected}":
+        if os.getenv("EXT_MCP_ALLOW_UNAUTH", "").strip().lower() == "true":
+            return
+        raise HTTPException(status_code=503, detail="EXT_MCP_AUTH_TOKEN is not configured (fail-closed)")
+    provided = (authorization or "").strip()
+    if not hmac.compare_digest(provided, f"Bearer {expected}"):
         raise HTTPException(status_code=401, detail="Invalid or missing external MCP Bearer token")
 
 

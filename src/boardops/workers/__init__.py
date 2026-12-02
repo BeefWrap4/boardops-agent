@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +24,9 @@ async def ensure_kafka_topics(bootstrap_servers: str) -> None:
     await admin.start()
     try:
         existing = set(await admin.list_topics())
+        rf = max(1, int(os.getenv("KAFKA_TOPIC_REPLICATION_FACTOR", "1")))
         to_create = [
-            NewTopic(name=name, num_partitions=parts, replication_factor=1)
+            NewTopic(name=name, num_partitions=parts, replication_factor=rf)
             for name, parts in DEFAULT_TOPICS
             if name not in existing
         ]
