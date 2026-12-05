@@ -1,17 +1,16 @@
 {
   "mcpServers": {
-    "boardops-diagnostics-ops": {
+    "boardops-diagnostics-readonly": {
       "transport": "streamable-http",
       "url": "http://127.0.0.1:8010/mcp",
       "allowedTools": [
+        "inspect_device_logs",
+        "triage_issue_ticket",
         "query_board_alarms",
         "parse_register_bits",
-        "lookup_fault_tree",
-        "sim_unlock_spi_lock",
-        "sim_reset_power_rail",
-        "sim_retimer_cdr_retrain"
+        "lookup_fault_tree"
       ],
-      "writeToolsRequireApproval": true
+      "writeToolsRequireApproval": false
     }
   }
 }

@@ -1,18 +1,16 @@
-# BoardOps-Agent v4.3 (Universal Microkernel Plugin Harness · Fail-Closed Enterprise Security · Red-Team Verified)
+# BoardOps-Agent v5.0 (Embedded & Telecom Offline Log Patrol · Issue Triage · Guarded A/B Bank OAM Platform)
 
 [![CI](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml)
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Paused%20(Security%20Hardening)-F59E0B?logo=googlecloud&logoColor=white)](.github/workflows/deploy-cloudrun.yml)
-[![Version](https://img.shields.io/badge/Version-v4.3.0--security--hardened-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
+[![Version](https://img.shields.io/badge/Version-v5.0.0--telecom--oam-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
 [![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
-[![Pytest](https://img.shields.io/badge/Pytest-113%2F113%20PASS-10B981)](tests/test_round4_hardening_v47.py)
+[![Pytest](https://img.shields.io/badge/Pytest-127%20PASS-10B981)](tests/test_telecom_oam_v50.py)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-面向通用企业工作流与硬件单板运维（**7 大硬件子系统** + **通用联网研究 / Docker 真隔离代码沙箱 / 动态外部 MCP 扩展**）的**通用微内核插件化 Agent Harness + Fail-Closed 企业级多用户 IAM/OIDC/五维 RBAC/PG 16 内核级 RLS + 自动化安全红队与评测飞轮 + 多源 RAG + `SFT → DPO` 两阶段微调小模型 + 13 容器分布式云原生平台**。
+面向**嵌入式与通信设备（`BBU → HUB → RRU` 三级拓扑）内网/离线运维与研发提效**的插件化 Agent 平台：聚焦**四类现网离线日志巡检（Run/Alarm/Blackbox/OS）**、**测试与现网问题单多源根因定位**、**受控站级 WebLMT/OAM 维护网关（并发会话上限池治理 + 参数化调试回显）**、**主备区（Active/Standby Bank）防变砖受控换包与失败自动回滚**，并内置多源异构 RAG（Qdrant Dense+Sparse+Chunk ACL）、`SFT → DPO` 专有 8B 小模型微调、Linux `vLLM` 高并发压测与 13 容器分布式私有化底座。
 
-- **公网托管 Demo 状态（Google Cloud Run · 已关闭匿名公网访问并暂停自动部署）**：
-  - ⏸️ 出于安全加固与密钥轮换原因，已移除线上 Cloud Run `allUsers` 匿名调用权限、轮换旧 `GEMINI_API_KEY`，并在仓库侧暂停自动公网部署（见 `.github/workflows/deploy-cloudrun.yml` 与 `scripts/deploy_cloudrun.sh`），请优先通过下方 Docker Compose 本地私有部署体验完整功能：
-  - 💬 **通用对话式 Harness 工作台 (`/`)**（零业务硬编码微内核：普通对话由大模型自主判断零误触工具 `0%`、无 `/` 自然语言自主路由 `100%`、支持 `/use` 与 `/diagnose /rag /decode /web /sandbox /multi /compact` 显式指派、4 大内置插件 + 动态外部 Streamable HTTP MCP 热接入、服务端 HttpOnly Cookie JWT / OIDC SSO / Scoped API Key、跨副本 `⏹ 停止` 级联取消、`👍/👎` 反馈与对话内 HITL 写审批）
-  - 📊 **数据可视化监控与静态 IAM 后台 (`/admin`)**（严格坚持**监控与执行隔离**——全页零代审批按钮；集成 6 大实时 KPI、6 张 Chart.js 4 交互图含 **v4.2 40Q 路由基准与 30/30 安全红队得分**、SFT/DPO 收敛曲线、5 大只读审计视图与仅对 `platform_admin` 可见的静态 IAM 治理页）
+- **私有化内网部署与双工作台入口（Docker Compose 一键拉起，无公网强依赖）**：
+  - 💬 **对话式运维工作台 (`/`)**：围绕三大高内聚领域插件构建（`boardops-rag` 只读知识库与多模态读图、`boardops-diagnostics` 只读日志巡检/问题单定位/位域解码、`boardops-oam-ops` 受控站级维护网关与主备区换包），支持 `/inspect /triage /oam /upgrade /rag /decode /diagnose /multi /compact` 指令、动态外部 MCP 热接入、服务端 HttpOnly Cookie JWT / Scoped API Key 与对话内 HITL 高危审批；
+  - 📊 **只读监控与静态 IAM 治理后台 (`/admin`)**：严格坚持**监控与执行隔离**（全页零代审批按钮），集成 6 大实时 KPI、RAG 消融与 SFT/DPO 收敛图表、安全红队得分、5 大只读审计视图与 `platform_admin` 专属静态 IAM 治理页。
 - **核心架构文档与扩展指南**：
   - 📘 **工程架构深度复盘（8 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
   - 🔌 **5 分钟第三方插件与外部 MCP 开发指南**：[docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md)
@@ -36,25 +34,26 @@
 
 ```text
 boardops-agent/
-├── Dockerfile / Dockerfile.distributed / Dockerfile.cloudrun  # 单机 / 分布式 13 容器 / Cloud Run Serverless 镜像
-├── docker-compose.yml / docker-compose.distributed.yml        # 单机双容器 (10.219.0.0/24) 与 13 容器分布式编排 (10.220.0.0/24)
+├── Dockerfile / Dockerfile.distributed                           # 单机 / 分布式 13 容器私有化镜像
+├── docker-compose.yml / docker-compose.distributed.yml           # 单机双容器 (10.219.0.0/24) 与 13 容器分布式编排 (10.220.0.0/24)
 ├── plugins/
-│   ├── boardops-rag/                             # 硬件只读插件：手册检索、波形读图、引用校验 Hook
-│   ├── boardops-diagnostics/                     # 硬件受控读写插件：位域解码、拓扑故障树、4 规则 Verifier、PreToolUse HITL Hook
-│   ├── core-web-research/                        # 通用只读插件：安全联网检索与外源文档归纳（含防注入安全规则）
-│   └── core-workspace-sandbox/                   # 通用受控读写插件：AST 白名单沙箱计算与目录越狱隔离文件读写
+│   ├── boardops-rag/                                             # 只读知识库插件：芯片手册 / OAM 巡检 SOP / 版本缺陷库检索、波形读图与引用校验 Hook
+│   ├── boardops-diagnostics/                                     # 只读诊断插件：四类现网离线日志巡检、问题单多源取证定位、位域解码与 4 规则 Verifier
+│   └── boardops-oam-ops/                                         # 受控运维插件：BBU-HUB-RRU WebLMT 并发会话网关、主备区防变砖换包回滚与隔离工作区落盘
 ├── data/
-│   ├── datasheets/                               # 9 颗 TI 官方公开芯片数据手册（798 页 PDF，零涉密）
-│   ├── knowledge_docs/                           # 7 类企业级研发文档（.xlsx/.csv/.docx/.md/.yaml/.json/.txt）
-│   ├── eval_sets/                                # 120 题多源对抗 RAG 集 + 30 组 Hold-out 故障场景 + 20 题通用防遗忘集
-│   └── finetune/                                 # 4 重清洗零泄露 SFT 语料（848 条）与 344 对 Verifier DPO 偏好对
-├── notebooks/                                    # Colab Pro+ Blackwell/A100 端到端 SFT/DPO 微调 + 真实 Linux vLLM 压测 Notebook
+│   ├── datasheets/                                               # 9 颗 TI 官方公开芯片数据手册（798 页 PDF，零涉密）
+│   ├── knowledge_docs/                                           # 9 类企业研发与运维文档（含 Site OAM 四类日志巡检 SOP 与版本 Release Notes/已知问题单）
+│   ├── offline_logs/                                             # 脱敏四类现网离线日志包（run.log / alarm.log / blackbox.log / os.log）
+│   ├── oam/                                                      # 内网制品库白名单与主备区换包回归测试固件目录（含自动回滚测试坏包）
+│   ├── eval_sets/                                                # 120 题多源对抗 RAG 集 + 30 组 Hold-out 故障场景 + 20 题通用防遗忘集
+│   └── finetune/                                                 # 4 重清洗零泄露 SFT 语料（848 条）与 344 对 Verifier DPO 偏好对
+├── notebooks/                                                    # Colab Pro+ Blackwell/A100 端到端 SFT/DPO 微调 + 真实 Linux vLLM 压测 Notebook
 ├── src/boardops/
-│   ├── auth/                                     # v4.0 双模真实鉴权（PBKDF2 + HS256 JWT + bops_live_* API Key + AES-GCM）、五维 RBAC、子代理权限衰减与 OIDC 槽位
-│   ├── harness/                                  # v4.0 零业务硬编码通用微内核：UniversalAgentLoop / ToolHub / MCPHub / PolicyHookEngine / Builtins / Cancel / Sandbox / KV-Cache
-│   ├── plugins_builtin/                          # 通用内置插件适配器（Web/Sandbox）与硬件领域插件适配器（与微内核严格解耦）
-│   ├── rag/                                      # 多格式解析、SHA-256 增量索引、Qdrant V3 原生 Dense+Sparse(IDF)+ACL 混合检索、多模态读图
-│   ├── tools/                                    # 7 颗真实硅片十六进制位域解码器、7 子系统拓扑故障树、独立 MCP 2.x Streamable HTTP 服务
+│   ├── auth/                                                     # 双模真鉴权（PBKDF2 + HS256 JWT + bops_live_* API Key + AES-GCM）、五维 RBAC 与子代理权限衰减
+│   ├── harness/                                                  # 零业务硬编码插件微内核：UniversalAgentLoop / ToolHub / MCPHub / PolicyHookEngine / Builtins / Cancel / KV-Cache
+│   ├── plugins_builtin/                                          # 三大高内聚内置插件适配器（boardops_adapters / oam_adapters，与微内核严格解耦）
+│   ├── rag/                                                      # 多格式解析、SHA-256 增量索引、Qdrant V3 原生 Dense+Sparse(IDF)+ACL 混合检索、多模态读图
+│   ├── tools/                                                    # 四类离线日志巡检（log_inspector）、问题单取证（issue_triage）、站级 OAM/主备区网关（oam_gateway）、7 芯片位域解码与独立 MCP 服务
 │   ├── simulator/                                # 30 组单板级联告警仿真（含双根因乱序仲裁 + 4 组证据不足陷阱）+ 确定性去噪
 │   ├── agent/                                    # 7 节点 LangGraph 状态机（PostgresSaver + interrupt() 高危写审批）+ 4 项确定性 Verifier
 │   ├── workers/                                  # Apache Kafka 3.9 KRaft 告警风暴聚合 Worker 与 Outbox/DLQ 异步入库 Worker
@@ -191,3 +190,4 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v4.4–v4.5**：**两轮红队深度审计全量闭环与企业级实机硬化**（PG 16 全部 **16 张**多租户表 `ENABLE + FORCE RLS` + `NOSUPERUSER NOBYPASSRLS` + 租约过期回收；共享 `net_guard.py` DNS-Pinned 传输层封堵 DNS Rebinding/NAT64/6to4/Teredo/云元数据；AST 沙箱阻断 `MatchClass`/`UserDict`/下划线变量且生产默认 Fail-Closed；Nginx `Host $http_host` + 严格 CSRF（`Origin: null`/协议错配/无头 Cookie 写 403）+ 外网 `/metrics` 403 + Redis `--requirepass`；前端全量外置静态 JS 实现零 `'unsafe-inline'` 严格 CSP；Kafka `ingest_worker` 分区级精准 Commit/Seek/Outbox 耗尽转 DLQ 与 `alarm_worker` `(tenant_id, board_id)` 窗口与 `incident_id` 租户隔离；RAG `"public"` ACL、BM25 暂存原子切换、`top_k` 缓存隔离与持久化 `kb_version`；冷启动 `bootstrap_admin` CLI/环境引导；全量 **`86/86 pytest PASS`**（0 skipped）+ 13 容器 E2E 全绿）
 - [x] **v4.6**：**第三轮全栈对抗审计 42 项（2 P0 / 16 P1 / 14 P2 / 10 P3）全量清零 + 标杆 Harness 工作台全量改造与实机浏览器复验**（消除 `fetch_webpage` 未固定 IP 回退并扩展 DNS-Pinned SSRF 至 `audit_sink`/`mcp_client`；PG 16 RLS 改为事务级咨询锁 `pg_advisory_xact_lock` 原子部署 + Fail-Closed 角色/策略探测 + `conversation_turns` 属主隔离 + 复合幂等主键 `(tenant_id, idempotency_key)`；修复 `/multimodal/analyze-upload` 魔数校验与 `/models` 白名单键；`_ManagedStreamingResponse` 杜绝 SSE 并发信号量泄漏并实现断流 FinOps 计费；封堵 `Authorization` 降级 Cookie、OIDC 签名 padding 重放与多跳代理端口归一化；持久化跨轮会话污点、阻断外源工具伪造 UI 块、修复 BM25 跨租户同步擦除、YAML 别名炸弹/Excel 稀疏列、Kafka Rebalance 与容量背压、Qdrant V3 离线 `hw_sparse` 检索/入库双通道降级、Nginx `/metrics(/|$)` 正则封锁与 3 份 Dockerfile PID 1 `exec` 优雅停机；对照标杆 Harness 重构内容优先工作台，落地原生 Popover API、`<dialog>` 确认/重命名、双 Tab 引用溯源与 `GET /workspace/files` 隔离工作区产物预览下载、`PATCH /chat/sessions/{id}` 重命名、`/` 键盘菜单、IME 保护、知识库文档直传队列及 SSE `Last-Event-ID` 续传；全量 **`97/97 pytest PASS`**（0 failed, 0 skipped）+ `30/30` 红队拦截 + `ruff` 0 告警 + 14 容器实机浏览器全功能 0 错误复验）
 - [x] **v4.7**：**第四轮全栈对抗审计 50 项（0 P0 / 16 P1 / 21 P2 / 13 P3）全量清零 + 零外链零 `unsafe-inline` 静态编译前端与实机复验**（补齐受限 API Key Scope 在快路径/`/agent/*`/`ToolHub` 的全链路拦截；修复 `/agent/followup` `role` 透传；收口 `PATCH /iam/tenant/quota` 至系统管理员与 `BIGINT` 20 亿上限并防止管理员自锁；修复 `_ManagedStreamingResponse` 活跃流断流延迟释放与级联取消；根治外部 MCP 负缓存滑动窗口死锁、审批恢复 `PostToolUse` 缺口与异常死锁、Kafka 非字典毒丸防护、子代理/`/compact` 随机 nonce 污点围栏、RAG Manifest 离线稀疏自动补建稠密向量、YAML 标量别名 OOM 与 `.xlsx` XML DTD 拦截；预编译静态 `/static/app.css` 与本地自托管 Chart.js 实现 `script-src 'self'` + `style-src 'self'` + `form-action 'self'` 全严 CSP，补全登出清 DOM、流中切会话代数守卫、重命名 `<dialog>` Enter 默认保存与 `/admin` 确认弹窗；修正 Compose `OIDC_JWKS_URI`/`SIEM_WEBHOOK_SECRET` 环境变量与 `cap_drop: [ALL]`、锁定 13 处 GitHub Actions 40 位 Commit SHA、适配 3 份 Playwright 脚本；全量 **`113/113 pytest PASS`**（0 failed, 0 skipped）+ `30/30` 红队拦截 + `ruff` 0 告警 + 14 容器实机热更新浏览器 0 错误复验）
+- [x] **v5.0**：**真实通信/嵌入式业务聚焦重构 + 冗余插件瘦身**（彻底移除与内网硬件运维无关的 `core-web-research` 公网抓取插件、`core-workspace-sandbox` 通用计算器插件与暂停的 Cloud Run 遗留配置，将 `boardops-diagnostics` 收敛为严格只读诊断插件，新增 `boardops-oam-ops` 受控运维插件；落地**四类现网离线日志巡检引擎** `log_inspector.py`（Run/Alarm/Blackbox/OS 噪音折叠、隐性内存泄漏趋势检出、黑匣子看门狗复位与外源注入污点扫描）、**测试/现网问题单多源取证引擎** `issue_triage.py`、**站级 `BBU → HUB → RRU` WebLMT/OAM 并发会话上限池与白名单只读调测网关** `oam_gateway.py`，以及**主备区（Active/Standby Bank）防变砖受控换包状态机**（禁写 Active 主区、双来源制品白名单/开发者自打包 SHA-256 校验、自打包生产禁令、HITL 审批 + MCP 幂等执行 + 坏包启动自检失败自动回滚原主区）；补充脱敏四类日志包、OAM SOP 与版本已知缺陷知识文档，全量 **`127 passed` Pytest + `ruff` 0 告警**）

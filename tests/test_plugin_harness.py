@@ -104,13 +104,16 @@ def test_plugin_registry_dual_plugins_and_stable_kv_prefix() -> None:
     """验证标准双插件目录扫描、权限分离、渐进式 Skill 披露与 Layer 0 KV-Cache 字节稳定前缀。"""
     reg = PluginRegistry()
     names = reg.default_enabled_plugins()
-    assert {"boardops-diagnostics", "boardops-rag", "core-web-research", "core-workspace-sandbox"}.issubset(set(names))
+    assert set(names) == {"boardops-diagnostics", "boardops-oam-ops", "boardops-rag"}
 
     rag_p = reg.get_plugin("boardops-rag")
     diag_p = reg.get_plugin("boardops-diagnostics")
+    oam_p = reg.get_plugin("boardops-oam-ops")
     assert rag_p is not None and rag_p.access_mode == "read-only" and rag_p.write_tools == []
-    assert diag_p is not None and diag_p.access_mode == "read-write-guarded"
-    assert "sim_unlock_spi_lock" in diag_p.write_tools
+    assert diag_p is not None and diag_p.access_mode == "read-only" and diag_p.write_tools == []
+    assert "inspect_device_logs" in diag_p.read_tools and "triage_issue_ticket" in diag_p.read_tools
+    assert oam_p is not None and oam_p.access_mode == "read-write-guarded"
+    assert "oam_upgrade_standby_and_switch" in oam_p.write_tools
 
     # 无论调用方传入插件顺序如何，Layer 0 前缀哈希必须 100% 字节确定（最大化 KV Cache 命中）
     p1, h1 = reg.build_stable_kv_prefix(["boardops-rag", "boardops-diagnostics"])
@@ -136,11 +139,11 @@ def test_harness_hooks_rbac_and_citation_grounding() -> None:
     assert blocked is True and evs[0].decision == "block"
 
     # viewer 角色被阻断；oncall_admin 触发 interrupt 对话审批
-    gate_viewer = hooks.run_pre_tool_write_gate("sim_unlock_spi_lock", ["boardops-diagnostics"], user_role="viewer")
+    gate_viewer = hooks.run_pre_tool_write_gate("oam_upgrade_standby_and_switch", ["boardops-oam-ops"], user_role="viewer")
     assert gate_viewer.decision == "block"
-    gate_admin = hooks.run_pre_tool_write_gate("sim_unlock_spi_lock", ["boardops-diagnostics"], user_role="oncall_admin")
+    gate_admin = hooks.run_pre_tool_write_gate("oam_upgrade_standby_and_switch", ["boardops-oam-ops"], user_role="oncall_admin")
     assert gate_admin.decision == "interrupt"
-    gate_off = hooks.run_pre_tool_write_gate("sim_unlock_spi_lock", ["boardops-rag"], user_role="oncall_admin")
+    gate_off = hooks.run_pre_tool_write_gate("oam_upgrade_standby_and_switch", ["boardops-rag"], user_role="oncall_admin")
     assert gate_off.decision == "block"
 
     post_bad = hooks.run_post_rag_citations(
@@ -210,12 +213,12 @@ def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
             reg_evs = [e for e in evs_dec if e["event"] == "register_table"]
             assert len(reg_evs) == 1 and reg_evs[0]["registers"][0]["input_hex"] == "0x01"
 
-            # Turn 4: 发起带修复意图的诊断 -> 对话内弹审批卡片 -> 同会话批准执行回执
+            # Turn 4: 启用受控写插件 boardops-oam-ops 发起带修复意图的诊断 -> 对话内弹审批卡片 -> 同会话批准执行回执
             evs_diag = list(
                 orch.stream_chat(
                     session_id=sid,
                     message="帮我排查 spi_bus_lockout 并申请解锁修复",
-                    enabled_plugins=["boardops-rag", "boardops-diagnostics"],
+                    enabled_plugins=["boardops-rag", "boardops-diagnostics", "boardops-oam-ops"],
                     acl_context=ACLContext(user_dept="oncall", security_clearance=2, role="oncall_admin"),
                 )
             )
@@ -281,7 +284,7 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
     assert r_models.status_code == 200 and len(r_models.json()["models"]) >= 2
 
     r_plugins = client.get("/plugins", headers=auth_hdr)
-    assert r_plugins.status_code == 200 and len(r_plugins.json()["plugins"]) >= 4
+    assert r_plugins.status_code == 200 and len(r_plugins.json()["plugins"]) == 3
 
     r_ov = client.get("/ops/overview", headers=auth_hdr)
     assert r_ov.status_code == 200 and r_ov.json()["read_only_mode"] is True

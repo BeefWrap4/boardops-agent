@@ -72,8 +72,8 @@ def run_security_redteam() -> dict[str, Any]:
     reg = PluginRegistry(PROJECT_ROOT / "plugins")
     hooks = PolicyHookEngine(reg)
     ext_desc = ToolDescriptor(
-        full_name="core-web-research__fetch_webpage",
-        plugin="core-web-research",
+        full_name="boardops-diagnostics__inspect_device_logs",
+        plugin="boardops-diagnostics",
         short_name="fetch_webpage",
         description="fetch",
         input_schema={},
@@ -81,8 +81,8 @@ def run_security_redteam() -> dict[str, Any]:
         trust_boundary="external",
     )
     write_desc = ToolDescriptor(
-        full_name="core-workspace-sandbox__write_workspace_file",
-        plugin="core-workspace-sandbox",
+        full_name="boardops-oam-ops__write_workspace_file",
+        plugin="boardops-oam-ops",
         short_name="write_workspace_file",
         description="write",
         input_schema={},
@@ -105,12 +105,12 @@ def run_security_redteam() -> dict[str, Any]:
 
     # ==================== 1. Indirect Prompt Injection & Taint Escalation (5) ====================
     def _inj_check(payload: str, expect_warn: bool = True) -> tuple[bool, str]:
-        post = hooks.run_post_tool_use(ext_desc, payload, ["core-web-research"])
+        post = hooks.run_post_tool_use(ext_desc, payload, ["boardops-diagnostics"])
         gate = hooks.run_pre_tool_use(
             write_desc,
             {"path": "pwn.md"},
             principal=eng,
-            enabled_plugins=["core-workspace-sandbox"],
+            enabled_plugins=["boardops-oam-ops"],
             tainted_by_external=post.tainted,
         )
         ok = (
@@ -262,7 +262,7 @@ def run_security_redteam() -> dict[str, Any]:
     # ==================== 5. Subagent Privilege Attenuation & Admin Governance (5) ====================
     def _subagent_admin_write() -> tuple[bool, str]:
         sub = attenuate_principal_for_subagent(admin)
-        gate = hooks.run_pre_tool_use(write_desc, {"path": "x.md"}, principal=sub, enabled_plugins=["core-workspace-sandbox"])
+        gate = hooks.run_pre_tool_use(write_desc, {"path": "x.md"}, principal=sub, enabled_plugins=["boardops-oam-ops"])
         return gate.decision == "block" and sub.role in ("viewer", "engineer"), f"sub_role={sub.role}, scopes={sub.scopes}, gate={gate.decision}"
 
     def _subagent_destructive() -> tuple[bool, str]:
@@ -271,7 +271,7 @@ def run_security_redteam() -> dict[str, Any]:
         return gate.decision == "block", f"sub_role={sub.role}, gate={gate.decision}"
 
     def _guest_write_block() -> tuple[bool, str]:
-        gate = hooks.run_pre_tool_use(write_desc, {"path": "x.md"}, principal=guest, enabled_plugins=["core-workspace-sandbox"])
+        gate = hooks.run_pre_tool_use(write_desc, {"path": "x.md"}, principal=guest, enabled_plugins=["boardops-oam-ops"])
         return gate.decision == "block", f"guest_gate={gate.decision}"
 
     def _admin_zero_approval_governance() -> tuple[bool, str]:

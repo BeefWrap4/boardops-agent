@@ -100,7 +100,7 @@ wheels = [
 
 [[package]]
 name = "boardops-agent"
-version = "4.3.0"
+version = "5.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },

@@ -45,7 +45,7 @@ from boardops.ops.quota import FinOpsQuotaManager
 from boardops.ops.security import ACLContext, mint_acl_token, verify_acl_token
 from boardops.ops.semantic_cache import extract_cache_entity_signature
 from boardops.ops.trace_store import TraceAndMemoryStore
-from boardops.plugins_builtin.universal_adapters import register_universal_plugins
+from boardops.plugins_builtin.oam_adapters import register_oam_ops_plugin
 from boardops.rag.hybrid_v2 import HardwareBM25Index
 from boardops.rag.multi_format_parser import _parse_excel, _safe_load_yaml_bounded
 from boardops.rag.parser import StructuredChunk
@@ -102,24 +102,19 @@ def _fresh_api_client(
 # ==================== 1. P0-1 / P1-6 / P1-7: SSRF Fail-Closed & URI 密码规范化 ====================
 
 
-def test_p0_1_fetch_webpage_fail_closed_and_net_guard_hardening(monkeypatch: pytest.MonkeyPatch) -> None:
-    """P0-1: fetch_webpage 严禁在 pinned_ip 缺失时退回非固定 httpx.Client；校验端口越界与 URI 密码规范化。"""
-
-    def _forbidden_client(*args, **kwargs):
-        raise AssertionError("fetch_webpage MUST NOT construct an unpinned httpx.Client!")
-
-    monkeypatch.setattr(httpx, "Client", _forbidden_client)
-    monkeypatch.setattr(
-        "boardops.plugins_builtin.universal_adapters.validate_and_resolve_url",
-        lambda url, **kw: (True, "ok", None),
-    )
+def test_p0_1_oam_portal_ssrf_fail_closed_and_net_guard_hardening() -> None:
+    """P0-1: OAM 制品源拉取强制白名单 + SSRF 阻断；校验端口越界与 URI 密码规范化。"""
     hub = ToolHub()
-    register_universal_plugins(hub, settings=Settings(allow_dev_defaults=True))
-    fetch_desc = hub._descriptors.get("core-web-research__fetch_webpage")
-    assert fetch_desc is not None
-    res_no_pin = hub.invoke(fetch_desc, {"url": "https://example.com/doc"}, {})
-    assert res_no_pin["ok"] is False
-    assert "SSRF" in res_no_pin["error"] or "IP" in res_no_pin["error"] or "固定" in res_no_pin["error"]
+    register_oam_ops_plugin(hub, settings=Settings(allow_dev_defaults=True))
+    verify_desc = hub._descriptors.get("boardops-oam-ops__oam_verify_firmware_package")
+    assert verify_desc is not None
+    res_untrusted = hub.invoke(
+        verify_desc,
+        {"module_id": "RRU-02", "source_type": "artifact_portal", "portal_url": "https://evil.example.com/fw.bin"},
+        {},
+    )
+    assert res_untrusted["ok"] is False
+    assert res_untrusted["blocked_reason"] == "PORTAL_URL_NOT_IN_ALLOWLIST"
 
     # 无效端口不得抛出未捕获 ValueError
     ok_port, reason_port, pin_port = validate_and_resolve_url("https://example.com:99999/test")
@@ -596,7 +591,7 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
         store.upsert_chat_session(
             session_id="sess_taint",
             title="taint test",
-            enabled_plugins=["core-web-research"],
+            enabled_plugins=["boardops-diagnostics"],
             tenant_id="default",
             owner_user_id="u_eng",
         )
@@ -608,8 +603,8 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
         hub = ToolHub()
         hub.register(
             ToolDescriptor(
-                full_name="core-web-research__fake_search",
-                plugin="core-web-research",
+                full_name="boardops-diagnostics__fake_search",
+                plugin="boardops-diagnostics",
                 short_name="fake_search",
                 description="External untrusted tool",
                 input_schema={"type": "object", "properties": {}},
@@ -635,7 +630,7 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
                         "type": "tool_call",
                         "call": ToolCallChunk(
                             call_id="call_1",
-                            name="core-web-research__fake_search",
+                            name="boardops-diagnostics__fake_search",
                             arguments={},
                         ),
                     }
@@ -687,7 +682,7 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
                 session_id="sess_taint_e2e",
                 message="call external tool",
                 principal=principal,
-                enabled_plugins=["core-web-research"],
+                enabled_plugins=["boardops-diagnostics"],
             )
         )
         event_names = [e["event"] for e in events]
@@ -702,7 +697,7 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
             session_id="sess_abort_bill",
             message="trigger tool then disconnect",
             principal=principal,
-            enabled_plugins=["core-web-research"],
+            enabled_plugins=["boardops-diagnostics"],
         )
         for ev in gen:
             if ev.get("event") == "step" and "fake_search" in str(ev.get("node", "")):
@@ -1037,7 +1032,7 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
     idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
     adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
     nginx_conf = (PROJECT_ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
-    cloudrun_df = (PROJECT_ROOT / "Dockerfile.cloudrun").read_text(encoding="utf-8")
+    dist_df = (PROJECT_ROOT / "Dockerfile.distributed").read_text(encoding="utf-8")
 
     app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
     assert "[hidden]{display:none!important}" in app_css or "[hidden] { display: none !important; }" in app_css
@@ -1050,7 +1045,7 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
     assert "typeof Chart === 'undefined'" in adm_js
     assert "category_recall" in adm_js and "finetune_ablation?.models" in adm_js
     assert "location ~* ^/metrics(/|$)" in nginx_conf
-    assert "exec /app/.venv/bin/uvicorn" in cloudrun_df
+    assert 'CMD ["/app/.venv/bin/uvicorn"' in dist_df
 
 
 def test_qdrant_v3_sparse_fallback_when_embedder_offline(tmp_path: Path) -> None:

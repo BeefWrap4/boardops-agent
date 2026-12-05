@@ -895,15 +895,8 @@ class UnifiedChatOrchestrator:
             approval_blocked_msg = ""
             require_approval = False
             if wants_repair:
-                sc_obj = self.scenarios.get(target_sid)
-                plan_preview = get_remediation_plan(getattr(sc_obj, "expected_root_category", "") or "")
-                gate_action_name = (
-                    str(plan_preview.get("action_name"))
-                    if isinstance(plan_preview, dict) and plan_preview.get("action_name")
-                    else "sim_unlock_spi_lock"
-                )
                 gate_res = self.hooks.run_pre_tool_write_gate(
-                    gate_action_name,
+                    "oam_upgrade_standby_and_switch",
                     active_plugins,
                     user_role=acl.role,
                 )

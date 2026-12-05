@@ -128,7 +128,7 @@ def can_use_plugin(principal: Principal, plugin_name: str, access_mode: str) -> 
         return _has_scope(principal, "tools:read")
     if plugin_name == "boardops-rag" and not _has_scope(principal, "rag"):
         return False
-    if plugin_name in ("boardops-diagnostics", "core-web-research", "core-workspace-sandbox") and not _has_scope(
+    if plugin_name in ("boardops-diagnostics", "boardops-oam-ops") and not _has_scope(
         principal, "tools:read"
     ):
         return False
@@ -180,6 +180,8 @@ def can_approve_tool(
     principal: Principal,
     risk_level: RiskLevel,
     plugin_name: str,
+    *,
+    tool_name: str | None = None,
 ) -> bool:
     """校验当前已认证主体（角色 + API Key 作用域）是否有权点击对话内 [批准并执行]。"""
     pol = get_role_policy(principal.role)
@@ -189,10 +191,13 @@ def can_approve_tool(
         return False
     if pol.allow_approve_high_risk:
         return True
+    is_personal_workspace_write = bool(
+        tool_name is not None and (tool_name == "write_workspace_file" or tool_name.endswith("__write_workspace_file"))
+    )
     return bool(
         risk_level == "write"
         and (
-            (pol.allow_approve_personal_sandbox and plugin_name == "core-workspace-sandbox")
+            (pol.allow_approve_personal_sandbox and plugin_name == "boardops-oam-ops" and is_personal_workspace_write)
             or (pol.allow_memory_write and plugin_name == "builtin")
         )
     )

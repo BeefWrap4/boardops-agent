@@ -1,12 +1,12 @@
 {
   "hooks": [
     {
-      "event": "PreToolUse",
-      "id": "hitl_write_approval_gate",
-      "matcher": "sim_*",
-      "handler": "enforce_in_chat_hitl_approval",
-      "mode": "interrupt",
-      "description": "拦截一切 sim_* 高危硬件写工具调用，经 LangGraph interrupt() 持久化挂起并在当前对话中弹出审批卡片，审批通过后签发 HMAC 令牌并强幂等执行"
+      "event": "PostToolUse",
+      "id": "external_log_taint_guard",
+      "matcher": "inspect_device_logs",
+      "handler": "sanitize_external_tool_output",
+      "mode": "blocking",
+      "description": "对现网外源离线日志输出执行防间接提示词注入扫描，命中异常诱导立即打污点标签阻断后续静默写操作"
     },
     {
       "event": "PostResponse",

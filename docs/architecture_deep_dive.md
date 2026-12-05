@@ -1,6 +1,6 @@
-# BoardOps-Agent 架构深度复盘（Architecture Deep Dive · v1.0 → v4.3）
+# BoardOps-Agent 架构深度复盘（Architecture Deep Dive · v1.0 → v5.0）
 
-> 本文系统复盘 BoardOps-Agent 从单一硬件 RAG 原型演进为**通用微内核插件化企业级 Agent Harness + 13 容器分布式云原生平台**过程中的 8 个核心工程权衡、真实踩坑与可复现量化实证。
+> 本文系统复盘 BoardOps-Agent 从单一硬件 RAG 原型演进为**面向嵌入式与通信设备（`BBU → HUB → RRU`）的离线日志巡检、问题单多源定位与主备区受控运维 Agent 平台 + 13 容器分布式私有化底座**过程中的核心工程权衡、真实踩坑与可复现量化实证。
 
 ---
 
@@ -26,11 +26,10 @@ flowchart TB
         Builtins["5 大零插件原语：load_skill / search_tools / memory / spawn_subagent / update_plan"]
     end
 
-    subgraph Plugins["热插拔标准插件与外部 MCP 生态"]
-        P_Web["core-web-research (只读)<br/>外源隔离网页抓取与结构抽取"]
-        P_Sbx["core-workspace-sandbox (受控读写)<br/>Docker短生命周期真隔离容器 / AST 回退 + 路径防越狱"]
-        P_Rag["boardops-rag (只读)<br/>Qdrant V3 原生 Dense+Sparse(IDF)+ACL + 多模态读图"]
-        P_Diag["boardops-diagnostics (受控读写)<br/>7芯片确定性解码 + 拓扑故障树 + 4规则Verifier + 独立MCP :8010"]
+    subgraph Plugins["三大高内聚领域插件与外部 MCP 生态（v5.0 去冗余聚焦）"]
+        P_Rag["boardops-rag (只读)<br/>Qdrant V3 原生 Dense+Sparse(IDF)+ACL + 多模态读图 + OAM SOP/版本缺陷库"]
+        P_Diag["boardops-diagnostics (只读)<br/>四类离线日志巡检 + 问题单多源取证 + 7芯片位域解码 + 故障树/Verifier"]
+        P_Oam["boardops-oam-ops (受控读写)<br/>BBU-HUB-RRU WebLMT 并发会话网关 + 主备区防变砖换包回滚 + 隔离工作区落盘"]
         P_Ext["外部 Streamable HTTP MCP<br/>examples/external_mcp_demo 或任意第三方 MCP"]
     end
 
@@ -49,8 +48,8 @@ flowchart TB
     Loop --> Hooks
     Loop --> Hubs
     Loop --> Builtins
-    Hubs --> P_Web & P_Sbx & P_Rag & P_Diag & P_Ext
-    Loop & Auth & P_Rag & P_Diag --> PG & Redis & Qdrant & Kafka & Obs
+    Hubs --> P_Rag & P_Diag & P_Oam & P_Ext
+    Loop & Auth & P_Rag & P_Diag & P_Oam --> PG & Redis & Qdrant & Kafka & Obs
 ```
 
 ---
@@ -118,4 +117,5 @@ flowchart TB
 | **v4.3** | 全栈深度审计加固 + Fail-Closed 基线 + 公网权限收口 | 5 Critical / 9 High / 11 Medium 全闭环、全量 **`65/65 pytest PASS`**、`30/30` 红队全阻断、Cloud Run 关闭匿名访问并完成密钥轮换 |
 | **v4.4–v4.5** | 两轮红队深度审计全量闭环与企业级实机硬化 | PG 16 全 **16 表** `FORCE RLS`、DNS-Pinned SSRF、严格无 `'unsafe-inline'` CSP、非 80 端口 CSRF/OIDC/Kafka 租户隔离、Redis 强制鉴权、冷启动引导、全量 **`86/86 pytest PASS`** (0 skipped) + 13 容器 E2E 全绿 |
 | **v4.6** | 第三轮对抗审计 42 项全量清零 + 标杆 Harness 工作台改造与实机复验 | SSRF Fail-Closed 全覆盖、PG RLS 咨询锁事务原子部署 + 复合幂等主键、SSE 零信号量泄漏与断流计费、跨轮污点持久化、Qdrant V3 离线 `hw_sparse` 检索/入库双通道降级、内容优先标杆工作台（原生 Popover/`<dialog>`/双 Tab 溯源与工作区产物/会话重命名/知识库直传）、全量 **`97/97 pytest PASS`** (0 skipped) + 14 容器浏览器 0 错误复验 |
+| **v5.0** | 真实通信/嵌入式运维场景重构 + 冗余插件瘦身 | 移除 `core-web-research` / `core-workspace-sandbox` / Cloud Run 遗留配置；落地四类现网离线日志巡检（Run/Alarm/Blackbox/OS）、问题单多源取证、`BBU-HUB-RRU` WebLMT 并发会话上限网关与主备区（Active/Standby Bank）禁写主区/自打包生产禁令/坏包自动回滚闭环，全量 **`127 passed` Pytest** + `ruff` 0 告警 |
 | **v4.7** | 第四轮对抗审计 50 项全量清零 + 零外链静态编译严格 CSP 与 CI/CD SHA 锁定 | API Key Scope/`ToolHub`/`/agent/followup` 全闭环、MCP 负缓存防死锁与审批恢复 `PostToolUse`、Kafka 非字典毒丸与 RAG 离线补建、静态 `app.css` + 本地 Chart.js（零外链 CDN + 零 `'unsafe-inline'`）、登出清 DOM 与流式代数守卫、Compose 环境变量纠偏/`cap_drop: [ALL]` 与 13 处 GitHub Actions 40 位 SHA 锁定、全量 **`113/113 pytest PASS`** (0 skipped) + `30/30` 红队 + 14 容器浏览器 0 错误复验 |

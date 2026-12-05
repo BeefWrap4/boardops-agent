@@ -1,10 +1,10 @@
 {
   "name": "boardops-rag",
-  "displayName": "BoardOps Hardware Knowledge & Vision (RAG)",
-  "version": "4.0.0",
+  "displayName": "BoardOps Equipment Knowledge & Vision (RAG)",
+  "version": "5.0.0",
   "category": "knowledge",
   "accessMode": "read-only",
-  "description": "只读硬件多源知识库混合检索（Qdrant 原生 Dense+Sparse+Chunk 级 ACL）与示波器波形/原理图多模态理解插件。",
+  "description": "只读通信与硬件多源知识库混合检索（Qdrant 原生 Dense+Sparse+Chunk 级 ACL：芯片手册 / OAM 巡检 SOP / 版本发布与已知问题单 / 历史复盘）与波形/时序图多模态理解插件。",
   "recommends": [],
   "rules": [
     "rules/rag-grounding.md"
@@ -23,7 +23,7 @@
   "slashCommands": [
     {
       "command": "/rag",
-      "description": "检索 16 份企业多源文档（TI 芯片手册 / ECN / SOP / BOM / 历史复盘）并给出带页码溯源的回答"
+      "description": "检索企业多源知识库（芯片手册 / OAM 与日志巡检 SOP / 版本已知问题单 / 历史复盘）并给出带页码溯源的回答"
     },
     {
       "command": "/diagram",
@@ -44,9 +44,9 @@
   "starterPrompts": [
     {
       "icon": "📘",
-      "title": "芯片寄存器手册多源检索",
-      "subtitle": "boardops-rag · 5D 隔离缓存 + Chunk 级 ACL",
-      "prompt": "LMK04828 的 0x182 寄存器各位域定义是什么？如果读出 0x05 代表什么异常？"
+      "title": "芯片手册与版本缺陷多源 RAG 检索",
+      "subtitle": "boardops-rag · Qdrant 混合检索 + 实体门控缓存 + Chunk ACL",
+      "prompt": "LMK04828 的 0x182 寄存器各位域定义是什么？如果读出 0x05 且上联 HUB 为 V2.4.0，可能触发了哪个已知缺陷？"
     }
   ]
 }

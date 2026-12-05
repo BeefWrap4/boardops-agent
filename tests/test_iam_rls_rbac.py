@@ -71,11 +71,11 @@ def test_rbac_matrix_and_subagent_privilege_attenuation() -> None:
         security_clearance=0,
     )
 
-    assert evaluate_tool_risk(guest, "write", "core-workspace-sandbox") == "block"
-    assert evaluate_tool_risk(eng, "write", "core-workspace-sandbox") == "ask_user"
-    assert can_approve_tool(eng, "write", "core-workspace-sandbox") is True
-    assert can_approve_tool(eng, "write", "boardops-diagnostics") is False
-    assert can_approve_tool(admin, "write", "boardops-diagnostics") is True
+    assert evaluate_tool_risk(guest, "write", "boardops-oam-ops") == "block"
+    assert evaluate_tool_risk(eng, "write", "boardops-oam-ops") == "ask_user"
+    assert can_approve_tool(eng, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__write_workspace_file") is True
+    assert can_approve_tool(eng, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__oam_upgrade_standby_and_switch") is False
+    assert can_approve_tool(admin, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__oam_upgrade_standby_and_switch") is True
 
     # 子代理权限铁律：只降不升
     child_ro = attenuate_principal_for_subagent(admin, read_only=True)
@@ -112,7 +112,7 @@ def test_auth_service_login_api_keys_and_iam_crud() -> None:
             ak = svc.create_user_api_key(alice_p, name="ci-ro", scopes=["chat", "tools:read"])
             ak_p = svc.authenticate_token(ak["plaintext_key"])
             assert ak_p is not None and ak_p.auth_method == "api_key"
-            assert evaluate_tool_risk(ak_p, "write", "core-workspace-sandbox") == "block"
+            assert evaluate_tool_risk(ak_p, "write", "boardops-oam-ops") == "block"
             assert svc.revoke_api_key(alice_p, ak["key_id"]) is True
             assert svc.authenticate_token(ak["plaintext_key"]) is None
 

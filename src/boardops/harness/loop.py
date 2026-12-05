@@ -1284,7 +1284,7 @@ class UniversalAgentLoop:
                 "result": ckpt["result"],
                 "message": f"该审批单已处理（当前状态：{ckpt['status']}）。",
             }
-        if not can_approve_tool(principal, ckpt["risk_level"], ckpt["plugin"]):
+        if not can_approve_tool(principal, ckpt["risk_level"], ckpt["plugin"], tool_name=ckpt.get("tool_name")):
             raise PermissionError(
                 f"角色 '{principal.role}' 无权审批插件 '{ckpt['plugin']}' 的 '{ckpt['risk_level']}' 级操作。"
             )

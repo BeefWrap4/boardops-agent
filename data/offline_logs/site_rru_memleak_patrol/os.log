@@ -1,0 +1,10 @@
+2026-12-01 08:00:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=52.4 slab_mb=18.2 cpu_pct=14.1
+2026-12-01 08:30:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=68.1 slab_mb=19.0 cpu_pct=15.3
+2026-12-01 09:00:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=85.6 slab_mb=20.1 cpu_pct=16.8
+2026-12-01 09:30:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=104.2 slab_mb=21.5 cpu_pct=18.2
+2026-12-01 10:00:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=126.8 slab_mb=23.0 cpu_pct=21.4
+2026-12-01 10:30:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=152.5 slab_mb=24.8 cpu_pct=28.9
+2026-12-01 10:44:50.001 [WARN] [RRU-02] [kernel] spi_ctrl: transfer timeout on bus=1 cs=0 rc=-110
+2026-12-01 10:45:08.400 [ERROR] [RRU-02] [kernel] lowmemorykiller: high pressure on rf_telemetry_daemon rss_mb=176.4
+2026-12-01 11:00:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=54.0 slab_mb=18.4 cpu_pct=14.0
+2026-12-01 11:30:00.001 [INFO] [RRU-02] [os_mem] proc=rf_telemetry_daemon rss_mb=71.2 slab_mb=19.3 cpu_pct=15.1

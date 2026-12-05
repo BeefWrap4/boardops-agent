@@ -1,4 +1,4 @@
-// BoardOps-Agent v4.3 Console Frontend (CSP strict: zero inline scripts / handlers)
+// BoardOps-Agent v5.0 Console Frontend (CSP strict: zero inline scripts / handlers)
 try { localStorage.removeItem('boardops_jwt'); } catch (_) {}
 
 const MAX_CLIENT_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -1405,8 +1405,8 @@ async function bootstrapAfterAuth() {
   const sbKb = document.getElementById('sidebar-kb-badge');
   if (sbKb) sbKb.textContent = `KB ${kbStr}`;
   const modeDesc = healthRes.demo_mode
-    ? 'Cloud Run v4.3 通用微内核 Harness · JWT 真鉴权 + 多插件按需触发'
-    : `分布式云原生 v4.3 微内核 Harness（${healthRes.instance_id || 'local'} · PG RLS + 通用插件生态）`;
+    ? 'BoardOps-Agent v5.0 私有化运维工作台 · JWT 真鉴权 + 三插件聚焦架构'
+    : `分布式私有化 v5.0 通信运维 Agent（${healthRes.instance_id || 'local'} · 四类日志巡检 / 问题定位 / 主备区换包）`;
   document.getElementById('welcome-status-text').textContent = modeDesc;
 
   populateModelPicker(modelsRes);

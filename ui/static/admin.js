@@ -1,4 +1,4 @@
-// BoardOps-Agent v4.3 Admin Telemetry & Static IAM Frontend (CSP strict: zero inline scripts / handlers)
+// BoardOps-Agent v5.0 Admin Telemetry & Static IAM Frontend (CSP strict: zero inline scripts / handlers)
 const CHARTS = {};
 try { localStorage.removeItem('boardops_jwt'); } catch (_) {}
 

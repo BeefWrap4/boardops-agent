@@ -1,0 +1,56 @@
+{
+  "portal_allowlist_hosts": [
+    "artifacts.intranet.local",
+    "releases.oam.internal"
+  ],
+  "packages": [
+    {
+      "package_id": "pkg_rru_v2_4_1",
+      "module_type": "RRU",
+      "version": "V2.4.1",
+      "filename": "rru_fw_V2.4.1.bin",
+      "origin": "artifact_portal",
+      "portal_url": "https://artifacts.intranet.local/releases/rru/V2.4.1/rru_fw_V2.4.1.bin",
+      "sha256": "8c5d6e7f90123456789abcdef0123456789abcdef0123456789abcdef0123456",
+      "signed": true,
+      "release_notes": "修复 ISS-2025-0814 rf_telemetry_daemon 内存泄漏，稳定支持主备区健康自检回滚",
+      "self_check_outcome": "PASS"
+    },
+    {
+      "package_id": "pkg_hub_v2_4_1",
+      "module_type": "HUB",
+      "version": "V2.4.1",
+      "filename": "hub_fw_V2.4.1.bin",
+      "origin": "artifact_portal",
+      "portal_url": "https://artifacts.intranet.local/releases/hub/V2.4.1/hub_fw_V2.4.1.bin",
+      "sha256": "1a2b3c4d5e6f7890abcdef1234567890abcdef1234567890abcdef1234567890",
+      "signed": true,
+      "release_notes": "修复 ISS-2026-0109 HUB 弱光重同步引发下联 RRU 时钟失锁缺陷",
+      "self_check_outcome": "PASS"
+    },
+    {
+      "package_id": "pkg_bbu_v2_4_1",
+      "module_type": "BBU",
+      "version": "V2.4.1",
+      "filename": "bbu_fw_V2.4.1.bin",
+      "origin": "artifact_portal",
+      "portal_url": "https://artifacts.intranet.local/releases/bbu/V2.4.1/bbu_fw_V2.4.1.bin",
+      "sha256": "4f5e6d7c8b9a0123456789abcdef0123456789abcdef0123456789abcdef0123",
+      "signed": true,
+      "release_notes": "基带主控稳定基线，优化 WebLMT 并发会话租约回收",
+      "self_check_outcome": "PASS"
+    },
+    {
+      "package_id": "pkg_rru_v2_4_2_faulty",
+      "module_type": "RRU",
+      "version": "V2.4.2-rc1-faulty",
+      "filename": "rru_fw_V2.4.2-rc1-faulty.bin",
+      "origin": "artifact_portal",
+      "portal_url": "https://releases.oam.internal/rc/rru/V2.4.2-rc1-faulty/rru_fw_V2.4.2-rc1-faulty.bin",
+      "sha256": "deadbeef11223344556677889900aabbccddeeff11223344556677889900aabb",
+      "signed": true,
+      "release_notes": "内部回归测试包：模拟新版本启动后看门狗自检失败，用于验证主备区自动回滚机制",
+      "self_check_outcome": "FAIL_WATCHDOG_STALL"
+    }
+  ]
+}

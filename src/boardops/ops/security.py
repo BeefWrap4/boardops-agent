@@ -76,7 +76,7 @@ def infer_document_acl(
 ) -> tuple[list[str], int]:
     """根据文档来源和类型自动分配 Chunk 级 ACL 部门白名单与密级（0/1/2）。"""
     low = source_file.lower()
-    if "ecn_" in low or "errata.docx" in low:
+    if "ecn_" in low or "errata.docx" in low or "release_notes" in low or "known_issues" in low:
         return ["rf_hw", "baseband", "oncall", "admin"], 2
     if "postmortem" in low:
         return ["oncall", "rf_hw", "admin"], 2

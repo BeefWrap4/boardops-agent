@@ -41,17 +41,26 @@ from boardops.ops.trace_store import TraceAndMemoryStore
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.simulator.board_sim import aggregate_alarm_storm, build_builtin_scenarios
 from boardops.tools.fault_tree import query_fault_tree
+from boardops.tools.issue_triage import collect_issue_triage_evidence
+from boardops.tools.log_inspector import inspect_log_bundle
+from boardops.tools.oam_gateway import get_station_oam_gateway
 from boardops.tools.register_tools import parse_register_hex
 
 mcp = MCPServer("boardops-hardware-tools")
 
 READ_ONLY_TOOLS = (
+    "inspect_device_logs",
+    "triage_issue_ticket",
+    "oam_query_station_topology",
+    "oam_inspect_module_banks",
+    "oam_verify_firmware_package",
     "query_board_alarms",
     "parse_register_bits",
     "lookup_fault_tree",
     "search_hardware_datasheet",
 )
 PRIVILEGED_WRITE_TOOLS = (
+    "oam_upgrade_standby_and_switch",
     "sim_unlock_spi_lock",
     "sim_reset_power_rail",
     "sim_retimer_cdr_retrain",
@@ -223,6 +232,7 @@ def _execute_privileged_write(
     audit_detail: dict[str, Any],
     tenant_id: str = "default",
     extra_params: dict[str, Any] | None = None,
+    exec_fn: Any = None,
 ) -> dict[str, Any]:
     """统一的高危硬件写工具鉴权、全参数 HMAC 审批核验与租户隔离强幂等执行入口。"""
     with trace_span(
@@ -367,10 +377,21 @@ def _execute_privileged_write(
             _WRITE_EXEC_COUNTS[counter_key] = _WRITE_EXEC_COUNTS.get(counter_key, 0) + 1
             exec_seq = _WRITE_EXEC_COUNTS[counter_key]
 
+            final_audit = dict(audit_detail)
+            exec_ok = True
+            exec_error = ""
+            exec_outcome: dict[str, Any] = {}
+            if exec_fn is not None:
+                exec_outcome = dict(exec_fn(approver_or_err))
+                exec_ok = bool(exec_outcome.get("ok", True))
+                exec_error = str(exec_outcome.get("error") or "")
+                final_audit.update(exec_outcome)
+
             result = {
+                "ok": exec_ok,
                 "authorized": True,
-                "http_status": 200,
-                "executed": True,
+                "http_status": 200 if exec_ok else 400,
+                "executed": bool(exec_outcome.get("executed", exec_ok)),
                 "idempotent_replay": False,
                 "execution_id": f"exec_{uuid.uuid4().hex[:10]}",
                 "execution_count": exec_seq,
@@ -381,8 +402,16 @@ def _execute_privileged_write(
                 "approver": approver_or_err,
                 "idempotency_key": idempotency_key,
                 "executed_at": datetime.now(UTC).isoformat(),
-                "hardware_audit": audit_detail,
+                "hardware_audit": final_audit,
             }
+            if exec_error:
+                result["error"] = exec_error
+            if "rolled_back" in exec_outcome:
+                result["rolled_back"] = exec_outcome["rolled_back"]
+            if "outcome" in exec_outcome:
+                result["outcome"] = exec_outcome["outcome"]
+            if "blocked_reason" in exec_outcome:
+                result["blocked_reason"] = exec_outcome["blocked_reason"]
             try:
                 store.save_idempotency_result(
                     idempotency_key=idempotency_key,
@@ -502,6 +531,136 @@ def sim_retimer_cdr_retrain(
             ],
             "post_check": "CDR_LOCKED",
         },
+    )
+
+
+@mcp.tool()
+def inspect_device_logs(bundle_id: str = "") -> dict[str, Any]:
+    """确定性巡检四类现网离线日志（run/alarm/blackbox/os），输出噪音折叠率、隐患清单与行号溯源。"""
+    with trace_span("mcp.tool.inspect_device_logs", {"bundle_id": bundle_id}):
+        return inspect_log_bundle(bundle_id=bundle_id or None)
+
+
+@mcp.tool()
+def triage_issue_ticket(
+    ticket_id: str = "",
+    symptom: str = "",
+    target_module: str = "",
+    log_bundle_id: str = "",
+) -> dict[str, Any]:
+    """针对测试/现网反馈问题单执行多源取证（四类日志 + OAM 只读回显 + 主备版本 + 位域解码）。"""
+    with trace_span("mcp.tool.triage_issue_ticket", {"ticket_id": ticket_id, "target_module": target_module}):
+        return collect_issue_triage_evidence(
+            ticket_id=ticket_id or None,
+            symptom=symptom or None,
+            target_module=target_module or None,
+            log_bundle_id=log_bundle_id or None,
+        )
+
+
+@mcp.tool()
+def oam_query_station_topology(
+    command: str = "DSP TOPO",
+    module_id: str = "",
+    owner: str = "oam_agent",
+) -> dict[str, Any]:
+    """通过受控站级 OAM / WebLMT 维护网关执行白名单只读命令（自动申请与释放并发会话租约）。"""
+    with trace_span("mcp.tool.oam_query_station_topology", {"command": command, "module_id": module_id}):
+        return get_station_oam_gateway().query_station_oam(
+            command=command,
+            module_id=module_id or None,
+            owner=owner,
+        )
+
+
+@mcp.tool()
+def oam_inspect_module_banks(module_id: str, owner: str = "oam_agent") -> dict[str, Any]:
+    """查询目标 BBU/HUB/RRU 模块当前 Active 主区与 Standby 备区固件版本及健康状态。"""
+    with trace_span("mcp.tool.oam_inspect_module_banks", {"module_id": module_id}):
+        return get_station_oam_gateway().inspect_module_banks(module_id=module_id, owner=owner)
+
+
+@mcp.tool()
+def oam_verify_firmware_package(
+    module_id: str,
+    source_type: str = "artifact_portal",
+    package_id: str = "",
+    portal_url: str = "",
+    version: str = "",
+    sha256: str = "",
+    filename: str = "",
+) -> dict[str, Any]:
+    """校验待更换固件版本包（支持白名单内网制品库拉取与开发者本地自打包双来源校验）。"""
+    with trace_span("mcp.tool.oam_verify_firmware_package", {"module_id": module_id, "source_type": source_type}):
+        return get_station_oam_gateway().verify_firmware_package(
+            module_id=module_id,
+            source_type=source_type,
+            package_id=package_id or None,
+            portal_url=portal_url or None,
+            version=version or None,
+            sha256=sha256 or None,
+            filename=filename or None,
+        )
+
+
+@mcp.tool()
+def oam_upgrade_standby_and_switch(
+    target_device: str,
+    thread_id: str,
+    approval_token: str,
+    idempotency_key: str,
+    role: str = "viewer",
+    target_bank: str = "standby",
+    target_env: str = "lab",
+    source_type: str = "artifact_portal",
+    package_id: str = "",
+    portal_url: str = "",
+    version: str = "",
+    sha256: str = "",
+    filename: str = "",
+    tenant_id: str = "default",
+) -> dict[str, Any]:
+    """[高危写操作] 对 BBU/HUB/RRU 模块执行防变砖主备区换包、切区重启健康自检与失败自动回滚。"""
+    extra: dict[str, Any] = {}
+    if target_bank != "standby":
+        extra["target_bank"] = target_bank
+    if target_env != "lab":
+        extra["target_env"] = target_env
+    if source_type != "artifact_portal":
+        extra["source_type"] = source_type
+    if package_id:
+        extra["package_id"] = package_id
+    if portal_url:
+        extra["portal_url"] = portal_url
+    if version:
+        extra["version"] = version
+    if sha256:
+        extra["sha256"] = sha256
+    if filename:
+        extra["filename"] = filename
+
+    return _execute_privileged_write(
+        action_name="oam_upgrade_standby_and_switch",
+        target_device=target_device,
+        thread_id=thread_id,
+        approval_token=approval_token,
+        idempotency_key=idempotency_key,
+        role=role,
+        tenant_id=tenant_id,
+        extra_params=extra or None,
+        audit_detail={"operation": "OAM_STANDBY_BANK_UPGRADE_AND_SWITCH"},
+        exec_fn=lambda approver: get_station_oam_gateway().execute_standby_upgrade_and_switch(
+            module_id=target_device,
+            target_bank=target_bank,
+            target_env=target_env,
+            source_type=source_type,
+            package_id=package_id or None,
+            portal_url=portal_url or None,
+            version=version or None,
+            sha256=sha256 or None,
+            filename=filename or None,
+            approver=approver,
+        ),
     )
 
 

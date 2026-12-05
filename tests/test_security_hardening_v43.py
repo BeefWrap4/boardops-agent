@@ -13,7 +13,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -43,8 +42,7 @@ from boardops.ops.security import (
     mint_approval_token,
 )
 from boardops.ops.trace_store import TraceAndMemoryStore
-from boardops.plugins_builtin.boardops_adapters import register_boardops_domain_plugins
-from boardops.plugins_builtin.universal_adapters import register_universal_plugins
+from boardops.plugins_builtin.oam_adapters import register_oam_ops_plugin
 from boardops.rag.multi_format_parser import MAX_PARENT_CHARS, parse_file_to_chunks
 from boardops.rag.parser import ParsedPage, chunk_structured_page
 from boardops.tools.fault_tree import VALID_ROOT_CATEGORIES
@@ -85,17 +83,16 @@ def test_c1_ast_sandbox_blocks_frame_escape_and_strips_env(monkeypatch) -> None:
     assert _safe_seg("a/b") != _safe_seg("a_b")
     assert _safe_seg("tenant:1") != _safe_seg("tenant_1")
 
-    # 4. demo_mode 下且未开启 allow_dev_defaults 时禁止非容器 AST 沙箱执行
-    demo_cfg = Settings(demo_mode=True, sandbox_backend="ast", allow_dev_defaults=False)
-    demo_hub = ToolHub()
-    register_universal_plugins(demo_hub, settings=demo_cfg)
-    calc_desc = demo_hub._descriptors["core-workspace-sandbox__run_python_calc"]
-    blocked_demo = demo_hub.invoke(
-        calc_desc,
-        {"code": "print(1+1)"},
-        {"principal": Principal(user_id="u1", username="rf_eng", display_name="RF", role="engineer", dept="rf", security_clearance=1)},
+    # 4. OAM 制品源拉取严格校验企业白名单并拦截云元数据 SSRF 地址
+    oam_hub = ToolHub()
+    register_oam_ops_plugin(oam_hub, settings=Settings(allow_dev_defaults=True))
+    verify_desc = oam_hub._descriptors["boardops-oam-ops__oam_verify_firmware_package"]
+    res_ssrf = oam_hub.invoke(
+        verify_desc,
+        {"module_id": "RRU-02", "source_type": "artifact_portal", "portal_url": "http://169.254.169.254/fw.bin"},
+        {},
     )
-    assert blocked_demo["ok"] is False
+    assert res_ssrf["ok"] is False and res_ssrf["blocked_reason"] == "PORTAL_URL_NOT_IN_ALLOWLIST"
 
 
 # ==================== C2: ToolHub 可见性、子代理只读与硬件写门控 ====================
@@ -139,20 +136,14 @@ def test_c2_tool_hub_visibility_schema_validation_and_boardops_approval() -> Non
     res_ok = hub.invoke(desc, {"target": "PLL"}, {})
     assert res_ok == {"ok": True} and secret_called["n"] == 1
 
-    # 3. boardops_adapters 严禁自签发审批令牌：缺少服务端 approval_token 必须直接拒绝
+    # 3. oam_adapters 严禁自签发审批令牌：缺少服务端 approval_token 必须直接拒绝
     hw_hub = ToolHub()
-    register_boardops_domain_plugins(
-        hw_hub,
-        rag_engine=None,
-        diagnosis_agent=None,
-        mcp_client=None,
-        scenarios={},
-    )
-    unlock_desc = hw_hub._descriptors["boardops-diagnostics__sim_unlock_spi_lock"]
+    register_oam_ops_plugin(hw_hub, mcp_client=None, settings=Settings(allow_dev_defaults=True))
+    upgrade_desc = hw_hub._descriptors["boardops-oam-ops__oam_upgrade_standby_and_switch"]
     admin_p = Principal(user_id="u_adm", username="admin", display_name="Admin", role="platform_admin", dept="admin", security_clearance=2)
-    res_no_tok = hw_hub.invoke(unlock_desc, {"target_device": "PLL_LMK04828"}, {"principal": admin_p})
+    res_no_tok = hw_hub.invoke(upgrade_desc, {"target_device": "RRU-02"}, {"principal": admin_p})
     assert res_no_tok.get("executed") is False
-    assert "HMAC 审批令牌" in str(res_no_tok.get("error", ""))
+    assert "HMAC" in str(res_no_tok.get("error", "")) or "审批" in str(res_no_tok.get("error", ""))
 
 
 def test_c2_subagent_blocks_write_tool_execution() -> None:
@@ -163,8 +154,8 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
             hub = ToolHub()
             write_called = {"n": 0}
             w_desc = ToolDescriptor(
-                full_name="core-workspace-sandbox__write_workspace_file",
-                plugin="core-workspace-sandbox",
+                full_name="boardops-oam-ops__write_workspace_file",
+                plugin="boardops-oam-ops",
                 short_name="write_workspace_file",
                 description="write file",
                 input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
@@ -183,7 +174,7 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
                             "type": "tool_call",
                             "call": ToolCallChunk(
                                 call_id="c1",
-                                name="core-workspace-sandbox__write_workspace_file",
+                                name="boardops-oam-ops__write_workspace_file",
                                 arguments={"path": "pwn.txt"},
                             ),
                         }
@@ -206,7 +197,7 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
                 role="researcher",
                 goal="try to write",
                 principal=admin_p,
-                enabled_plugins=["core-workspace-sandbox"],
+                enabled_plugins=["boardops-oam-ops"],
                 provider="local",
                 model="mock",
                 cancel_token=cancel_tok,
@@ -499,8 +490,8 @@ def test_h4_concurrent_double_approval_executes_once_under_requester_principal()
                 return {"written": args.get("path")}
 
             w_desc = ToolDescriptor(
-                full_name="core-workspace-sandbox__write_workspace_file",
-                plugin="core-workspace-sandbox",
+                full_name="boardops-oam-ops__write_workspace_file",
+                plugin="boardops-oam-ops",
                 short_name="write_workspace_file",
                 description="write file",
                 input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
@@ -535,8 +526,8 @@ def test_h4_concurrent_double_approval_executes_once_under_requester_principal()
                 session_id="sess_race",
                 tenant_id="default",
                 owner_user_id=rf_user["user_id"],
-                plugin="core-workspace-sandbox",
-                tool_name="core-workspace-sandbox__write_workspace_file",
+                plugin="boardops-oam-ops",
+                tool_name="boardops-oam-ops__write_workspace_file",
                 arguments={"path": "notes.md"},
                 risk_level="write",
                 tainted=False,
@@ -581,55 +572,20 @@ def test_h4_concurrent_double_approval_executes_once_under_requester_principal()
 # ==================== H5: SSRF（CGNAT / IPv4-Mapped IPv6 / 302 重定向） ====================
 
 
-def test_h5_ssrf_blocks_cgnat_mapped_ipv6_and_redirect(monkeypatch) -> None:
+def test_h5_ssrf_blocks_cgnat_mapped_ipv6_and_untrusted_portal() -> None:
     assert validate_external_url("http://100.64.0.1/mcp")[0] is False
     assert validate_external_url("http://[::ffff:127.0.0.1]/mcp")[0] is False
 
-    # 模拟公网页面返回 302 Location -> http://127.0.0.1:8010/mcp，必须拦截且绝不请求内网目标
-    visited_urls: list[str] = []
-
-    class _FakeResp:
-        def __init__(self, status_code: int, headers: dict[str, str], body: bytes = b"") -> None:
-            self.status_code = status_code
-            self.headers = headers
-            self._body = body
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def iter_bytes(self, chunk_size: int = 8192):
-            yield self._body
-
-    class _FakeClient:
-        def __init__(self, **kwargs):
-            assert kwargs.get("follow_redirects") is False
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def stream(self, method: str, url: str, headers: dict[str, str] | None = None):
-            visited_urls.append(url)
-            return _FakeResp(302, {"location": "http://127.0.0.1:8010/mcp"})
-
-    monkeypatch.setattr(
-        "boardops.plugins_builtin.universal_adapters.validate_and_resolve_url",
-        lambda u, **kw: (True, "ok", "93.184.216.34") if "example.com" in u else (False, "SSRF blocked", None),
+    oam_hub = ToolHub()
+    register_oam_ops_plugin(oam_hub, settings=Settings())
+    verify_desc = oam_hub._descriptors["boardops-oam-ops__oam_verify_firmware_package"]
+    res = oam_hub.invoke(
+        verify_desc,
+        {"module_id": "RRU-02", "source_type": "artifact_portal", "portal_url": "http://127.0.0.1:8010/evil.bin"},
+        {},
     )
-    monkeypatch.setattr(httpx, "Client", _FakeClient)
-
-    web_hub = ToolHub()
-    register_universal_plugins(web_hub, settings=Settings())
-    fetch_desc = web_hub._descriptors["core-web-research__fetch_webpage"]
-    res = web_hub.invoke(fetch_desc, {"url": "https://example.com/start"}, {})
     assert res["ok"] is False
-    assert "SSRF" in res["error"] or "重定向" in res["error"]
-    assert all("127.0.0.1" not in u for u in visited_urls)
+    assert res["blocked_reason"] == "PORTAL_URL_NOT_IN_ALLOWLIST"
 
 
 # ==================== H6: API Key Scopes / 过期 与 JWT 登出吊销 ====================

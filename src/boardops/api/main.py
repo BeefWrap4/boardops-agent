@@ -86,8 +86,11 @@ from boardops.simulator.board_sim import (
     aggregate_alarm_storm,
     build_builtin_scenarios,
 )
+from boardops.tools.issue_triage import list_issue_tickets
+from boardops.tools.log_inspector import list_offline_log_bundles
 from boardops.tools.mcp_client import MCPHardwareToolClient
 from boardops.tools.mcp_server import set_audit_store
+from boardops.tools.oam_gateway import get_station_oam_gateway
 from boardops.tools.register_tools import (
     RegisterParseResult,
     list_register_schemas,
@@ -183,7 +186,7 @@ async def _lifespan(_app: FastAPI):
 # 初始化 FastAPI 应用实例，启动期强制执行生产安全红线校验
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="4.3.0",
+    version="5.0.0",
     description="通用微内核插件化 Agent Harness + 企业级 IAM/RBAC/PG RLS + 容器真沙箱/OIDC/防风暴 SIEM + 自动化评测与硬件分布式诊断平台",
     lifespan=_lifespan,
 )
@@ -1058,7 +1061,7 @@ def _should_use_hardware_fastpath(
     """混合执行分流：显式硬件图纸/场景/斜杠快路径保留 8B DPO 确定性通道，其余所有通用与自然对话交由 UniversalAgentLoop 自主调度。"""
     msg = req.message.strip()
     low = msg.lower()
-    if low.startswith(("/use ", "/plugin ", "/web", "/sandbox")):
+    if low.startswith(("/use ", "/plugin ", "/inspect", "/triage", "/oam", "/upgrade")):
         return False
     if req.preset_diagram_id or req.image_base64 or req.scenario_id:
         return True
@@ -1142,6 +1145,32 @@ def prometheus_metrics(request: Request) -> Response:
             detail="公网入口已关闭 /metrics 端点，请通过内网 METRICS_PORT 采集 Prometheus 指标。",
         )
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/oam/topology")
+def get_oam_topology(request: Request) -> dict[str, Any]:
+    """查询站级 BBU-HUB-RRU 三级拓扑与 WebLMT 并发维护会话池状态（要求已认证主体）。"""
+    principal = _resolve_principal(request)
+    _require_scope(principal, "tools:read")
+    topo = get_station_oam_gateway().query_station_oam("DSP TOPO", owner=principal.username)
+    topo["session_pool"] = get_station_oam_gateway().get_session_pool_status()
+    return topo
+
+
+@app.get("/oam/logs/bundles")
+def get_oam_log_bundles(request: Request) -> list[dict[str, Any]]:
+    """列出内置脱敏现网四类离线日志巡检包。"""
+    principal = _resolve_principal(request)
+    _require_scope(principal, "tools:read")
+    return list_offline_log_bundles()
+
+
+@app.get("/oam/tickets")
+def get_oam_issue_tickets(request: Request) -> list[dict[str, Any]]:
+    """列出内置脱敏测试与现网反馈问题单。"""
+    principal = _resolve_principal(request)
+    _require_scope(principal, "tools:read")
+    return list_issue_tickets()
 
 
 @app.get("/tools/register-schemas")

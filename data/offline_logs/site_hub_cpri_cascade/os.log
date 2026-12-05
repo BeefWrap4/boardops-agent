@@ -1,0 +1,4 @@
+2026-12-02 14:10:00.001 [INFO] [HUB-01] [os_mem] proc=cpri_daemon rss_mb=46.2 slab_mb=14.1 cpu_pct=11.0
+2026-12-02 14:12:03.118 [WARN] [HUB-01] [kernel] cpri_drv: optical rx power -13.1 dBm below threshold -12.5 dBm on sfp1
+2026-12-02 14:12:03.520 [WARN] [HUB-01] [kernel] cpri_drv: elastic buffer resync timeout on lane=1
+2026-12-02 14:12:10.001 [INFO] [HUB-01] [os_mem] proc=cpri_daemon rss_mb=46.5 slab_mb=14.1 cpu_pct=12.4

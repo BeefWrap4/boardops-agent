@@ -1,0 +1,57 @@
+{
+  "name": "boardops-oam-ops",
+  "displayName": "BoardOps Station OAM & Safe A/B Bank Upgrade",
+  "version": "5.0.0",
+  "category": "oam",
+  "accessMode": "read-write-guarded",
+  "description": "站级 WebLMT / OAM 维护网关（BBU-HUB-RRU 三级拓扑与并发会话上限租约治理）、主备区（Active/Standby Bank）受控换包与失败自动回滚，以及隔离工作区报告导出插件。",
+  "recommends": [
+    "boardops-diagnostics",
+    "boardops-rag"
+  ],
+  "rules": [
+    "rules/oam-safety-redlines.md"
+  ],
+  "skills": [
+    "skills/station-oam-query/SKILL.md",
+    "skills/standby-bank-upgrade/SKILL.md"
+  ],
+  "mcpConfig": "mcp_config.json",
+  "hooksConfig": "hooks.json",
+  "readTools": [
+    "oam_query_station_topology",
+    "oam_inspect_module_banks",
+    "oam_verify_firmware_package",
+    "list_workspace_files",
+    "read_workspace_file"
+  ],
+  "writeTools": [
+    "oam_upgrade_standby_and_switch",
+    "write_workspace_file"
+  ],
+  "slashCommands": [
+    {
+      "command": "/oam",
+      "description": "通过受控站级 OAM/WebLMT 网关执行白名单只读命令（例：/oam 查询 BBU-HUB-RRU 拓扑与 HUB-01 光口和调试回显）"
+    },
+    {
+      "command": "/upgrade",
+      "description": "执行模块主备区受控版本更换与自动回滚流程（例：/upgrade 将 RRU-02 备区升级到 V2.4.1 并验证切换）"
+    }
+  ],
+  "composerSlots": [],
+  "starterPrompts": [
+    {
+      "icon": "🔄",
+      "title": "主备区（A/B Bank）受控换包 + 自动回滚",
+      "subtitle": "boardops-oam-ops · 禁写主区 + 对话内审批 + 幂等防重放",
+      "prompt": "/upgrade 查询 RRU-02 当前主备区状态，校验制品库 V2.4.1 固件包，并申请刷写 Standby 备区切换重启。"
+    },
+    {
+      "icon": "📡",
+      "title": "站级 BBU-HUB-RRU 拓扑与只读调测查询",
+      "subtitle": "WebLMT 并发会话池治理 · 参数化调试回显",
+      "prompt": "/oam 查询整站 BBU-HUB-RRU 拓扑、当前维护会话池占用以及 HUB-01 的光口功率和调试回显。"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "boardops-oam-gateway": {
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8010/mcp",
+      "allowedTools": [
+        "oam_query_station_topology",
+        "oam_inspect_module_banks",
+        "oam_verify_firmware_package",
+        "oam_upgrade_standby_and_switch"
+      ],
+      "writeToolsRequireApproval": true
+    }
+  }
+}

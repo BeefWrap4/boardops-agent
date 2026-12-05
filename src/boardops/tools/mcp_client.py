@@ -16,6 +16,12 @@ from boardops.ops.telemetry import record_mcp_tool_call, trace_span
 from boardops.tools import mcp_server as local_mcp
 
 _LOCAL_TOOL_REGISTRY: dict[str, Any] = {
+    "inspect_device_logs": local_mcp.inspect_device_logs,
+    "triage_issue_ticket": local_mcp.triage_issue_ticket,
+    "oam_query_station_topology": local_mcp.oam_query_station_topology,
+    "oam_inspect_module_banks": local_mcp.oam_inspect_module_banks,
+    "oam_verify_firmware_package": local_mcp.oam_verify_firmware_package,
+    "oam_upgrade_standby_and_switch": local_mcp.oam_upgrade_standby_and_switch,
     "query_board_alarms": local_mcp.query_board_alarms,
     "parse_register_bits": local_mcp.parse_register_bits,
     "lookup_fault_tree": local_mcp.lookup_fault_tree,

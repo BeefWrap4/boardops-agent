@@ -937,7 +937,7 @@ def test_ui_v43_enterprise_contracts() -> None:
     assert "if (!turn.rawText && ev.answer)" in idx_js
     assert "resolvedApprovalIds" in idx_js
     assert "AbortController" in idx_js
-    assert "v4.3" in idx_html
+    assert "v5.0" in idx_html
 
     # admin.html + admin.js 关键修复契约
     assert "401 · 请先登录后访问监控后台" in adm_js
@@ -947,7 +947,7 @@ def test_ui_v43_enterprise_contracts() -> None:
     assert "if (!resp.ok)" in adm_js
     assert 'id="iam-new-clearance"' in adm_html
     assert "applyObservabilityLinks" in adm_js
-    assert "v4.3" in adm_html
+    assert "v5.0" in adm_html
 
 
 # ==================== 7. 真实 PostgreSQL 16 FORCE ROW LEVEL SECURITY 集成验证 ====================

@@ -1,0 +1,20 @@
+{
+  "hooks": [
+    {
+      "event": "PreToolUse",
+      "id": "oam_upgrade_hitl_approval_gate",
+      "matcher": "oam_upgrade_*",
+      "handler": "enforce_in_chat_hitl_approval",
+      "mode": "interrupt",
+      "description": "拦截一切主备区固件换包/切区重启高危写操作，在对话内弹出审批卡并签发 HMAC 审批令牌与幂等键"
+    },
+    {
+      "event": "PreToolUse",
+      "id": "workspace_report_write_approval_gate",
+      "matcher": "write_workspace_file",
+      "handler": "enforce_in_chat_hitl_approval",
+      "mode": "interrupt",
+      "description": "拦截工作区巡检/定位报告落盘请求，经用户确认后按幂等键写入个人隔离工作区"
+    }
+  ]
+}

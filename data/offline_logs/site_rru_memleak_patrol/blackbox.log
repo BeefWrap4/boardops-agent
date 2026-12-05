@@ -1,0 +1,4 @@
+2026-12-01 10:45:11.988 [FATAL] [RRU-02] [BLACKBOX] reset_reason=WATCHDOG_TIMEOUT reset_count=2 active_bank=A version=V2.3.1
+2026-12-01 10:45:11.989 [FATAL] [RRU-02] [BLACKBOX] starved_task=task_rf_mon last_feed_ms_ago=15020
+2026-12-01 10:45:11.990 [FATAL] [RRU-02] [BLACKBOX] stack_trace: rf_telem_push_sample+0x48 -> mem_pool_alloc_blocking+0x9c -> task_rf_mon_loop+0x114
+2026-12-01 10:45:11.992 [INFO] [RRU-02] [BLACKBOX] post_reset_status=RECOVERED_TO_BANK_A

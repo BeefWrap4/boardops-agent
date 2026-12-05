@@ -1,67 +1,75 @@
 {
   "name": "boardops-diagnostics",
-  "displayName": "BoardOps Alarm Triage & Guarded Remediation",
-  "version": "4.0.0",
+  "displayName": "BoardOps Log Patrol, Issue Triage & Register Diagnostics",
+  "version": "5.0.0",
   "category": "diagnostics",
-  "accessMode": "read-write-guarded",
-  "description": "有状态单板告警风暴去噪、十六进制寄存器位域精确解码、故障树拓扑定位、4 项确定性 Verifier 核验与对话内 HITL 高危写审批插件。",
+  "accessMode": "read-only",
+  "description": "严格只读的现网四类离线日志巡检（Run/Alarm/Blackbox/OS）、测试与现网问题单多源取证定位、芯片寄存器十六进制位域精确解码及 7 节点告警根因诊断插件。",
   "recommends": [
-    "boardops-rag"
+    "boardops-rag",
+    "boardops-oam-ops"
   ],
   "rules": [
     "rules/no-mental-bitmath.md",
     "rules/verifier-4-rules.md"
   ],
   "skills": [
-    "skills/board-alarm-triage/SKILL.md",
-    "skills/safe-remediation/SKILL.md"
+    "skills/log-inspection/SKILL.md",
+    "skills/issue-triage/SKILL.md",
+    "skills/board-alarm-triage/SKILL.md"
   ],
   "mcpConfig": "mcp_config.json",
   "hooksConfig": "hooks.json",
   "readTools": [
+    "inspect_device_logs",
+    "triage_issue_ticket",
     "query_board_alarms",
     "parse_register_bits",
     "lookup_fault_tree",
     "run_board_diagnosis"
   ],
-  "writeTools": [
-    "sim_unlock_spi_lock",
-    "sim_reset_power_rail",
-    "sim_retimer_cdr_retrain"
-  ],
+  "writeTools": [],
   "slashCommands": [
     {
-      "command": "/diagnose",
-      "description": "运行单板告警根因诊断（例：/diagnose spi_bus_lockout；若要同时请求修复审批可说明“并修复”）"
+      "command": "/inspect",
+      "description": "对现网四类离线日志包（run/alarm/blackbox/os）执行噪音折叠与隐患巡检（例：/inspect site_rru_memleak_patrol）"
+    },
+    {
+      "command": "/triage",
+      "description": "针对测试/现网反馈问题单执行多源取证根因定位（例：/triage ISS-2026-0109）"
     },
     {
       "command": "/decode",
-      "description": "确定性解析十六进制芯片寄存器位域（例：/decode TI_LMK04828_PLL_STATUS 0x01）"
+      "description": "确定性解析十六进制芯片寄存器位域（例：/decode TI_LMK04828_PLL_STATUS 0x05）"
+    },
+    {
+      "command": "/diagnose",
+      "description": "运行单板告警风暴 7 节点确定性根因诊断（例：/diagnose spi_bus_lockout）"
     },
     {
       "command": "/multi",
-      "description": "启动轻量多 Agent 并行会诊（并行隔离 RAG 调研子代理 + 单板排障子代理 / 双故障域并行仲裁）"
+      "description": "启动轻量双子代理并行会诊（并行只读知识库检索 + 故障取证定位）"
     }
   ],
   "composerSlots": [
     {
       "type": "scenario_picker",
       "endpoint": "/sim/scenarios",
-      "placeholder": "⚡ 单板故障场景..."
+      "placeholder": "⚡ 故障场景..."
     }
   ],
   "starterPrompts": [
     {
-      "icon": "🛡️",
-      "title": "单板故障排障 + 对话内高危写审批",
-      "subtitle": "boardops-diagnostics · 确定性状态机 + PreToolUse Hook",
-      "prompt": "帮我排查 spi_bus_lockout 场景，如果确认是 SPI 写保护锁问题，请申请解锁修复。"
+      "icon": "📋",
+      "title": "现网四类离线日志巡检（隐患排查）",
+      "subtitle": "boardops-diagnostics · Run/Alarm/Blackbox/OS 交叉分析",
+      "prompt": "/inspect 请巡检 site_rru_memleak_patrol 现网四类离线日志包，排查隐性内存泄漏、黑匣子复位与未恢复告警，并结合知识库给出修复建议。"
     },
     {
-      "icon": "🤖",
-      "title": "双子代理并行会诊（双故障乱序仲裁）",
-      "subtitle": "spawn_subagent · 隔离只读上下文并行协同",
-      "prompt": "/multi 排查 dual_fault_out_of_order_pwr_first 双故障场景，并行结合 ECN 勘误给出根因仲裁"
+      "icon": "🔍",
+      "title": "测试/现网问题单多源根因定位",
+      "subtitle": "日志 + OAM 调试回显 + 寄存器位域解码 + Release Notes RAG",
+      "prompt": "/triage 请定位问题单 ISS-2026-0109，分析 RRU-01 时钟失锁的真正根因是不是芯片本身损坏，并给出排查与回归建议。"
     }
   ]
 }

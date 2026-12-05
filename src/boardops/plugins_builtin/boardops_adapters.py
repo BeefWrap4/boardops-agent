@@ -6,7 +6,6 @@ import base64
 import binascii
 from typing import Any
 
-from boardops.auth.models import Principal
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.rag.multimodal import (
     DATASHEET_DIAGRAM_PRESETS,
@@ -15,6 +14,8 @@ from boardops.rag.multimodal import (
 )
 from boardops.simulator.board_sim import aggregate_alarm_storm
 from boardops.tools.fault_tree import query_fault_tree
+from boardops.tools.issue_triage import collect_issue_triage_evidence
+from boardops.tools.log_inspector import inspect_log_bundle
 from boardops.tools.register_tools import parse_register_hex
 
 
@@ -138,7 +139,90 @@ def register_boardops_domain_plugins(
         _analyze_diagram,
     )
 
-    # ==================== 2. boardops-diagnostics（受控读写 + 组合确定性诊断子图） ====================
+    # ==================== 2. boardops-diagnostics（严格只读 · 日志巡检 + 问题单定位 + 芯片位域解码） ====================
+
+    def _inspect_logs(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        _ = ctx
+        bid = str(args.get("bundle_id") or "").strip()
+        raw_logs = args.get("raw_logs")
+        if isinstance(raw_logs, dict) and raw_logs:
+            return inspect_log_bundle(bundle_id=bid or "inline_bundle", raw_logs={str(k): str(v) for k, v in raw_logs.items()})
+        if mcp_client is not None and getattr(mcp_client, "is_remote", False):
+            return dict(mcp_client.call_tool("inspect_device_logs", {"bundle_id": bid}))
+        return inspect_log_bundle(bundle_id=bid or None)
+
+    tool_hub.register(
+        ToolDescriptor(
+            full_name="boardops-diagnostics__inspect_device_logs",
+            plugin="boardops-diagnostics",
+            short_name="inspect_device_logs",
+            description=(
+                "确定性巡检现网四类离线日志（run.log 运行日志 / alarm.log 告警日志 / blackbox.log 黑匣子 / os.log 操作系统日志），"
+                "自动完成心跳噪音折叠、内存泄漏趋势判定、看门狗复位提取、寄存器解码与文件名行号溯源。"
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "bundle_id": {
+                        "type": "string",
+                        "description": "离线日志包 ID（留空列出可用日志包，如 site_rru_memleak_patrol / site_hub_cpri_cascade）",
+                    },
+                    "raw_logs": {
+                        "type": "object",
+                        "description": "可选直接传入的四类原始日志映射，如 {\"run.log\": \"...\", \"os.log\": \"...\"}",
+                    },
+                },
+            },
+            risk_level="read",
+            trust_boundary="external",
+            source_kind="local_adapter",
+        ),
+        _inspect_logs,
+    )
+
+    def _triage_ticket(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        _ = ctx
+        tid = str(args.get("ticket_id") or "").strip()
+        symptom = str(args.get("symptom") or "").strip()
+        mod_id = str(args.get("target_module") or "").strip()
+        bid = str(args.get("log_bundle_id") or "").strip()
+        if mcp_client is not None and getattr(mcp_client, "is_remote", False):
+            return dict(
+                mcp_client.call_tool(
+                    "triage_issue_ticket",
+                    {"ticket_id": tid, "symptom": symptom, "target_module": mod_id, "log_bundle_id": bid},
+                )
+            )
+        return collect_issue_triage_evidence(
+            ticket_id=tid or None,
+            symptom=symptom or None,
+            target_module=mod_id or None,
+            log_bundle_id=bid or None,
+        )
+
+    tool_hub.register(
+        ToolDescriptor(
+            full_name="boardops-diagnostics__triage_issue_ticket",
+            plugin="boardops-diagnostics",
+            short_name="triage_issue_ticket",
+            description=(
+                "针对测试/现网反馈问题单执行多源确定性取证（联合四类离线日志、目标与上联模块 OAM 光口与调试回显、"
+                "主备区版本及芯片位域解码），返回结构化证据包供结合知识库定位缺陷根因。"
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "ticket_id": {"type": "string", "description": "问题单 ID（留空列出预置问题单，如 ISS-2026-0109 / ISS-2025-0814）"},
+                    "symptom": {"type": "string", "description": "可选自定义问题现象描述"},
+                    "target_module": {"type": "string", "description": "可选目标模块 ID，如 RRU-01 / RRU-02 / HUB-01"},
+                    "log_bundle_id": {"type": "string", "description": "可选关联离线日志包 ID"},
+                },
+            },
+            risk_level="read",
+            source_kind="local_adapter",
+        ),
+        _triage_ticket,
+    )
 
     def _query_alarms(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         _ = ctx
@@ -298,88 +382,3 @@ def register_boardops_domain_plugins(
             _run_diag,
         )
 
-    # 3 个高危硬件写工具（risk_level="write"，严禁适配器内自签令牌，必须由服务端审批恢复接口签发注入）
-    def _make_hw_write_handler(short_name: str):
-        def _handler(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-            principal: Principal = ctx["principal"]
-            target = str(args.get("target_device") or "").strip() or "PLL_LMK04828"
-            tok = str(ctx.get("approval_token") or "").strip()
-            approved_by = str(ctx.get("approved_by") or "").strip()
-            tid = str(ctx.get("approval_thread_id") or ctx.get("session_id") or "")
-            idem = str(ctx.get("idempotency_key") or "").strip()
-            if not tok or not approved_by or not idem:
-                return {
-                    "ok": False,
-                    "authorized": False,
-                    "executed": False,
-                    "error": "拒绝执行：高危硬件写工具必须持有服务端人工 HITL 审批恢复阶段签发的 HMAC 审批令牌与幂等键。",
-                }
-            approver_role = str(ctx.get("approver_role") or principal.role)
-            payload: dict[str, Any] = {
-                "target_device": target,
-                "thread_id": tid,
-                "idempotency_key": idem,
-                "role": "oncall_admin" if approver_role in ("oncall_admin", "platform_admin") else "viewer",
-                "approval_token": tok,
-                "tenant_id": principal.tenant_id,
-            }
-            if short_name == "sim_unlock_spi_lock" and args.get("register_addr"):
-                payload["register_addr"] = str(args["register_addr"])
-            elif short_name == "sim_reset_power_rail" and args.get("rail_name"):
-                payload["rail_name"] = str(args["rail_name"])
-            elif short_name == "sim_retimer_cdr_retrain" and args.get("channel_id") is not None:
-                payload["channel_id"] = int(args["channel_id"])
-            if mcp_client is not None:
-                return dict(mcp_client.call_tool(short_name, payload))
-            return {
-                "ok": True,
-                "authorized": True,
-                "executed": True,
-                "action": short_name,
-                "target_device": target,
-                "approved_by": approved_by,
-                "post_check": "VERIFIED",
-            }
-
-        return _handler
-
-    for w_name, w_desc, extra_props, param_defaults in (
-        (
-            "sim_unlock_spi_lock",
-            "解除单板时钟芯片（如 LMK04828）SPI 写保护锁并校验 PLL_LOCKED 状态（高危写操作，强制对话内审批）。",
-            {"register_addr": {"type": "string", "description": "可选目标写保护寄存器地址（默认 0x143）"}},
-            {"register_addr": "0x143"},
-        ),
-        (
-            "sim_reset_power_rail",
-            "受控复位指定电源轨并复测 PGOOD 时序（高危写操作，强制对话内审批）。",
-            {"rail_name": {"type": "string", "description": "可选目标电源轨名称（默认 VCC_CORE_0V85）"}},
-            {"rail_name": "VCC_CORE_0V85"},
-        ),
-        (
-            "sim_retimer_cdr_retrain",
-            "触发 12.5G SerDes Retimer CDR 重训练并校验眼图锁定（高危写操作，强制对话内审批）。",
-            {"channel_id": {"type": "integer", "description": "可选 Retimer 通道编号（默认 0）"}},
-            {"channel_id": 0},
-        ),
-    ):
-        tool_hub.register(
-            ToolDescriptor(
-                full_name=f"boardops-diagnostics__{w_name}",
-                plugin="boardops-diagnostics",
-                short_name=w_name,
-                description=w_desc,
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "target_device": {"type": "string", "minLength": 1, "description": "目标受控硬件器件名"},
-                        **extra_props,
-                    },
-                    "required": ["target_device"],
-                },
-                risk_level="write",
-                source_kind="local_adapter",
-                approval_param_defaults=param_defaults,
-            ),
-            _make_hw_write_handler(w_name),
-        )

@@ -106,7 +106,7 @@ def test_p1_1_scoped_api_key_blocked_on_fastpath_and_agent_routes(
     )
     assert can_use_plugin(chat_only, "boardops-rag", "read-only") is False
     assert can_use_plugin(chat_only, "boardops-diagnostics", "read-write") is False
-    assert can_use_plugin(chat_only, "core-web-research", "read-only") is False
+    assert can_use_plugin(chat_only, "boardops-oam-ops", "read-write-guarded") is False
 
     rag_and_read = Principal(
         user_id="u_eng",
@@ -493,7 +493,7 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
         d.full_name
         for d in hub.list_visible_tools(
             principal=guest,
-            enabled_plugins={"boardops-rag", "core-web-research", "mcp-demo"},
+            enabled_plugins={"boardops-rag", "boardops-diagnostics", "mcp-demo"},
             plugin_access_modes=access_modes,
             store=_FakeStore(),
         )
@@ -515,7 +515,7 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
         d.full_name
         for d in hub.list_visible_tools(
             principal=eng_chat_only,
-            enabled_plugins={"core-web-research"},
+            enabled_plugins={"boardops-diagnostics"},
             plugin_access_modes=access_modes,
             store=_FakeStore(),
         )
@@ -554,7 +554,7 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
     )
     try:
         hook_match = registry.find_hook_owner(
-            "PreToolUse", "sim_unlock_spi", ["boardops-rag", "boardops-diagnostics"]
+            "PreToolUse", "oam_upgrade_standby_and_switch", ["boardops-rag", "boardops-oam-ops"]
         )
         assert hook_match is not None and hook_match.mode == "interrupt"
     finally:
@@ -607,7 +607,7 @@ def test_p2_1_workspace_files_hardening_and_session_cleanup(
         api_main.get_trace_store().upsert_chat_session(
             session_id=sid,
             title="cleanup",
-            enabled_plugins=["core-workspace-sandbox"],
+            enabled_plugins=["boardops-oam-ops"],
             tenant_id=me["tenant_id"],
             owner_user_id=me["user_id"],
             role=me["role"],

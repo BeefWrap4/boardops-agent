@@ -1,7 +1,7 @@
 [project]
 name = "boardops-agent"
-version = "4.3.0"
-description = "Private Hardware Datasheet RAG & Board Alarm Root-Cause Diagnosis Platform (Local 5090D + Gemini Hybrid)"
+version = "5.0.0"
+description = "Embedded & Telecom Equipment Offline Log Patrol, Issue Triage & Guarded A/B Bank OAM Agent Platform"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
