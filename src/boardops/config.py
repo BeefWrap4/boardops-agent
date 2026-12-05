@@ -148,6 +148,10 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "安全配置拦截：生产环境配置 OIDC_ISSUER_URL 时必须显式配置 OIDC_ALLOWED_TENANTS 租户白名单，禁止开放自动入驻。"
             )
+        if self.oidc_allow_insecure_discovery:
+            raise RuntimeError(
+                "安全配置拦截：生产模式禁止开启 OIDC_ALLOW_INSECURE_DISCOVERY（本地开发需显式设置 ALLOW_DEV_DEFAULTS=true）。"
+            )
         if self.bootstrap_admin_password.strip() and len(self.bootstrap_admin_password.strip()) < 16:
             raise RuntimeError(
                 "安全配置拦截：BOOTSTRAP_ADMIN_PASSWORD 必须至少 16 个字符。"

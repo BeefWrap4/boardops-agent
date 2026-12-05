@@ -242,8 +242,13 @@ class PolicyHookEngine:
                         details={"truncated": truncated, "redacted_tags": redacted_tags},
                     )
                 )
-            # 转义闭合标签并附加随机 nonce 边界，防止外源文本提前闭合围栏逃逸
-            escaped_raw = raw_text.replace("</untrusted_tool_output", "&lt;/untrusted_tool_output")
+            # 大小写不敏感转义闭合标签并附加随机 nonce 边界，防止外源文本提前闭合围栏逃逸
+            escaped_raw = re.sub(
+                r"</\s*untrusted_tool_output",
+                "&lt;/untrusted_tool_output",
+                raw_text,
+                flags=re.IGNORECASE,
+            )
             boundary_nonce = secrets.token_hex(6)
             safe_content = (
                 f'<untrusted_tool_output source="{descriptor.full_name}" trust="external" nonce="{boundary_nonce}">\n'

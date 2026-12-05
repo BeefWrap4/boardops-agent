@@ -121,9 +121,10 @@ class MCPHub:
                             continue
                         if isinstance(obj, dict):
                             last_obj = obj
-                            if expected_id and str(obj.get("id") or "") == expected_id:
+                            obj_id = str(obj.get("id") or "")
+                            if expected_id and obj_id == expected_id:
                                 return obj
-                            if "result" in obj or "error" in obj:
+                            if ("result" in obj or "error" in obj) and (not expected_id or not obj_id or obj_id == expected_id):
                                 return obj
             if buf.strip().startswith("data:"):
                 data_lines.append(buf.strip()[5:].lstrip())
@@ -146,7 +147,10 @@ class MCPHub:
             if len(raw_bytes) > _MAX_MCP_RESPONSE_BYTES:
                 raise ValueError(f"MCP response exceeds {_MAX_MCP_RESPONSE_BYTES} bytes safety cap")
         text = raw_bytes.decode(resp.encoding or "utf-8", errors="replace")
-        return dict(json.loads(text))
+        parsed = json.loads(text)
+        if not isinstance(parsed, dict):
+            raise TypeError("MCP JSON response must be a JSON object")
+        return parsed
 
     def _allowed_private_hosts(self) -> set[str]:
         return {

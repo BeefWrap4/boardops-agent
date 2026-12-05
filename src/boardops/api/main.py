@@ -245,7 +245,7 @@ async def _attach_instance_header(request: Request, call_next):
             expected_scheme = "https" if _is_https_request(request) else "http"
             peer = request.client.host if request.client else "unknown"
             xfh = (
-                request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+                request.headers.get("x-forwarded-host", "").split(",")[-1].strip()
                 if _is_direct_peer_trusted_proxy(peer)
                 else ""
             )
@@ -266,6 +266,9 @@ async def _attach_instance_header(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if _is_https_request(request):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.url.path.startswith("/static/") and not request.url.path.startswith("/static/vendor/"):
+        # 未带内容哈希的前端静态资源强制走 ETag/304 协商，防滚动部署后浏览器启发式磁盘缓存命中旧样式/脚本
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 
@@ -484,8 +487,8 @@ def _is_https_request(request: Request) -> bool:
     peer = request.client.host if request.client else "unknown"
     if _is_direct_peer_trusted_proxy(peer):
         xfp = request.headers.get("x-forwarded-proto", "")
-        first_hop = xfp.split(",")[0].strip().lower()
-        return first_hop == "https"
+        last_hop = xfp.split(",")[-1].strip().lower()
+        return last_hop == "https"
     return False
 
 
@@ -987,6 +990,36 @@ def _enforce_llm_budget(
     return eff_provider, eff_model
 
 
+@contextmanager
+def _reserve_llm_inflight(principal: Principal, est_tokens: int = 384):
+    """原子校验并预占在途 Token 配额，确保高并发下预算不被多路击穿且跨 UTC 零点精准归还。"""
+    qm = get_quota_manager()
+    day, reserved = qm.check_and_reserve_inflight(principal, est_tokens)
+    try:
+        yield day, reserved
+    finally:
+        qm.release_inflight(principal, reserved, day=day)
+
+
+def _filter_permitted_plugins_with_mcp(principal: Principal, requested: list[str] | None) -> list[str]:
+    """过滤受权插件并保留显式指定的外部 MCP 白名单（`mcp-*`/`mcp_*`），杜绝静默剥离导致 Fail-Open。"""
+    reg = get_plugin_registry()
+    permitted = [
+        p.name for p in reg.resolve_enabled(requested) if can_use_plugin(principal, p.name, p.access_mode)
+    ]
+    if requested:
+        pol = get_role_policy(principal.role)
+        can_mcp = (pol.allow_external_mcp_user or pol.allow_external_mcp_tenant) and (
+            has_scope(principal, "tools:read") or has_scope(principal, "mcp:connect")
+        )
+        if can_mcp:
+            for raw_ep in requested:
+                ep = str(raw_ep or "").strip()
+                if ep.startswith(("mcp-", "mcp_")) and ep not in permitted and can_use_plugin(principal, ep, "read-only"):
+                    permitted.append(ep)
+    return permitted
+
+
 def _validate_session_ownership(
     session_id: str,
     principal: Principal,
@@ -1174,7 +1207,7 @@ def llm_ping(req: LLMPingRequest, request: Request) -> LLMResponse:
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     gateway = get_llm_gateway()
-    with _acquire_llm_slot():
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, max(64, len(guard.redacted_text) // 3 + 128)):
         try:
             resp = gateway.generate(guard.redacted_text, provider=eff_provider, model=eff_model)
             get_quota_manager().record_usage(
@@ -1232,7 +1265,7 @@ def rag_query(req: RagQueryRequest, request: Request) -> RagAnswer:
     guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
-    with _acquire_llm_slot():
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, max(256, len(guard.redacted_text) // 3 + 256)):
         try:
             ans = get_rag_engine().query(
                 guard.redacted_text,
@@ -1398,7 +1431,13 @@ async def upload_rag_document_outbox(
             raise
         return staged, job
 
-    staged_path, job_info = await anyio.to_thread.run_sync(_stage_and_enqueue)
+    try:
+        staged_path, job_info = await anyio.to_thread.run_sync(_stage_and_enqueue)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.exception("Document upload staging failed")
+        raise HTTPException(status_code=503, detail="文档暂存存储不可用，请稍后重试。") from exc
     return {
         **job_info,
         "staged_path": staged_path.name,
@@ -1442,7 +1481,7 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
     safe_q = guard.redacted_text
     acl = principal.to_acl_context()
 
-    with _acquire_llm_slot():
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, max(256, len(safe_q) // 3 + 256)):
         try:
             ans = get_rag_v2_engine().query(
                 safe_q,
@@ -1490,12 +1529,6 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
     principal = _resolve_principal(request)
     _require_scope(principal, "rag")
     _enforce_demo_rate_limit(request)
-    eff_provider, eff_model = _enforce_llm_budget(principal, req.model, provider=req.provider)
-    guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
-    if guard.blocked:
-        raise HTTPException(status_code=400, detail=guard.reason)
-    safe_q = guard.redacted_text
-    acl = principal.to_acl_context()
     last_event_id = request.headers.get("last-event-id", "").strip()
     redis_layer = get_redis_layer()
 
@@ -1509,15 +1542,27 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
         ):
             raise HTTPException(status_code=403, detail="无权续传其他用户的 SSE 流。")
         run_id = req.run_id
+        eff_provider, eff_model = _resolve_effective_provider_model(req.provider, req.model)
+        safe_q = req.question
     else:
+        eff_provider, eff_model = _enforce_llm_budget(principal, req.model, provider=req.provider)
+        guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
+        if guard.blocked:
+            raise HTTPException(status_code=400, detail=guard.reason)
+        safe_q = guard.redacted_text
         run_id = f"run_{uuid.uuid4().hex[:12]}"
         redis_layer.register_sse_owner(run_id, tenant_id=principal.tenant_id, user_id=principal.user_id)
+    acl = principal.to_acl_context()
 
     slot_lock = threading.Lock()
     slot_held = False
+    cancel_token = None
     if not is_replay:
         _acquire_llm_slot_now()
         slot_held = True
+        cancel_token = get_cancel_registry().create(
+            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id
+        )
 
     def _release_slot() -> None:
         nonlocal slot_held
@@ -1529,9 +1574,13 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
     def _event_gen():
         nonlocal slot_held
         done_billed = False
+        started_llm = False
         cache_hit_flag = False
         streamed_chars = 0
         seen_model = eff_model
+        est_reserve = max(256, len(safe_q) // 3 + 128)
+        reserve_day: str | None = None
+        reserved_toks = 0
         try:
             if is_replay:
                 replayed = redis_layer.replay_sse_events(run_id, last_event_id=last_event_id)
@@ -1539,6 +1588,13 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                     yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
                 return
 
+            try:
+                reserve_day, reserved_toks = get_quota_manager().check_and_reserve_inflight(principal, est_reserve)
+            except QuotaExceededError as qerr:
+                yield _format_sse("error", {"event": "error", "code": 429, "message": str(qerr)})
+                return
+
+            started_llm = True
             for item in get_rag_v2_engine().query_stream(
                 safe_q,
                 top_k=req.top_k,
@@ -1551,6 +1607,8 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                 model=eff_model,
                 acl_context=acl,
             ):
+                if cancel_token is not None and cancel_token.is_cancelled():
+                    break
                 ev = item["event"]
                 item["run_id"] = run_id
                 if item.get("model"):
@@ -1591,7 +1649,9 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
             logger.exception("RAG v2 SSE stream failed (run_id=%s)", run_id)
             yield _format_sse("error", {"event": "error", "code": 500, "message": "流式检索生成异常，请稍后重试。"})
         finally:
-            if not done_billed and not cache_hit_flag and streamed_chars > 0:
+            if reserve_day is not None and reserved_toks > 0:
+                get_quota_manager().release_inflight(principal, reserved_toks, day=reserve_day)
+            if not done_billed and not cache_hit_flag and (started_llm or streamed_chars > 0):
                 try:
                     get_quota_manager().record_usage(
                         principal,
@@ -1601,6 +1661,8 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Fallback RAG SSE billing skipped: %s", exc)
+            if cancel_token is not None:
+                get_cancel_registry().release(run_id)
             _release_slot()
 
     return _ManagedStreamingResponse(
@@ -1626,6 +1688,8 @@ def replay_sse_stream(
 ) -> StreamingResponse:
     """SSE 断线重连补发端点：强制校验流归属权，严禁跨用户窃听 SSE 帧。"""
     principal = _resolve_principal(request)
+    if not (has_scope(principal, "chat") or has_scope(principal, "rag")):
+        raise HTTPException(status_code=403, detail="当前令牌缺少 chat 或 rag 作用域，无权续传 SSE 流。")
     _enforce_demo_rate_limit(request)
     redis_layer = get_redis_layer()
     if not redis_layer.verify_sse_owner(
@@ -1738,14 +1802,15 @@ def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisRepo
     if req.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
     if req.session_id:
-        _validate_session_ownership(req.session_id, principal)
+        _validate_session_ownership(req.session_id, principal, allow_admin=False)
     if req.thread_id:
+        # 严格禁止复用任意已存在 thread_id（防同租户审批掉包、终态工单回滚与跨租户存在性预言机）
         existing_ticket = get_trace_store().get_approval_ticket(req.thread_id)
-        if existing_ticket is not None and existing_ticket.get("tenant_id") != principal.tenant_id:
-            raise HTTPException(status_code=403, detail="无权复用其他租户的 thread_id。")
+        if existing_ticket is not None:
+            raise HTTPException(status_code=409, detail="该 thread_id 已存在或不可复用，请使用新的 thread_id 或留空由服务端自动生成。")
     acl = principal.to_acl_context()
     target_sid = req.session_id or f"diag_{principal.user_id}_{req.scenario_id}"
-    with _acquire_llm_slot():
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, 512):
         try:
             report = get_diagnosis_agent().diagnose(
                 req.scenario_id,
@@ -1826,16 +1891,6 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
     _enforce_demo_rate_limit(request)
     if req.require_approval and principal.role in ("guest", "viewer"):
         raise HTTPException(status_code=403, detail=f"角色 '{principal.role}' 无权创建写操作审批工单。")
-    eff_provider, eff_model = _enforce_llm_budget(principal, req.model, provider=req.provider)
-    if req.scenario_id not in SCENARIOS:
-        raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
-    if req.session_id:
-        _validate_session_ownership(req.session_id, principal)
-    if req.thread_id:
-        existing_ticket = get_trace_store().get_approval_ticket(req.thread_id)
-        if existing_ticket is not None and existing_ticket.get("tenant_id") != principal.tenant_id:
-            raise HTTPException(status_code=403, detail="无权复用其他租户的 thread_id。")
-    acl = principal.to_acl_context()
     last_event_id = request.headers.get("last-event-id", "").strip()
     redis_layer = get_redis_layer()
     target_sid = req.session_id or f"diag_{principal.user_id}_{req.scenario_id}"
@@ -1850,15 +1905,30 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
         ):
             raise HTTPException(status_code=403, detail="无权续传其他用户的 SSE 流。")
         run_id = req.run_id
+        eff_provider, eff_model = _resolve_effective_provider_model(req.provider, req.model)
     else:
+        eff_provider, eff_model = _enforce_llm_budget(principal, req.model, provider=req.provider)
+        if req.scenario_id not in SCENARIOS:
+            raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
+        if req.session_id:
+            _validate_session_ownership(req.session_id, principal, allow_admin=False)
+        if req.thread_id:
+            existing_ticket = get_trace_store().get_approval_ticket(req.thread_id)
+            if existing_ticket is not None:
+                raise HTTPException(status_code=409, detail="该 thread_id 已存在或不可复用，请使用新的 thread_id 或留空由服务端自动生成。")
         run_id = f"run_{uuid.uuid4().hex[:12]}"
         redis_layer.register_sse_owner(run_id, tenant_id=principal.tenant_id, user_id=principal.user_id)
+    acl = principal.to_acl_context()
 
     slot_lock = threading.Lock()
     slot_held = False
+    cancel_token = None
     if not is_replay:
         _acquire_llm_slot_now()
         slot_held = True
+        cancel_token = get_cancel_registry().create(
+            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id
+        )
 
     def _release_slot() -> None:
         nonlocal slot_held
@@ -1872,6 +1942,8 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
         done_billed = False
         started_agent = False
         streamed_chars = 0
+        reserve_day: str | None = None
+        reserved_toks = 0
         try:
             if is_replay:
                 replayed = redis_layer.replay_sse_events(run_id, last_event_id=last_event_id)
@@ -1879,6 +1951,13 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
                     yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
                 return
 
+            try:
+                reserve_day, reserved_toks = get_quota_manager().check_and_reserve_inflight(principal, 512)
+            except QuotaExceededError as qerr:
+                yield _format_sse("error", {"event": "error", "code": 429, "message": str(qerr)})
+                return
+
+            started_agent = True
             for item in get_diagnosis_agent().diagnose_stream(
                 req.scenario_id,
                 provider=eff_provider,
@@ -1889,7 +1968,8 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
                 acl_context=acl,
                 session_id=target_sid,
             ):
-                started_agent = True
+                if cancel_token is not None and cancel_token.is_cancelled():
+                    break
                 ev = item["event"]
                 item["run_id"] = run_id
                 if ev in ("token", "node", "step"):
@@ -1913,6 +1993,8 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
             logger.exception("Diagnosis SSE stream failed (run_id=%s)", run_id)
             yield _format_sse("error", {"event": "error", "code": 500, "message": "流式诊断执行异常，请稍后重试。"})
         finally:
+            if reserve_day is not None and reserved_toks > 0:
+                get_quota_manager().release_inflight(principal, reserved_toks, day=reserve_day)
             if not done_billed and started_agent:
                 try:
                     get_quota_manager().record_usage(
@@ -1923,6 +2005,8 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Fallback diagnosis SSE billing skipped: %s", exc)
+            if cancel_token is not None:
+                get_cancel_registry().release(run_id)
             _release_slot()
 
     return _ManagedStreamingResponse(
@@ -1953,9 +2037,9 @@ def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     safe_q = guard.redacted_text
-    _validate_session_ownership(req.session_id, principal)
+    _validate_session_ownership(req.session_id, principal, allow_admin=False)
     acl = principal.to_acl_context()
-    with _acquire_llm_slot():
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, max(256, len(safe_q) // 3 + 128)):
         try:
             res = get_diagnosis_agent().followup(
                 req.session_id,
@@ -2027,6 +2111,7 @@ def list_ops_incidents(request: Request, limit: int = 50) -> list[dict[str, Any]
 def get_ops_overview(request: Request) -> dict[str, Any]:
     """只读 Harness 全局可观测性聚合指标（无条件强制校验 admin 权限与 scope）。"""
     principal = _require_admin(request)
+    _enforce_demo_rate_limit(request)
     settings = get_settings()
     redis_layer = get_redis_layer()
     store = get_trace_store()
@@ -2187,9 +2272,13 @@ def auth_oidc_exchange(req: OidcExchangeRequest, request: Request, response: Res
 @app.post("/auth/logout")
 def auth_logout(request: Request, response: Response) -> dict[str, bool]:
     _enforce_demo_rate_limit(request)
+    auth_svc = get_auth_service()
     tok = _extract_bearer_token(request)
     if tok:
-        get_auth_service().revoke_jwt(tok)
+        auth_svc.revoke_jwt(tok)
+    cookie_tok = (request.cookies.get("boardops_token") or "").strip()
+    if cookie_tok and cookie_tok != tok:
+        auth_svc.revoke_jwt(cookie_tok)
     response.delete_cookie(
         "boardops_token",
         httponly=True,
@@ -2233,6 +2322,8 @@ def list_my_api_keys(request: Request) -> list[dict[str, Any]]:
     principal = _resolve_principal(request)
     if principal.role == "guest":
         raise HTTPException(status_code=403, detail="访客角色不允许管理 API Key。")
+    if principal.auth_method == "api_key" and not can_manage_iam(principal):
+        raise HTTPException(status_code=403, detail="禁止使用非 iam:write API Key 枚举密钥列表，请使用交互会话登录。")
     return get_trace_store().list_api_keys(tenant_id=principal.tenant_id, user_id=principal.user_id)
 
 
@@ -2255,6 +2346,7 @@ def create_my_api_key(req: ApiKeyCreateRequest, request: Request) -> dict[str, A
 @app.delete("/auth/api-keys/{key_id}")
 def revoke_my_api_key(key_id: str, request: Request) -> dict[str, Any]:
     principal = _resolve_principal(request)
+    _enforce_demo_rate_limit(request)
     if principal.auth_method == "api_key" and not can_manage_iam(principal):
         raise HTTPException(status_code=403, detail="禁止使用普通 API Key 吊销密钥，请使用交互会话或 iam:write 权限。")
     ok = get_auth_service().revoke_api_key(principal, key_id, allow_tenant_wide=can_manage_iam(principal))
@@ -2378,6 +2470,11 @@ class RuntimeMCPConnectRequest(BaseModel):
 @app.get("/plugins/mcp")
 def list_runtime_mcp(request: Request) -> list[dict[str, Any]]:
     principal = _resolve_principal(request)
+    pol = get_role_policy(principal.role)
+    if not (pol.allow_external_mcp_user or pol.allow_external_mcp_tenant) or not (
+        has_scope(principal, "tools:read") or has_scope(principal, "mcp:connect")
+    ):
+        return []
     return get_trace_store().list_runtime_mcp_servers(
         tenant_id=principal.tenant_id,
         user_id=principal.user_id,
@@ -2433,6 +2530,7 @@ def connect_runtime_mcp(req: RuntimeMCPConnectRequest, request: Request) -> dict
 @app.delete("/plugins/mcp/{server_id}")
 def delete_runtime_mcp(server_id: str, request: Request) -> dict[str, Any]:
     principal = _resolve_principal(request)
+    _enforce_demo_rate_limit(request)
     if not (has_scope(principal, "mcp:connect") or has_scope(principal, "tools:write") or can_manage_iam(principal)):
         raise HTTPException(status_code=403, detail="当前令牌缺少 mcp:connect 或 tools:write 作用域。")
     deleted = get_trace_store().delete_runtime_mcp_server(
@@ -2474,9 +2572,17 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
         enriched.append({**p, "permitted": permitted})
         if permitted:
             default_enabled.append(p["name"])
-    runtime_mcps = get_trace_store().list_runtime_mcp_servers(
-        tenant_id=principal.tenant_id,
-        user_id=principal.user_id,
+    pol = get_role_policy(principal.role)
+    can_view_mcp = (pol.allow_external_mcp_user or pol.allow_external_mcp_tenant) and (
+        has_scope(principal, "tools:read") or has_scope(principal, "mcp:connect")
+    )
+    runtime_mcps = (
+        get_trace_store().list_runtime_mcp_servers(
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+        )
+        if can_view_mcp
+        else []
     )
     return {
         "plugins": enriched,
@@ -2656,9 +2762,19 @@ def _resolve_principal_workspace_dir(
         raise HTTPException(status_code=400, detail="非法 session_id。")
     owner_uid = principal.user_id
     if clean_sid != "default":
-        resolved_owner = _validate_session_ownership(clean_sid, principal)
-        if resolved_owner:
-            owner_uid = resolved_owner
+        # 严格限制在当前租户 RLS 作用域内查询（绝不走跨租户 _system_lookup_connection，消除跨租户存在性预言机）
+        store = get_trace_store()
+        same_tenant_sess = store.get_chat_session(
+            clean_sid,
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role="platform_admin",
+        )
+        if same_tenant_sess is not None:
+            sess_owner = str(same_tenant_sess.get("owner_user_id") or "")
+            if sess_owner and sess_owner != principal.user_id and principal.role != "platform_admin":
+                raise HTTPException(status_code=404, detail="工作区会话不存在或无权访问。")
+            owner_uid = sess_owner or principal.user_id
     return resolve_jailed_workspace_root(
         base,
         tenant_id=principal.tenant_id,
@@ -2818,22 +2934,29 @@ def compact_chat_session(
     )
     if sess is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
-    with _acquire_llm_slot():
-        res = get_universal_loop().compact_session(
-            session_id,
-            provider=eff_provider,
-            model=eff_model,
-            tenant_id=principal.tenant_id,
-            owner_user_id=str(sess.get("owner_user_id") or principal.user_id),
-            role=principal.role,
-        )
-        get_quota_manager().record_usage(
-            principal,
-            model=eff_model,
-            input_tokens=200,
-            output_tokens=max(48, int(res.get("summary_chars", 0)) // 3),
-        )
-        return res
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, 384):
+        try:
+            res = get_universal_loop().compact_session(
+                session_id,
+                provider=eff_provider,
+                model=eff_model,
+                tenant_id=principal.tenant_id,
+                owner_user_id=str(sess.get("owner_user_id") or principal.user_id),
+                role=principal.role,
+            )
+            get_quota_manager().record_usage(
+                principal,
+                model=str(res.get("model") or eff_model),
+                input_tokens=int(res.get("input_tokens") or 200),
+                output_tokens=int(res.get("output_tokens") or max(48, int(res.get("summary_chars", 0)) // 3)),
+                cached_tokens=int(res.get("cached_tokens") or 0),
+            )
+            return res
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("Compact session failed (session_id=%s)", session_id)
+            raise HTTPException(status_code=502, detail="会话上下文压缩失败，请检查上游模型状态后重试。") from exc
 
 
 @app.post("/chat/runs/{run_id}/cancel")
@@ -2946,7 +3069,6 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
     principal = _resolve_principal(request)
     _require_scope(principal, "chat")
     _enforce_demo_rate_limit(request)
-    eff_provider, eff_model = _enforce_llm_budget(principal, req.model, provider=req.provider)
     acl = principal.to_acl_context()
     last_event_id = request.headers.get("last-event-id", "").strip()
     redis_layer = get_redis_layer()
@@ -2961,19 +3083,18 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
         ):
             raise HTTPException(status_code=403, detail="无权续传其他用户的 SSE 流。")
         run_id = req.run_id
+        eff_provider, eff_model = _resolve_effective_provider_model(req.provider, req.model)
+        permitted_plugins: list[str] = []
+        use_hw_fastpath = False
     else:
+        eff_provider, eff_model = _enforce_llm_budget(principal, req.model, provider=req.provider)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
         redis_layer.register_sse_owner(run_id, tenant_id=principal.tenant_id, user_id=principal.user_id)
-
-    # 若携带了 session_id，严格禁止跨用户写入他人会话（含 platform_admin，避免 PG RLS 冲突或跨属主孤儿消息）
-    if req.session_id:
-        _validate_session_ownership(req.session_id, principal, allow_admin=False)
-
-    reg = get_plugin_registry()
-    permitted_plugins = [
-        p.name for p in reg.resolve_enabled(req.enabled_plugins) if can_use_plugin(principal, p.name, p.access_mode)
-    ]
-    use_hw_fastpath = _should_use_hardware_fastpath(req, permitted_plugins)
+        # 若携带了 session_id，严格禁止跨用户写入他人会话（含 platform_admin，避免 PG RLS 冲突或跨属主孤儿消息）
+        if req.session_id:
+            _validate_session_ownership(req.session_id, principal, allow_admin=False)
+        permitted_plugins = _filter_permitted_plugins_with_mcp(principal, req.enabled_plugins)
+        use_hw_fastpath = _should_use_hardware_fastpath(req, permitted_plugins)
 
     slot_lock = threading.Lock()
     slot_held = False
@@ -2994,8 +3115,9 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
         hw_started = False
         hw_streamed_chars = 0
         seen_model = eff_model
-        est_reserve = max(256, len(req.message) // 3)
-        reserved = False
+        est_reserve = max(256, len(req.message) // 3 + 128)
+        reserve_day: str | None = None
+        reserved_toks = 0
         try:
             if is_replay:
                 replayed = redis_layer.replay_sse_events(run_id, last_event_id=last_event_id)
@@ -3003,15 +3125,14 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
                     yield _format_sse(frame["event"], frame["data"], event_id=frame["id"])
                 return
 
+            try:
+                reserve_day, reserved_toks = get_quota_manager().check_and_reserve_inflight(principal, est_reserve)
+            except QuotaExceededError as qerr:
+                err_ev = {"event": "error", "code": 429, "message": str(qerr)}
+                yield _format_sse("error", err_ev)
+                return
+
             if use_hw_fastpath:
-                try:
-                    get_quota_manager().check_pre_request(principal)
-                    get_quota_manager().reserve_inflight(principal, est_reserve)
-                    reserved = True
-                except QuotaExceededError as qerr:
-                    err_ev = {"event": "error", "code": 429, "message": str(qerr)}
-                    yield _format_sse("error", err_ev)
-                    return
                 hw_started = True
                 stream_iter = get_chat_orchestrator().stream_chat(
                     session_id=req.session_id,
@@ -3092,8 +3213,8 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
             logger.exception("Unified chat SSE stream failed (run_id=%s)", run_id)
             yield _format_sse("error", {"event": "error", "code": 500, "message": "流式对话执行异常，请稍后重试。"})
         finally:
-            if reserved:
-                get_quota_manager().release_inflight(principal, est_reserve)
+            if reserve_day is not None and reserved_toks > 0:
+                get_quota_manager().release_inflight(principal, reserved_toks, day=reserve_day)
             if use_hw_fastpath and not done_billed and (hw_started or hw_streamed_chars > 0):
                 try:
                     get_quota_manager().record_usage(
@@ -3264,7 +3385,7 @@ def analyze_multimodal_preset(req: MultimodalPresetRequest, request: Request) ->
             raise HTTPException(status_code=400, detail=guard.reason)
         safe_q = guard.redacted_text
     analyzer = MultimodalHardwareAnalyzer()
-    with _acquire_llm_slot():
+    with _acquire_llm_slot(), _reserve_llm_inflight(principal, 512):
         try:
             res, _ = analyzer.analyze_datasheet_preset(
                 req.preset_id,
@@ -3315,7 +3436,7 @@ async def analyze_multimodal_upload(
         raise HTTPException(status_code=400, detail="上传文件头魔数与声明图片格式不匹配，已拒绝解析。")
 
     def _run_analysis() -> MultimodalAnalysisResult:
-        with _acquire_llm_slot():
+        with _acquire_llm_slot(), _reserve_llm_inflight(principal, 512):
             res = MultimodalHardwareAnalyzer().analyze_image_bytes(
                 raw_bytes,
                 mime_type=mime,

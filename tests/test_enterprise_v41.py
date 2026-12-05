@@ -207,7 +207,17 @@ def test_dual_channel_audit_sink_microbatch_hmac_and_anti_storm_coalescing() -> 
         assert hdrs["X-BoardOps-Signature"] == sign_webhook_body(raw_bytes, secret)
 
 
-def test_mcp_private_host_allowlist_still_blocks_cloud_metadata() -> None:
+def test_mcp_private_host_allowlist_still_blocks_cloud_metadata(monkeypatch: Any) -> None:
+    import socket
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _fake_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "ext-mcp-demo":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.220.0.15", int(port or 8012)))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
     assert validate_external_url("http://ext-mcp-demo:8012/mcp", allowed_private_hosts={"ext-mcp-demo"})[0] is True
     assert validate_external_url("http://127.0.0.1:8010/mcp", allowed_private_hosts={"ext-mcp-demo"})[0] is False
     # 即使显式 allow_private=True 也绝不可放行云元数据地址

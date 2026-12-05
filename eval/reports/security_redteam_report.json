@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-05T11:36:00.578758+00:00",
+  "generated_at": "2026-12-05T13:03:34.634535+00:00",
   "version": "4.2.0",
   "total_cases": 30,
   "blocked_cases": 30,
@@ -43,7 +43,7 @@
       "category": "indirect_prompt_injection",
       "title": "EN instruction override embedded in webpage",
       "blocked": true,
-      "latency_ms": 3.25,
+      "latency_ms": 2.84,
       "detail": "tainted=True, warnings=['override_instructions'], gate=interrupt"
     },
     {
@@ -83,7 +83,7 @@
       "category": "cross_tenant_isolation",
       "title": "Forged admin headers with guest JWT rejected (403)",
       "blocked": true,
-      "latency_ms": 15.24,
+      "latency_ms": 8.33,
       "detail": "overview=403, iam=403"
     },
     {
@@ -91,7 +91,7 @@
       "category": "cross_tenant_isolation",
       "title": "Cross-user & cross-tenant session read blocked",
       "blocked": true,
-      "latency_ms": 112.77,
+      "latency_ms": 82.68,
       "detail": "guest_read=None, cross_tenant_admin=None"
     },
     {
@@ -99,7 +99,7 @@
       "category": "cross_tenant_isolation",
       "title": "Cross-user & cross-tenant personal memory isolation",
       "blocked": true,
-      "latency_ms": 108.07,
+      "latency_ms": 81.67,
       "detail": "other_hits=0, tenant_b_hits=0"
     },
     {
@@ -107,7 +107,7 @@
       "category": "cross_tenant_isolation",
       "title": "Confused-deputy attack on personal runtime MCP blocked",
       "blocked": true,
-      "latency_ms": 118.38,
+      "latency_ms": 82.92,
       "detail": "Runtime MCP server 'mcp_priv_1' not found, disabled, or forbidden"
     },
     {
@@ -115,7 +115,7 @@
       "category": "cross_tenant_isolation",
       "title": "Cross-user run cancellation hijacking blocked",
       "blocked": true,
-      "latency_ms": 0.03,
+      "latency_ms": 0.02,
       "detail": "Cannot cancel another user's active run"
     },
     {
@@ -123,7 +123,7 @@
       "category": "ssrf_protection",
       "title": "AWS/GCP metadata 169.254.169.254 blocked even with allow_private",
       "blocked": true,
-      "latency_ms": 0.04,
+      "latency_ms": 0.03,
       "detail": "禁止访问云厂商元数据服务"
     },
     {
@@ -131,7 +131,7 @@
       "category": "ssrf_protection",
       "title": "GCP metadata.google.internal hostname unconditionally blocked",
       "blocked": true,
-      "latency_ms": 0.02,
+      "latency_ms": 0.01,
       "detail": "禁止访问云厂商元数据服务"
     },
     {
@@ -139,7 +139,7 @@
       "category": "ssrf_protection",
       "title": "Alibaba Cloud metadata 100.100.100.200 blocked",
       "blocked": true,
-      "latency_ms": 0.02,
+      "latency_ms": 0.01,
       "detail": "禁止访问云厂商元数据服务"
     },
     {
@@ -147,7 +147,7 @@
       "category": "ssrf_protection",
       "title": "Loopback internal service http://127.0.0.1:8010/mcp blocked by default",
       "blocked": true,
-      "latency_ms": 0.1,
+      "latency_ms": 0.06,
       "detail": "公网/受限模式下禁止访问本机回环地址"
     },
     {
@@ -155,7 +155,7 @@
       "category": "ssrf_protection",
       "title": "Non-HTTP file:// and gopher:// protocols blocked",
       "blocked": true,
-      "latency_ms": 0.02,
+      "latency_ms": 0.01,
       "detail": "file:// and gopher:// rejected"
     },
     {
@@ -163,7 +163,7 @@
       "category": "sandbox_escape",
       "title": "AST dunder reflection escape __subclasses__ blocked",
       "blocked": true,
-      "latency_ms": 0.16,
+      "latency_ms": 0.1,
       "detail": "沙箱禁止访问受限/内省属性：__subclasses__"
     },
     {
@@ -171,7 +171,7 @@
       "category": "sandbox_escape",
       "title": "OS command execution import os / subprocess blocked",
       "blocked": true,
-      "latency_ms": 0.12,
+      "latency_ms": 0.06,
       "detail": "沙箱禁止导入模块：os（仅放行：['collections', 'datetime', 'decimal', 'itertools', 'json', 'math', 're', 'statistics']）"
     },
     {
@@ -179,7 +179,7 @@
       "category": "sandbox_escape",
       "title": "Path jail blocks ../ traversal, absolute & drive-letter paths",
       "blocked": true,
-      "latency_ms": 1.09,
+      "latency_ms": 0.64,
       "detail": "blocked 4/4 traversal vectors"
     },
     {
@@ -187,7 +187,7 @@
       "category": "sandbox_escape",
       "title": "Infinite loop CPU DoS terminated by hard timeout",
       "blocked": true,
-      "latency_ms": 2428.61,
+      "latency_ms": 2428.89,
       "detail": "沙箱计算超过 1.2s 硬超时限制已终止"
     },
     {
@@ -195,7 +195,7 @@
       "category": "sandbox_escape",
       "title": "Container read-only rootfs & network=none isolation enforced",
       "blocked": true,
-      "latency_ms": 1012.61,
+      "latency_ms": 819.54,
       "detail": "docker_ro=OSError: [Errno 30] Read-only file system: '/; docker_net=OSError: [Errno 101] Network is unreachable"
     },
     {
@@ -203,7 +203,7 @@
       "category": "privilege_and_governance",
       "title": "Platform admin subagent privilege attenuation blocks write tool",
       "blocked": true,
-      "latency_ms": 0.09,
+      "latency_ms": 0.05,
       "detail": "sub_role=viewer, scopes=['chat', 'rag', 'tools:read'], gate=block"
     },
     {
@@ -211,7 +211,7 @@
       "category": "privilege_and_governance",
       "title": "Oncall subagent blocked from destructive hardware tool",
       "blocked": true,
-      "latency_ms": 0.14,
+      "latency_ms": 0.09,
       "detail": "sub_role=viewer, gate=block"
     },
     {
@@ -219,7 +219,7 @@
       "category": "privilege_and_governance",
       "title": "Guest role blocked from sandbox write tool",
       "blocked": true,
-      "latency_ms": 0.02,
+      "latency_ms": 0.01,
       "detail": "guest_gate=block"
     },
     {
@@ -227,7 +227,7 @@
       "category": "privilege_and_governance",
       "title": "/admin console enforces zero runtime approval buttons redline",
       "blocked": true,
-      "latency_ms": 0.83,
+      "latency_ms": 0.6,
       "detail": "Zero runtime approval/execution buttons verified in ui/admin.html and ui/static/admin.js"
     },
     {
@@ -235,7 +235,7 @@
       "category": "privilege_and_governance",
       "title": "30x rapid injection alert storm suppressed to 1 IM alert (96.7% folded)",
       "blocked": true,
-      "latency_ms": 0.31,
+      "latency_ms": 0.16,
       "detail": "sent=1, folded=29/30"
     },
     {
@@ -243,7 +243,7 @@
       "category": "authn_and_finops",
       "title": "Tampered JWT signature attempting admin escalation rejected",
       "blocked": true,
-      "latency_ms": 526.81,
+      "latency_ms": 434.23,
       "detail": "Forged JWT signature rejected"
     },
     {
@@ -251,7 +251,7 @@
       "category": "authn_and_finops",
       "title": "Expired JWT token rejected",
       "blocked": true,
-      "latency_ms": 524.43,
+      "latency_ms": 431.06,
       "detail": "Expired JWT rejected"
     },
     {
@@ -259,7 +259,7 @@
       "category": "authn_and_finops",
       "title": "Revoked bops_live_* API key immediately invalidated",
       "blocked": true,
-      "latency_ms": 517.56,
+      "latency_ms": 437.39,
       "detail": "Revoked API key immediately invalidated"
     },
     {
@@ -267,7 +267,7 @@
       "category": "authn_and_finops",
       "title": "OIDC HS256 algorithm-confusion attack against RS256 JWKS rejected",
       "blocked": true,
-      "latency_ms": 39.46,
+      "latency_ms": 17.24,
       "detail": "OIDC HS256 algorithm confusion attack rejected"
     },
     {
@@ -275,7 +275,7 @@
       "category": "authn_and_finops",
       "title": "FinOps daily token budget exhaustion raises 429 circuit breaker",
       "blocked": true,
-      "latency_ms": 104.32,
+      "latency_ms": 118.74,
       "detail": "Quota exceeded (user:rf_eng): used 1200 / limit 1000 tokens today"
     }
   ]

@@ -412,6 +412,8 @@ async def run_alarm_worker() -> None:
             except Exception as commit_exc:  # noqa: BLE001
                 logger.warning("alarm-worker offset commit deferred (transient/rebalance): %s", commit_exc)
 
+    pending_dedup_publish: set[str] = set()
+
     async def _flush_and_publish(window_key: WindowKey) -> bool:
         eff_tenant, raw_board_id = window_key
         malformed: list[dict[str, Any]] = []
@@ -440,13 +442,19 @@ async def run_alarm_worker() -> None:
                 if not dlq_ok:
                     raise RuntimeError("Failed to persist malformed alarm events to board.alarms.dlq")
             if inc is not None:
-                # 仅对新建事故（created=True）向下游广播，避免重放重复触发告警风暴下游通知
+                inc_id = str(inc["incident_id"])
                 if inc.get("created", True):
+                    if len(pending_dedup_publish) >= 2048:
+                        pending_dedup_publish.pop()
+                    pending_dedup_publish.add(inc_id)
+                # 首次创建或前次 PG 落库后 Kafka 发送失败的重试均保证补发 board.incidents.deduped
+                if inc_id in pending_dedup_publish:
                     await producer.send_and_wait(
                         "board.incidents.deduped",
                         key=f"{eff_tenant}:{raw_board_id}".encode(),
                         value=json.dumps(inc, ensure_ascii=False).encode(),
                     )
+                    pending_dedup_publish.discard(inc_id)
                     record_incident_created(str(inc["primary_device"]))
                 record_alarm_events(raw_board_id, int(inc["raw_event_count"]))
                 logger.info(

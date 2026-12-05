@@ -855,38 +855,50 @@ class PostgresTraceStore:
         tenant_id: str = "default",
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
-            conn.execute(
-                """
-                INSERT INTO approval_tickets (
-                    thread_id, tenant_id, session_id, scenario_id, action_name, target_device, status,
-                    approver, approval_token, payload_json, result_json, created_at, updated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
-                ON CONFLICT(thread_id) DO UPDATE SET
-                    session_id = CASE WHEN approval_tickets.session_id = '' THEN EXCLUDED.session_id ELSE approval_tickets.session_id END,
-                    status = EXCLUDED.status,
-                    approver = COALESCE(EXCLUDED.approver, approval_tickets.approver),
-                    approval_token = COALESCE(EXCLUDED.approval_token, approval_tickets.approval_token),
-                    result_json = COALESCE(EXCLUDED.result_json, approval_tickets.result_json),
-                    updated_at = EXCLUDED.updated_at
-                WHERE approval_tickets.tenant_id = EXCLUDED.tenant_id
-                """,
-                (
-                    thread_id,
-                    tenant_id,
-                    str(payload.get("session_id") or ""),
-                    scenario_id,
-                    action_name,
-                    target_device,
-                    status,
-                    approver,
-                    approval_token,
-                    json.dumps(payload, ensure_ascii=False),
-                    json.dumps(result, ensure_ascii=False) if result is not None else None,
-                    now,
-                    now,
-                ),
-            )
+        from psycopg import errors as pg_errors
+
+        try:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO approval_tickets (
+                        thread_id, tenant_id, session_id, scenario_id, action_name, target_device, status,
+                        approver, approval_token, payload_json, result_json, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
+                    ON CONFLICT(thread_id) DO UPDATE SET
+                        session_id = CASE WHEN approval_tickets.session_id = '' THEN EXCLUDED.session_id ELSE approval_tickets.session_id END,
+                        status = EXCLUDED.status,
+                        approver = COALESCE(EXCLUDED.approver, approval_tickets.approver),
+                        approval_token = COALESCE(EXCLUDED.approval_token, approval_tickets.approval_token),
+                        result_json = COALESCE(EXCLUDED.result_json, approval_tickets.result_json),
+                        updated_at = EXCLUDED.updated_at
+                    WHERE approval_tickets.tenant_id = EXCLUDED.tenant_id
+                      AND approval_tickets.status IN ('PENDING', 'EXECUTING', 'REJECTING')
+                    """,
+                    (
+                        thread_id,
+                        tenant_id,
+                        str(payload.get("session_id") or ""),
+                        scenario_id,
+                        action_name,
+                        target_device,
+                        status,
+                        approver,
+                        approval_token,
+                        json.dumps(payload, ensure_ascii=False),
+                        json.dumps(result, ensure_ascii=False) if result is not None else None,
+                        now,
+                        now,
+                    ),
+                )
+                if not cur.rowcount:
+                    raise PermissionError(
+                        f"Approval ticket '{thread_id}' already finalized or belongs to another tenant."
+                    )
+        except (pg_errors.InsufficientPrivilege, pg_errors.UniqueViolation) as exc:
+            raise PermissionError(
+                f"Approval ticket '{thread_id}' conflict or cross-tenant access denied."
+            ) from exc
 
     def claim_approval_ticket(
         self,
@@ -1008,6 +1020,24 @@ class PostgresTraceStore:
                 (idempotency_key, tenant_id, action_name, thread_id, target_device, placeholder, lease_until, now, now_ts),
             ).fetchone()
         return row is not None
+
+    def release_idempotency_key(
+        self,
+        *,
+        idempotency_key: str,
+        tenant_id: str = "default",
+    ) -> bool:
+        """仅删除尚未完成的 __in_progress__ 占位幂等键，防止令牌验签失败导致该键永久卡死返回 409。"""
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM action_idempotency_keys
+                WHERE idempotency_key = %s AND tenant_id = %s
+                  AND COALESCE((result_json->>'__in_progress__')::boolean, false) = true
+                """,
+                (idempotency_key, tenant_id),
+            )
+            return bool(cur.rowcount and cur.rowcount > 0)
 
     def get_idempotency_result(
         self,
@@ -1408,41 +1438,48 @@ class PostgresTraceStore:
         role: str = "viewer",
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self.tenant_scoped_connection(tenant_id, owner_user_id, role) as conn:
-            conn.execute(
-                """
-                INSERT INTO chat_sessions (
-                    session_id, tenant_id, owner_user_id, title, enabled_plugins_json,
-                    model_provider, model_name, acl_json, summary_text, message_count, created_at, updated_at
-                ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, 0, %s, %s)
-                ON CONFLICT(session_id) DO UPDATE SET
-                    title = CASE WHEN chat_sessions.title = '新对话' AND EXCLUDED.title != '新对话'
-                                 THEN EXCLUDED.title ELSE chat_sessions.title END,
-                    enabled_plugins_json = EXCLUDED.enabled_plugins_json,
-                    model_provider = EXCLUDED.model_provider,
-                    model_name = EXCLUDED.model_name,
-                    acl_json = EXCLUDED.acl_json,
-                    summary_text = COALESCE(%s, chat_sessions.summary_text),
-                    updated_at = EXCLUDED.updated_at
-                WHERE chat_sessions.tenant_id = EXCLUDED.tenant_id
-                  AND (chat_sessions.owner_user_id = EXCLUDED.owner_user_id OR %s = 'platform_admin')
-                """,
-                (
-                    session_id,
-                    tenant_id,
-                    owner_user_id,
-                    title[:80],
-                    json.dumps(enabled_plugins, ensure_ascii=False),
-                    model_provider,
-                    model_name,
-                    json.dumps(acl or {}, ensure_ascii=False),
-                    summary_text or "",
-                    now,
-                    now,
-                    summary_text,
-                    role,
-                ),
-            )
+        from psycopg import errors as pg_errors
+
+        try:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id, role) as conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO chat_sessions (
+                        session_id, tenant_id, owner_user_id, title, enabled_plugins_json,
+                        model_provider, model_name, acl_json, summary_text, message_count, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, 0, %s, %s)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        title = CASE WHEN chat_sessions.title = '新对话' AND EXCLUDED.title != '新对话'
+                                     THEN EXCLUDED.title ELSE chat_sessions.title END,
+                        enabled_plugins_json = EXCLUDED.enabled_plugins_json,
+                        model_provider = EXCLUDED.model_provider,
+                        model_name = EXCLUDED.model_name,
+                        acl_json = EXCLUDED.acl_json,
+                        summary_text = COALESCE(%s, chat_sessions.summary_text),
+                        updated_at = EXCLUDED.updated_at
+                    WHERE chat_sessions.tenant_id = EXCLUDED.tenant_id
+                      AND (chat_sessions.owner_user_id = EXCLUDED.owner_user_id OR %s = 'platform_admin')
+                    """,
+                    (
+                        session_id,
+                        tenant_id,
+                        owner_user_id,
+                        title[:80],
+                        json.dumps(enabled_plugins, ensure_ascii=False),
+                        model_provider,
+                        model_name,
+                        json.dumps(acl or {}, ensure_ascii=False),
+                        summary_text or "",
+                        now,
+                        now,
+                        summary_text,
+                        role,
+                    ),
+                )
+                if not cur.rowcount:
+                    raise PermissionError(f"Chat session '{session_id}' belongs to another user or tenant.")
+        except (pg_errors.InsufficientPrivilege, pg_errors.UniqueViolation) as exc:
+            raise PermissionError(f"Chat session '{session_id}' conflict or access denied.") from exc
         return (
             self.get_chat_session(session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role)
             or {"session_id": session_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id, "title": title}
@@ -1632,8 +1669,8 @@ class PostgresTraceStore:
                 ),
             ).fetchone()
             conn.execute(
-                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = %s WHERE session_id = %s AND tenant_id = %s",
-                (now, session_id, tenant_id),
+                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = %s WHERE session_id = %s AND tenant_id = %s AND owner_user_id = %s",
+                (now, session_id, tenant_id, owner_user_id),
             )
             return int(row["id"]) if row else 0
 
@@ -1944,6 +1981,14 @@ class PostgresTraceStore:
             return u
         vals.extend([user_id, tenant_id])
         with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            if (role is not None and role != "platform_admin") or is_active is False:
+                admin_rows = conn.execute(
+                    "SELECT user_id FROM users WHERE tenant_id = %s AND role = 'platform_admin' AND is_active = TRUE FOR UPDATE",
+                    (tenant_id,),
+                ).fetchall()
+                admin_ids = {str(r["user_id"]) for r in admin_rows}
+                if user_id in admin_ids and len(admin_ids - {user_id}) == 0:
+                    raise PermissionError("租户至少需保留一位启用状态的平台管理员。")
             cur = conn.execute(
                 f"UPDATE users SET {', '.join(sets)} WHERE user_id = %s AND tenant_id = %s",
                 tuple(vals),
@@ -2467,39 +2512,46 @@ class PostgresTraceStore:
         enabled: bool = True,
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
-            conn.execute(
-                """
-                INSERT INTO runtime_mcp_servers (
-                    server_id, name, url, transport, owner_scope, tenant_id, owner_user_id,
-                    default_risk_level, encrypted_headers, enabled, created_at, updated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT(server_id) DO UPDATE SET
-                    name = EXCLUDED.name,
-                    url = EXCLUDED.url,
-                    default_risk_level = EXCLUDED.default_risk_level,
-                    encrypted_headers = CASE WHEN EXCLUDED.encrypted_headers != ''
-                                             THEN EXCLUDED.encrypted_headers ELSE runtime_mcp_servers.encrypted_headers END,
-                    enabled = EXCLUDED.enabled,
-                    updated_at = EXCLUDED.updated_at
-                WHERE runtime_mcp_servers.tenant_id = EXCLUDED.tenant_id
-                  AND runtime_mcp_servers.owner_user_id = EXCLUDED.owner_user_id
-                """,
-                (
-                    server_id,
-                    name,
-                    url,
-                    transport,
-                    owner_scope,
-                    tenant_id,
-                    owner_user_id,
-                    default_risk_level,
-                    encrypted_headers,
-                    bool(enabled),
-                    now,
-                    now,
-                ),
-            )
+        from psycopg import errors as pg_errors
+
+        try:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO runtime_mcp_servers (
+                        server_id, name, url, transport, owner_scope, tenant_id, owner_user_id,
+                        default_risk_level, encrypted_headers, enabled, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT(server_id) DO UPDATE SET
+                        name = EXCLUDED.name,
+                        url = EXCLUDED.url,
+                        default_risk_level = EXCLUDED.default_risk_level,
+                        encrypted_headers = CASE WHEN EXCLUDED.encrypted_headers != ''
+                                                 THEN EXCLUDED.encrypted_headers ELSE runtime_mcp_servers.encrypted_headers END,
+                        enabled = EXCLUDED.enabled,
+                        updated_at = EXCLUDED.updated_at
+                    WHERE runtime_mcp_servers.tenant_id = EXCLUDED.tenant_id
+                      AND runtime_mcp_servers.owner_user_id = EXCLUDED.owner_user_id
+                    """,
+                    (
+                        server_id,
+                        name,
+                        url,
+                        transport,
+                        owner_scope,
+                        tenant_id,
+                        owner_user_id,
+                        default_risk_level,
+                        encrypted_headers,
+                        bool(enabled),
+                        now,
+                        now,
+                    ),
+                )
+                if not cur.rowcount:
+                    raise PermissionError(f"Runtime MCP server '{server_id}' belongs to another owner or tenant.")
+        except (pg_errors.InsufficientPrivilege, pg_errors.UniqueViolation) as exc:
+            raise PermissionError(f"Runtime MCP server '{server_id}' conflict or access denied.") from exc
         row = self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
         row.pop("encrypted_headers", None)
         return row
@@ -2648,7 +2700,7 @@ class PostgresTraceStore:
         return {"feedback_id": fid, "rating": clamped, "created_at": now}
 
     def get_feedback_summary(self, tenant_id: str | None = None) -> dict[str, Any]:
-        if tenant_id:
+        if tenant_id is not None:
             with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
                     "SELECT rating FROM message_feedback WHERE tenant_id = %s",
@@ -2668,7 +2720,7 @@ class PostgresTraceStore:
         }
 
     def list_message_feedback(self, *, limit: int = 200, tenant_id: str | None = None) -> list[dict[str, Any]]:
-        if tenant_id:
+        if tenant_id is not None:
             with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
                     "SELECT * FROM message_feedback WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",

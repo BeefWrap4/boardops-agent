@@ -42,11 +42,18 @@ def _extract_embedded_ipv4_candidates(ip_obj: ipaddress.IPv4Address | ipaddress.
     if ip_obj in _NAT64_WELL_KNOWN:
         out.append(ipaddress.IPv4Address(val & 0xFFFFFFFF))
     elif ip_obj in _NAT64_LOCAL:
-        # RFC 6052 / RFC 8215 多种前缀长度（/32, /40, /48, /56, /64, /96）内嵌入的 IPv4 均覆盖低 32 位及中间位
+        # RFC 6052 §2.2 / RFC 8215：精确覆盖 /32, /40, /48, /56, /64, /96（含字节 8 保留 u-octet 跳过布局）
         packed = ip_obj.packed
-        out.append(ipaddress.IPv4Address(packed[12:16]))
-        out.append(ipaddress.IPv4Address(packed[6:10]))
-        out.append(ipaddress.IPv4Address(packed[4:8]))
+        out.extend(
+            [
+                ipaddress.IPv4Address(packed[12:16]),  # /96
+                ipaddress.IPv4Address(packed[9:13]),  # /64
+                ipaddress.IPv4Address(packed[7:8] + packed[9:12]),  # /56
+                ipaddress.IPv4Address(packed[6:8] + packed[9:11]),  # /48
+                ipaddress.IPv4Address(packed[5:8] + packed[9:10]),  # /40
+                ipaddress.IPv4Address(packed[4:8]),  # /32
+            ]
+        )
     return out
 
 
@@ -148,8 +155,6 @@ def validate_and_resolve_all_ips(
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except OSError as exc:
-        if explicitly_allowed:
-            return True, "ok", []
         return False, f"域名解析失败：{exc}", []
 
     if not infos:
@@ -260,8 +265,8 @@ def build_pinned_httpx_client(
     follow_redirects: bool = False,
 ) -> httpx.Client:
     """构建 DNS 钉扎的同步 httpx.Client（始终 trust_env=False 禁用代理环境变量旁路）；无法注入钉扎层时 Fail-Closed。"""
-    if not pinned_ip:
-        return httpx.Client(timeout=timeout, follow_redirects=follow_redirects, trust_env=False)
+    if not pinned_ip or (isinstance(pinned_ip, list) and not [x for x in pinned_ip if x]):
+        raise ValueError("Refusing to build unpinned HTTP client without validated pinned_ip")
     parsed = urlparse(url.strip())
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     transport = httpx.HTTPTransport()

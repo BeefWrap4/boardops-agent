@@ -105,8 +105,13 @@ class UniversalAgentLoop:
             }
         raw_blob = "\n".join(f"[{t.role.upper()}] {t.content[:400]}" for t in history)
         summary = ""
+        in_tok = 0
+        out_tok = 0
+        cached_tok = 0
+        used_model = model or ""
         try:
             active_provider, active_model = self._resolve_provider_model(provider, model)
+            used_model = active_model
             resp = self.llm.generate(
                 f"请将以下多轮对话浓缩为 250 字以内的结构化上下文锚点（完整保留关键实体、参数、文件路径、结论与待办动作）：\n\n{raw_blob}",
                 system_instruction="你是精准的技术会话摘要器，只保留客观事实锚点。",
@@ -117,21 +122,30 @@ class UniversalAgentLoop:
                 disable_thinking=True,
             )
             summary = resp.text.strip()
+            in_tok = int(resp.input_tokens or max(64, len(raw_blob) // 3))
+            out_tok = int(resp.output_tokens or max(32, len(summary) // 3))
+            cached_tok = int(resp.cached_tokens or 0)
+            used_model = str(resp.model or active_model)
         except Exception:  # noqa: BLE001
             summary = " | ".join(f"{t.role}: {t.content[:120]}" for t in history[-4:])[:600]
-        return self.store.compact_chat_session(
+        comp_res = self.store.compact_chat_session(
             session_id,
             summary,
             tenant_id=tenant_id,
             owner_user_id=owner_user_id,
         )
+        comp_res["input_tokens"] = in_tok
+        comp_res["output_tokens"] = out_tok
+        comp_res["cached_tokens"] = cached_tok
+        comp_res["model"] = used_model
+        return comp_res
 
     def _filter_permitted_plugins(
         self,
         principal: Principal,
         requested_plugins: list[str] | None,
     ) -> tuple[list[str], dict[str, str]]:
-        """按五维 RBAC 过滤当前主体有权启用的插件集合。"""
+        """按五维 RBAC 过滤当前主体有权启用的插件集合，并保留受权外部 MCP 白名单（`mcp-*`/`mcp_*`）。"""
         specs = self.registry.resolve_enabled(requested_plugins)
         allowed_names: list[str] = []
         access_modes: dict[str, str] = {}
@@ -139,6 +153,11 @@ class UniversalAgentLoop:
             access_modes[sp.name] = sp.access_mode
             if can_use_plugin(principal, sp.name, sp.access_mode):
                 allowed_names.append(sp.name)
+        if requested_plugins:
+            for raw_ep in requested_plugins:
+                ep = str(raw_ep or "").strip()
+                if ep.startswith(("mcp-", "mcp_")) and ep not in allowed_names and can_use_plugin(principal, ep, "read-only"):
+                    allowed_names.append(ep)
         return sorted(allowed_names), access_modes
 
     def _run_isolated_subagent(
@@ -435,6 +454,12 @@ class UniversalAgentLoop:
                     owner_user_id=principal.user_id,
                     role=principal.role,
                 )
+                usage_acc["in"] += int(comp.get("input_tokens") or 0)
+                usage_acc["out"] += int(comp.get("output_tokens") or 0)
+                usage_acc["cached"] += int(comp.get("cached_tokens") or 0)
+                if comp.get("model"):
+                    usage_acc["model"] = str(comp["model"])
+                quota_after = self._flush_unbilled_usage(principal, usage_acc) or self.quota.get_principal_quota_snapshot(principal)
                 ans = (
                     f"已完成会话上下文压缩（清理 `{comp['compacted_turns_removed']}` 条历史轮次，"
                     f"生成 `{comp['summary_chars']}` 字符精炼锚点）：\n\n> {comp['summary_text']}"
@@ -463,7 +488,13 @@ class UniversalAgentLoop:
                 )
                 yield {"event": "token", "delta": ans}
                 yield {"event": "context_telemetry", "telemetry": ctx_tel}
-                yield {"event": "done", "session_id": sid, "answer": ans, "context_telemetry": ctx_tel}
+                yield {
+                    "event": "done",
+                    "session_id": sid,
+                    "answer": ans,
+                    "quota": quota_after,
+                    "context_telemetry": ctx_tel,
+                }
                 return
 
             # 5. 解析显式 `/use <plugin>` 或插件自带 `/cmd`
@@ -611,6 +642,7 @@ class UniversalAgentLoop:
             enabled_plugins=set(active_plugins),
             plugin_access_modes=access_modes,
             store=self.store,
+            pinned_plugin=pinned_plugin,
         )
         if pinned_plugin:
             visible_tools = [t for t in visible_tools if t.plugin in ("builtin", pinned_plugin)]
@@ -631,7 +663,9 @@ class UniversalAgentLoop:
         active_model_used = model
         active_provider_used = provider
         completed_naturally = False
-        subagent_usage_records: list[tuple[int, int, int]] = []
+        was_cancelled = False
+        subagent_usage_records: list[tuple[int, int, int, int]] = []
+        latest_plan_steps: list[dict[str, Any]] = []
 
         def _mark_tainted() -> None:
             nonlocal tainted_by_external, taint_persisted
@@ -652,8 +686,19 @@ class UniversalAgentLoop:
         max_steps = max(1, self.settings.agent_max_steps)
         for _step_idx in range(max_steps):
             if cancel_token.is_cancelled():
+                was_cancelled = True
                 completed_naturally = True
+                cancel_note = "\n\n*[已由用户中止生成]*"
+                final_parts.append(cancel_note)
+                yield {"event": "token", "delta": cancel_note}
                 break
+
+            yield {
+                "event": "status",
+                "phase": "thinking",
+                "label": "正在汇总证据并生成最终回答…" if _step_idx > 0 else "正在分析任务并规划工具调用…",
+                "round": _step_idx + 1,
+            }
 
             immediate_tools, deferred_tools = self.tool_hub.select_prompt_tools(
                 visible_tools,
@@ -699,6 +744,7 @@ class UniversalAgentLoop:
                     usage_acc["model"] = active_model_used
 
             if cancelled_mid or cancel_token.is_cancelled():
+                was_cancelled = True
                 final_parts.extend(step_tokens)
                 final_parts.append("\n\n*[已由用户中止生成]*")
                 yield {"event": "token", "delta": "\n\n*[已由用户中止生成]*"}
@@ -785,7 +831,7 @@ class UniversalAgentLoop:
                 with state_lock:
                     _buf.append(ev_obj)
 
-            # 并发执行所有已放行的只读工具（独立 deadline + 非阻塞 shutdown，杜绝卡死线程拖垮退出）
+            # 并发执行所有已放行的只读工具（独立 deadline + 非阻塞 shutdown + 按调用顺序汇总事件，杜绝乱序竞态）
             def _invoke_one(
                 pair: tuple[ToolCallChunk, ToolDescriptor],
                 *,
@@ -793,13 +839,14 @@ class UniversalAgentLoop:
                 _prov: ProviderName = active_provider_used,
                 _mod: str = active_model_used,
                 _tainted: bool = tainted_by_external,
-            ) -> tuple[ToolCallChunk, ToolDescriptor, Any, float, str | None]:
+            ) -> tuple[ToolCallChunk, ToolDescriptor, Any, float, str | None, list[dict[str, Any]]]:
                 c, d = pair
+                local_events: list[dict[str, Any]] = []
                 t_c = time.perf_counter()
                 if d.plugin != "builtin":
                     record_plugin_execution(d.plugin, d.short_name)
                 if cancel_token.is_cancelled():
-                    return c, d, {"cancelled": True}, 0.0, "cancelled"
+                    return c, d, {"cancelled": True}, 0.0, "cancelled", local_events
                 try:
                     def _tracked_subagent(**kw: Any) -> dict[str, Any]:
                         sub_out = self._run_isolated_subagent(
@@ -836,15 +883,24 @@ class UniversalAgentLoop:
                         "state_lock": state_lock,
                         "extra_payload": extra_payload,
                         "tainted_by_external": _tainted,
-                        "emit_event": _safe_emit_event,
+                        "emit_event": local_events.append,
                         "subagent_runner": _tracked_subagent,
                     }
                     res = self.tool_hub.invoke(d, c.arguments, ctx_obj)
-                    return c, d, res, round((time.perf_counter() - t_c) * 1000.0, 2), None
+                    return c, d, res, round((time.perf_counter() - t_c) * 1000.0, 2), None, local_events
                 except Exception as exc:  # noqa: BLE001
-                    return c, d, {"error": str(exc)}, round((time.perf_counter() - t_c) * 1000.0, 2), str(exc)
+                    return c, d, {"error": str(exc)}, round((time.perf_counter() - t_c) * 1000.0, 2), str(exc), local_events
 
             if runnable_calls:
+                tool_names = [d.short_name for _, d in runnable_calls]
+                label_tools = ", ".join(tool_names[:3]) + ("…" if len(tool_names) > 3 else "")
+                yield {
+                    "event": "status",
+                    "phase": "tool",
+                    "label": f"正在执行工具：{label_tools}",
+                    "tools": tool_names,
+                    "round": _step_idx + 1,
+                }
                 pool = ThreadPoolExecutor(max_workers=min(4, len(runnable_calls)))
                 try:
                     futs = [(pair, pool.submit(_invoke_one, pair)) for pair in runnable_calls]
@@ -855,12 +911,15 @@ class UniversalAgentLoop:
                         try:
                             executed.append(fut.result(timeout=remaining))
                         except TimeoutError:
-                            executed.append((c_item, d_item, {"error": "工具执行超过 30s 超时已终止"}, 30000.0, "timeout"))
+                            executed.append((c_item, d_item, {"error": "工具执行超过 30s 超时已终止"}, 30000.0, "timeout", []))
                 finally:
                     pool.shutdown(wait=False, cancel_futures=True)
             else:
                 executed = []
 
+            flushed_events: list[dict[str, Any]] = []
+            for _c_ev, _d_ev, _r_ev, _l_ev, _e_ev, call_evs in executed:
+                flushed_events.extend(call_evs)
             with state_lock:
                 if subagent_usage_records:
                     for s_in, s_out, s_cached, s_tc in subagent_usage_records:
@@ -872,12 +931,16 @@ class UniversalAgentLoop:
                     usage_acc["out"] = total_out_toks
                     usage_acc["cached"] = total_cached_toks
                     subagent_usage_records.clear()
-                flushed_events = list(pending_events_buffer)
-                pending_events_buffer.clear()
+                if pending_events_buffer:
+                    flushed_events.extend(pending_events_buffer)
+                    pending_events_buffer.clear()
 
+            for _fev in flushed_events:
+                if _fev.get("event") == "plan_update" and isinstance(_fev.get("steps"), list):
+                    latest_plan_steps = list(_fev["steps"])
             yield from flushed_events
 
-            for call, desc, raw_res, lat_ms, err_msg in executed:
+            for call, desc, raw_res, lat_ms, err_msg, _call_evs in executed:
                 step_item = {
                     "plugin": desc.plugin,
                     "tool": desc.short_name,
@@ -1035,6 +1098,8 @@ class UniversalAgentLoop:
                 )
                 if steps_log:
                     ui_blocks.insert(0, {"type": "steps", "items": steps_log})
+                if latest_plan_steps:
+                    ui_blocks.insert(0, {"type": "plan", "steps": latest_plan_steps})
                 ui_blocks.append({"type": "approval_card", "status": "pending", **approval_payload})
                 pause_msg_id = self.store.append_chat_message(
                     session_id,
@@ -1075,11 +1140,11 @@ class UniversalAgentLoop:
                 return
 
         # 8. 终态收尾：FinOps 记账、持久化消息、上下文遥测
-        if not completed_naturally and not final_parts:
-            final_parts.append(
-                f"⚠️ 已达到单轮最大推理步数上限（{max_steps} 步），执行已提前终止；请缩小任务范围后继续。"
-            )
-        answer = "".join(final_parts).strip() or "已完成处理。"
+        if not completed_naturally and not was_cancelled and not final_parts:
+            cap_msg = f"⚠️ 已达到单轮最大推理步数上限（{max_steps} 步），执行已提前终止；请缩小任务范围后继续。"
+            final_parts.append(cap_msg)
+            yield {"event": "token", "delta": cap_msg}
+        answer = "".join(final_parts).strip() or ("*[已由用户中止生成]*" if was_cancelled else "已完成处理。")
         if all_citations:
             post_cite = self.hooks.run_post_rag_citations(answer, all_citations, active_plugins)
             yield {"event": "hook", **post_cite.model_dump()}
@@ -1107,6 +1172,8 @@ class UniversalAgentLoop:
 
         if steps_log:
             ui_blocks.insert(0, {"type": "steps", "items": steps_log})
+        if latest_plan_steps:
+            ui_blocks.insert(0, {"type": "plan", "steps": latest_plan_steps})
         if all_citations:
             ui_blocks.append({"type": "citations", "items": all_citations})
 
@@ -1155,6 +1222,7 @@ class UniversalAgentLoop:
             "input_tokens": total_in_toks,
             "output_tokens": total_out_toks,
             "cached_tokens": total_cached_toks,
+            "cancelled": was_cancelled,
             "quota": quota_after,
             "answer": answer,
             "citations": all_citations,
@@ -1413,11 +1481,33 @@ class UniversalAgentLoop:
                 owner_user_id=ckpt["owner_user_id"],
                 role=principal.role,
             )
-        safe_result_obj: Any = (
-            {"redacted_preview": post.safe_content[:2000], "tainted": True}
-            if post.tainted
-            else (tool_res if isinstance(tool_res, dict) else {"value": tool_res})
+        has_redactions = any(
+            bool(ev.details.get("redacted_tags")) for ev in post.hook_events if isinstance(ev.details, dict)
         )
+
+        def _sanitize_leaves(obj: Any, *, depth: int = 0) -> Any:
+            from boardops.ops.guardrails import redact_sensitive_info
+
+            if depth > 6:
+                return "[truncated]"
+            if isinstance(obj, str):
+                redacted, _ = redact_sensitive_info(obj[:4000])
+                return redacted
+            if isinstance(obj, dict):
+                return {str(k): _sanitize_leaves(v, depth=depth + 1) for k, v in list(obj.items())[:64]}
+            if isinstance(obj, list):
+                return [_sanitize_leaves(v, depth=depth + 1) for v in obj[:64]]
+            return obj
+
+        if post.tainted:
+            safe_result_obj: Any = {"redacted_preview": post.safe_content[:2000], "tainted": True}
+        elif post.truncated or has_redactions:
+            base_obj = tool_res if isinstance(tool_res, dict) else {"value": tool_res}
+            safe_result_obj = _sanitize_leaves(base_obj)
+            if isinstance(safe_result_obj, dict):
+                safe_result_obj["_sanitized"] = True
+        else:
+            safe_result_obj = tool_res if isinstance(tool_res, dict) else {"value": tool_res}
 
         exec_failed = isinstance(tool_res, dict) and (
             tool_res.get("ok") is False

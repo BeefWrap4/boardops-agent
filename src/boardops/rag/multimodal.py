@@ -152,7 +152,8 @@ class MultimodalHardwareAnalyzer:
         """分析硬件图表或示波器截图，输出结构化中文解读（强制 10 MiB 上限、魔数校验并严守本地数据驻留策略）。"""
         if len(image_bytes) > 10 * 1024 * 1024:
             raise ValueError("上传图片大小超过 10 MiB 安全上限，已拒绝解析。")
-        validate_image_magic_bytes(image_bytes, mime_type)
+        if not validate_image_magic_bytes(image_bytes, mime_type):
+            raise ValueError(f"上传图片二进制魔数与声明 MIME 类型 '{mime_type}' 不匹配，已拒绝解析。")
         if provider is not None:
             active_provider: ProviderName = provider
         elif self.settings.gemini_api_key and (

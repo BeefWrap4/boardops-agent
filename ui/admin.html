@@ -112,7 +112,7 @@
       </div>
 
       <div class="card p-4">
-        <div class="text-[11px] font-medium text-slate-500">13 容器内存与 PG RLS</div>
+        <div class="text-[11px] font-medium text-slate-500">14 容器内存与 PG RLS</div>
         <div id="kpi-ram" class="text-2xl font-bold text-blue-600 font-mono mt-1">1.54 GiB</div>
         <div id="kpi-ram-sub" class="text-[11px] text-slate-500 font-mono mt-1">PG RLS · Fail-Open 20/20</div>
       </div>
@@ -162,7 +162,7 @@
       <div class="card p-4">
         <div class="flex items-center justify-between mb-3">
           <div>
-            <h2 class="text-sm font-semibold text-slate-900">v3.0/v4.3 分布式 13 容器全栈常驻内存分布（MiB）</h2>
+            <h2 class="text-sm font-semibold text-slate-900">v3.0/v4.3 分布式 14 容器全栈常驻内存分布（MiB）</h2>
             <p class="text-xs text-slate-500">总占用仅 1,574.7 MiB (1.54 GiB) · 含 PG16(RLS) / Redis8 / Qdrant / Kafka3.9 / MCP / Jaeger / Grafana</p>
           </div>
           <span class="px-2 py-0.5 text-[11px] font-mono bg-violet-50 text-violet-700 border border-violet-200 rounded shrink-0 whitespace-nowrap ml-2">8/8 Chaos PASS</span>
@@ -216,18 +216,18 @@
     <!-- ==================== ROW 3: 5 大只读审计视图 + 第 6 Tab 静态 IAM 治理（仅 platform_admin） ==================== -->
     <section class="card overflow-hidden">
       <div class="border-b border-slate-200 px-4 pt-3 flex items-center justify-between gap-3 flex-wrap bg-slate-50/70">
-        <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold" id="audit-tabs">
-          <button type="button" data-tab="traces" class="audit-tab px-3 py-2.5 border-b-2 border-blue-600 text-blue-700">🧾 请求 Trace 审计</button>
-          <button type="button" data-tab="plugins" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🧩 插件、MCP 与配额</button>
-          <button type="button" data-tab="approvals" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🛡️ 审批历史只读审计</button>
-          <button type="button" data-tab="incidents" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">⚡ Kafka 告警事故流</button>
-          <button type="button" data-tab="ingests" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">📦 Outbox / DLQ</button>
-          <button id="tab-btn-iam" type="button" data-tab="iam" class="hidden audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">👤 用户与 RBAC（静态 IAM）</button>
+        <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold" id="audit-tabs" role="tablist" aria-label="审计与治理视图">
+          <button type="button" role="tab" aria-selected="true" aria-controls="tab-traces" tabindex="0" data-tab="traces" class="audit-tab px-3 py-2.5 border-b-2 border-blue-600 text-blue-700">🧾 请求 Trace 审计</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-plugins" tabindex="-1" data-tab="plugins" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🧩 插件、MCP 与配额</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-approvals" tabindex="-1" data-tab="approvals" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🛡️ 审批历史只读审计</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-incidents" tabindex="-1" data-tab="incidents" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">⚡ Kafka 告警事故流</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-ingests" tabindex="-1" data-tab="ingests" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">📦 Outbox / DLQ</button>
+          <button id="tab-btn-iam" type="button" role="tab" aria-selected="false" aria-controls="tab-iam" tabindex="-1" data-tab="iam" class="hidden audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">👤 用户与 RBAC（静态 IAM）</button>
         </div>
         <span class="text-[11px] font-mono text-slate-400 pb-2">只读观测视图 · 严禁后台代审批</span>
       </div>
 
-      <div id="tab-traces" class="audit-panel p-4">
+      <div id="tab-traces" role="tabpanel" class="audit-panel p-4">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
@@ -253,7 +253,7 @@
         </div>
       </div>
 
-      <div id="tab-plugins" class="audit-panel hidden p-4 space-y-4">
+      <div id="tab-plugins" role="tabpanel" class="audit-panel hidden p-4 space-y-4">
         <div id="admin-plugins-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -267,7 +267,7 @@
         </div>
       </div>
 
-      <div id="tab-approvals" class="audit-panel hidden p-4 space-y-3">
+      <div id="tab-approvals" role="tabpanel" class="audit-panel hidden p-4 space-y-3">
         <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
           🔒 <strong>严格只读审计记录</strong>：合并展示 LangGraph 硬件审批单与 v4.3 跨插件通用工具检查点；审批权 100% 归属前台对话流内已验签使用者本人，后台绝不提供代审批或写回按钮。
         </div>
@@ -289,7 +289,7 @@
         </div>
       </div>
 
-      <div id="tab-incidents" class="audit-panel hidden p-4">
+      <div id="tab-incidents" role="tabpanel" class="audit-panel hidden p-4">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
@@ -307,7 +307,7 @@
         </div>
       </div>
 
-      <div id="tab-ingests" class="audit-panel hidden p-4">
+      <div id="tab-ingests" role="tabpanel" class="audit-panel hidden p-4">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
@@ -325,7 +325,7 @@
         </div>
       </div>
 
-      <div id="tab-iam" class="audit-panel hidden p-4 space-y-5">
+      <div id="tab-iam" role="tabpanel" class="audit-panel hidden p-4 space-y-5">
         <div class="p-2.5 rounded-lg bg-violet-50 border border-violet-200 text-xs text-violet-900">
           👑 <strong>静态 IAM 治理区（仅 <code>platform_admin</code> 可见）</strong>：管理租户用户、角色与密级授权、日 Token 配额及泄露 API Key 吊销；本区绝不介入任何运行时对话或审批流。
         </div>

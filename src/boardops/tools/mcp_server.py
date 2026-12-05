@@ -349,6 +349,11 @@ def _execute_privileged_write(
                 nonce_store=store,
             )
             if not valid_once:
+                if hasattr(store, "release_idempotency_key"):
+                    try:
+                        store.release_idempotency_key(idempotency_key=idempotency_key, tenant_id=tenant_id)
+                    except TypeError:
+                        store.release_idempotency_key(idempotency_key=idempotency_key)
                 return {
                     "authorized": False,
                     "http_status": 403,

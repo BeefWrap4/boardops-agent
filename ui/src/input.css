@@ -148,11 +148,130 @@ dialog:modal {
   box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22);
   max-width: min(92vw, 28rem);
   width: 100%;
+  overscroll-behavior: contain;
 }
 
 dialog::backdrop {
   background: rgba(15, 23, 42, 0.42);
   backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+#cmd-palette-dialog:modal {
+  max-width: min(94vw, 38rem);
+  margin-top: min(14vh, 6rem);
+  margin-bottom: auto;
+}
+
+/* Modern Web Guidance: field-sizing progressive enhancement for auto-growing composer */
+@supports (field-sizing: content) {
+  #chat-input {
+    field-sizing: content;
+    width: 100%;
+    height: auto;
+    min-block-size: 3.25rem;
+    max-block-size: 11rem;
+  }
+}
+
+/* Modern Web Guidance: accessible animated details disclosure for Antigravity step timeline */
+details.turn-steps > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+details.turn-steps > summary .steps-summary-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+details.turn-steps > summary .steps-summary-lead::before {
+  content: "";
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 1.75px solid currentColor;
+  border-bottom: 1.75px solid currentColor;
+  transform: rotate(-45deg);
+  flex-shrink: 0;
+  opacity: 0.65;
+  margin-right: 0.1rem;
+}
+
+details.turn-steps[open] > summary .steps-summary-lead::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.turn-steps > summary .steps-summary-lead::before {
+    transition: transform 0.18s ease;
+  }
+  details.turn-steps::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    contain: layout;
+    transition: block-size 0.22s ease, content-visibility 0.22s allow-discrete;
+  }
+  details.turn-steps:not([open])::details-content {
+    block-size: 0;
+  }
+}
+
+/* Step execution timeline hairline & status dots */
+.step-timeline {
+  position: relative;
+  padding-left: 0.9rem;
+}
+
+.step-timeline::before {
+  content: "";
+  position: absolute;
+  left: 0.24rem;
+  top: 0.45rem;
+  bottom: 0.45rem;
+  width: 1px;
+  background: #E2E8F0;
+}
+
+.step-timeline-row {
+  position: relative;
+}
+
+.step-timeline-dot {
+  position: absolute;
+  left: -0.84rem;
+  top: 0.34rem;
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 9999px;
+  border: 1.5px solid #FFFFFF;
+}
+
+.cmd-item.is-active {
+  background-color: #EFF6FF;
+  color: #1D4ED8;
+}
+
+.drawer-resize-handle {
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.drawer-resize-handle:hover,
+.drawer-resize-handle.is-dragging {
+  background-color: rgba(37, 99, 235, 0.28);
+}
+
+/* Desktop collapsible left sidebar */
+@media (min-width: 1024px) {
+  #left-sidebar.sidebar-collapsed {
+    display: none !important;
+  }
 }
 
 .ui-popover[popover] {

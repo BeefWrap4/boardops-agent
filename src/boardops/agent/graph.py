@@ -247,12 +247,12 @@ class BoardDiagnosisAgent:
     ) -> DiagnosisReport:
         """从 PostgreSQL / Memory Checkpointer 恢复被 interrupt() 挂起的诊断工作流（严格校验租户归属与服务端确定性幂等键）。"""
         t0 = time.perf_counter()
-        ticket = (
-            self._trace_store.get_approval_ticket(thread_id)
-            if self._trace_store is not None
-            and hasattr(self._trace_store, "get_approval_ticket")
-            else None
-        )
+        ticket = None
+        if self._trace_store is not None and hasattr(self._trace_store, "get_approval_ticket"):
+            try:
+                ticket = self._trace_store.get_approval_ticket(thread_id, tenant_id=tenant_id)
+            except TypeError:
+                ticket = self._trace_store.get_approval_ticket(thread_id)
         if ticket is not None:
             ticket_tenant = str(ticket.get("tenant_id") or "default")
             if tenant_id and ticket_tenant != tenant_id:
@@ -263,6 +263,9 @@ class BoardDiagnosisAgent:
                 raise ValueError(
                     f"Approval ticket '{thread_id}' is already finalized ({ticket.get('status')})."
                 )
+        elif tenant_id is not None and self._trace_store is not None and hasattr(self._trace_store, "get_approval_ticket"):
+            # 租户作用域内未找到工单直接报 KeyError(404)，彻底消除跨租户 thread_id 存在性预言机
+            raise KeyError(f"Approval ticket not found for thread_id='{thread_id}'")
         eff_lookup_tenant = tenant_id or (str(ticket.get("tenant_id") or "default") if ticket else "default")
         scoped_config = {"configurable": {"thread_id": f"{eff_lookup_tenant}:{thread_id}"}}
         legacy_config = {"configurable": {"thread_id": thread_id}}
@@ -292,6 +295,15 @@ class BoardDiagnosisAgent:
             scenario_id = str(pending.get("scenario_id") or snap.values.get("scenario_id", ""))
             action_name = str(pending.get("action_name", ""))
             target_device = str(pending.get("target_device", ""))
+            if ticket is not None:
+                if ticket.get("action_name") and action_name != str(ticket.get("action_name")):
+                    raise ValueError(
+                        f"Approval action mismatch for thread_id='{thread_id}': checkpoint action '{action_name}' != ticket '{ticket.get('action_name')}'"
+                    )
+                if ticket.get("target_device") and target_device != str(ticket.get("target_device")):
+                    raise ValueError(
+                        f"Approval target mismatch for thread_id='{thread_id}': checkpoint target '{target_device}' != ticket '{ticket.get('target_device')}'"
+                    )
             # 强制绑定服务端确定性工单幂等键（完全忽略客户端伪造键），杜绝跨租户回执探测与幂等绕过
             bound_idem = (
                 str(pending.get("idempotency_key") or "")
@@ -308,7 +320,7 @@ class BoardDiagnosisAgent:
             ):
                 claimed = self._trace_store.claim_approval_ticket(
                     thread_id,
-                    new_status="EXECUTING" if approved else "REJECTED",
+                    new_status="EXECUTING" if approved else "REJECTING",
                     approver=approver,
                     tenant_id=pending_tenant,
                 )

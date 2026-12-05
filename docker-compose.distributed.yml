@@ -1,5 +1,5 @@
 # Phase 2.5 + Phase 3 分布式云原生编排文件（独立子网 10.220.0.0/24，不干扰 v2 单机 docker-compose.yml）
-# 架构拓扑（13 个轻量微服务容器，单机实测常驻总内存 < 2.4 GB）：
+# 架构拓扑（核心 13 + 可选 ext-mcp-demo 共 14 个轻量微服务容器，单机实测常驻总内存 < 2.4 GB）：
 #   Nginx (:8008) -> [boardops-api-1, boardops-api-2] (无状态 2 副本)
 #     |-- PostgreSQL 16 (:5432) : Trace / 记忆 / 审批单 / 幂等键 / Outbox / LangGraph PostgresSaver
 #     |-- Redis 8 (:6379)       : 原子 Lua 限流 / 5D Exact Cache / kb_version / SSE Streams (Fail-Open)
@@ -194,7 +194,7 @@ services:
       postgres:
         condition: service_healthy
       qdrant:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -272,9 +272,9 @@ services:
       redis:
         condition: service_healthy
       qdrant:
-        condition: service_started
+        condition: service_healthy
       mcp-hw-tools:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -352,9 +352,9 @@ services:
       redis:
         condition: service_healthy
       qdrant:
-        condition: service_started
+        condition: service_healthy
       mcp-hw-tools:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -488,7 +488,7 @@ services:
       kafka:
         condition: service_healthy
       qdrant:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - boardops-v3-net

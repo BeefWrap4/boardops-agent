@@ -327,9 +327,41 @@ class TraceAndMemoryStore:
             appr_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(approval_tickets)").fetchall()}
             if "session_id" not in appr_cols:
                 self._conn.execute("ALTER TABLE approval_tickets ADD COLUMN session_id TEXT NOT NULL DEFAULT ''")
-            idem_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(action_idempotency_keys)").fetchall()}
+            idem_info = self._conn.execute("PRAGMA table_info(action_idempotency_keys)").fetchall()
+            idem_cols = {r["name"] for r in idem_info}
             if "locked_until" not in idem_cols:
                 self._conn.execute("ALTER TABLE action_idempotency_keys ADD COLUMN locked_until REAL NOT NULL DEFAULT 0")
+            # 存量单列主键表安全升级为 (tenant_id, idempotency_key) 联合主键，与 PG 保持一致
+            idem_pks = [r["name"] for r in idem_info if int(r["pk"] or 0) > 0]
+            if len(idem_pks) == 1 and idem_pks[0] == "idempotency_key":
+                self._conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS action_idempotency_keys_v2 (
+                        idempotency_key TEXT NOT NULL,
+                        tenant_id TEXT NOT NULL DEFAULT 'default',
+                        action_name TEXT NOT NULL,
+                        thread_id TEXT NOT NULL,
+                        target_device TEXT NOT NULL,
+                        result_json TEXT NOT NULL,
+                        locked_until REAL NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY (tenant_id, idempotency_key)
+                    )
+                    """
+                )
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO action_idempotency_keys_v2 (
+                        idempotency_key, tenant_id, action_name, thread_id, target_device,
+                        result_json, locked_until, created_at
+                    )
+                    SELECT idempotency_key, COALESCE(tenant_id, 'default'), action_name, thread_id, target_device,
+                           result_json, COALESCE(locked_until, 0), created_at
+                    FROM action_idempotency_keys
+                    """
+                )
+                self._conn.execute("DROP TABLE action_idempotency_keys")
+                self._conn.execute("ALTER TABLE action_idempotency_keys_v2 RENAME TO action_idempotency_keys")
             ing_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(ingest_jobs)").fetchall()}
             if "lease_until" not in ing_cols:
                 self._conn.execute("ALTER TABLE ingest_jobs ADD COLUMN lease_until REAL NOT NULL DEFAULT 0")
@@ -563,7 +595,7 @@ class TraceAndMemoryStore:
     ) -> None:
         now = datetime.now(UTC).isoformat()
         with self._lock, self._conn:
-            self._conn.execute(
+            cur = self._conn.execute(
                 """
                 INSERT INTO approval_tickets (
                     thread_id, tenant_id, session_id, scenario_id, action_name, target_device, status,
@@ -577,6 +609,7 @@ class TraceAndMemoryStore:
                     result_json=COALESCE(excluded.result_json, approval_tickets.result_json),
                     updated_at=excluded.updated_at
                 WHERE approval_tickets.tenant_id = excluded.tenant_id
+                  AND approval_tickets.status IN ('PENDING', 'EXECUTING', 'REJECTING')
                 """,
                 (
                     thread_id,
@@ -594,6 +627,10 @@ class TraceAndMemoryStore:
                     now,
                 ),
             )
+            if cur.rowcount == 0:
+                raise PermissionError(
+                    f"Approval ticket '{thread_id}' already finalized or belongs to another tenant."
+                )
 
     def claim_approval_ticket(
         self,
@@ -722,6 +759,24 @@ class TraceAndMemoryStore:
                 (action_name, thread_id, target_device, placeholder, lease_until, now, idempotency_key, tenant_id, now_ts),
             )
             return cur_reclaim.rowcount == 1
+
+    def release_idempotency_key(
+        self,
+        *,
+        idempotency_key: str,
+        tenant_id: str = "default",
+    ) -> bool:
+        """仅删除尚未完成的 __in_progress__ 占位幂等键，防止令牌验签失败导致该键永久卡死返回 409。"""
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                DELETE FROM action_idempotency_keys
+                WHERE idempotency_key = ? AND tenant_id = ?
+                  AND result_json LIKE '%"__in_progress__": true%'
+                """,
+                (idempotency_key, tenant_id),
+            )
+            return cur.rowcount > 0
 
     def get_idempotency_result(
         self,
@@ -1098,7 +1153,7 @@ class TraceAndMemoryStore:
         _ = role
         now = datetime.now(UTC).isoformat()
         with self._lock, self._conn:
-            self._conn.execute(
+            cur = self._conn.execute(
                 """
                 INSERT INTO chat_sessions (
                     session_id, tenant_id, owner_user_id, title, enabled_plugins_json,
@@ -1132,6 +1187,8 @@ class TraceAndMemoryStore:
                     role or "viewer",
                 ),
             )
+            if cur.rowcount == 0:
+                raise PermissionError(f"Chat session '{session_id}' belongs to another user or tenant.")
         return (
             self.get_chat_session(session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role)
             or {"session_id": session_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id, "title": title}
@@ -1301,8 +1358,8 @@ class TraceAndMemoryStore:
                 ),
             )
             self._conn.execute(
-                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = ? WHERE session_id = ? AND tenant_id = ?",
-                (now, session_id, tenant_id),
+                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = ? WHERE session_id = ? AND tenant_id = ? AND owner_user_id = ?",
+                (now, session_id, tenant_id, owner_user_id),
             )
             return int(cur.lastrowid or 0)
 
@@ -1601,12 +1658,19 @@ class TraceAndMemoryStore:
             u.pop("password_hash", None)
             return u
         vals.extend([user_id, tenant_id])
-        with self._lock:
+        with self._lock, self._conn:
+            if (role is not None and role != "platform_admin") or is_active is False:
+                admin_rows = self._conn.execute(
+                    "SELECT user_id FROM users WHERE tenant_id = ? AND role = 'platform_admin' AND is_active = 1",
+                    (tenant_id,),
+                ).fetchall()
+                admin_ids = {str(r["user_id"]) for r in admin_rows}
+                if user_id in admin_ids and len(admin_ids - {user_id}) == 0:
+                    raise PermissionError("租户至少需保留一位启用状态的平台管理员。")
             cur = self._conn.execute(
                 f"UPDATE users SET {', '.join(sets)} WHERE user_id = ? AND tenant_id = ?",
                 tuple(vals),
             )
-            self._conn.commit()
             if cur.rowcount == 0:
                 return None
         u = self.get_user_by_id(user_id)
@@ -2064,8 +2128,8 @@ class TraceAndMemoryStore:
         enabled: bool = True,
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._lock:
-            self._conn.execute(
+        with self._lock, self._conn:
+            cur = self._conn.execute(
                 """
                 INSERT INTO runtime_mcp_servers (
                     server_id, name, url, transport, owner_scope, tenant_id, owner_user_id,
@@ -2097,8 +2161,9 @@ class TraceAndMemoryStore:
                     now,
                 ),
             )
-            self._conn.commit()
-        row = self.get_runtime_mcp_server(server_id) or {}
+            if cur.rowcount == 0:
+                raise PermissionError(f"Runtime MCP server '{server_id}' belongs to another owner or tenant.")
+        row = self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
         row.pop("encrypted_headers", None)
         return row
 
@@ -2243,7 +2308,7 @@ class TraceAndMemoryStore:
 
     def get_feedback_summary(self, tenant_id: str | None = None) -> dict[str, Any]:
         with self._lock:
-            if tenant_id:
+            if tenant_id is not None:
                 rows = self._conn.execute(
                     "SELECT rating FROM message_feedback WHERE tenant_id = ?",
                     (tenant_id,),
@@ -2262,7 +2327,7 @@ class TraceAndMemoryStore:
 
     def list_message_feedback(self, *, limit: int = 200, tenant_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
-            if tenant_id:
+            if tenant_id is not None:
                 rows = self._conn.execute(
                     "SELECT * FROM message_feedback WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
                     (tenant_id, limit),
@@ -2290,8 +2355,8 @@ class TraceAndMemoryStore:
 
     def get_ops_overview_stats(self, *, tenant_id: str | None = None) -> dict[str, Any]:
         """汇总只读可观测性监控后台所需的全链路聚合指标（支持按 tenant_id 隔离统计）。"""
-        t_where = " WHERE tenant_id = ?" if tenant_id else ""
-        t_params: tuple[Any, ...] = (tenant_id,) if tenant_id else ()
+        t_where = " WHERE tenant_id = ?" if tenant_id is not None else ""
+        t_params: tuple[Any, ...] = (tenant_id,) if tenant_id is not None else ()
         with self._lock:
             agg = self._conn.execute(
                 f"""

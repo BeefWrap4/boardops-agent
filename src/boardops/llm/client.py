@@ -823,6 +823,7 @@ class LLMGateway:
         out_toks = 0
         cached_toks = 0
         tc_acc: dict[int, dict[str, str]] = {}
+        raw_idx_to_slot: dict[int, int] = {}
 
         try:
             for chunk in stream:
@@ -851,12 +852,18 @@ class LLMGateway:
                             idx = max(tc_acc) if tc_acc else 0
                     else:
                         cand_idx = int(raw_idx)
-                        # 兼容部分 OpenAI/Ollama 后端并行工具调用均上报 index=0 但带不同 id 的行为，避免拼接损坏
-                        if tcd_id and cand_idx in tc_acc and tc_acc[cand_idx]["id"] and tc_acc[cand_idx]["id"] != tcd_id:
+                        # 兼容 OpenAI/Ollama 并行工具调用重复上报 index=0 的场景：通过 raw_idx_to_slot 路由后续 id=None 分片
+                        if tcd_id:
                             existing = next((k for k, v in tc_acc.items() if v["id"] == tcd_id), None)
-                            idx = existing if existing is not None else (max(tc_acc) + 1)
+                            if existing is not None:
+                                idx = existing
+                            elif cand_idx in tc_acc and tc_acc[cand_idx]["id"] and tc_acc[cand_idx]["id"] != tcd_id:
+                                idx = max(tc_acc) + 1
+                            else:
+                                idx = cand_idx
+                            raw_idx_to_slot[cand_idx] = idx
                         else:
-                            idx = cand_idx
+                            idx = raw_idx_to_slot.get(cand_idx, cand_idx)
                     slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
                     if tcd_id:
                         slot["id"] = tcd_id

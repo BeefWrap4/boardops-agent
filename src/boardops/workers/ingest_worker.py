@@ -110,7 +110,17 @@ async def process_ingest_event(
                     "failed_at": datetime.now(UTC).isoformat(),
                     "original_event": event,
                 }
-                await publish_dlq(dlq_envelope)
+                try:
+                    await publish_dlq(dlq_envelope)
+                except Exception:
+                    await asyncio.to_thread(
+                        store.update_ingest_job,
+                        job_id,
+                        status="RETRYING",
+                        retry_count=0,
+                        error_message=err_msg[:500],
+                    )
+                    raise
                 record_dlq_message("rag.ingest.dlq")
                 await asyncio.to_thread(
                     store.update_ingest_job,
@@ -153,7 +163,7 @@ async def process_ingest_event(
                 await asyncio.to_thread(
                     store.update_ingest_job,
                     job_id,
-                    status="PROCESSING" if attempt < max_retries else "DLQ_FAILED",
+                    status="PROCESSING",
                     retry_count=attempt,
                     error_message=last_err[:500],
                 )
@@ -178,7 +188,18 @@ async def process_ingest_event(
             "failed_at": datetime.now(UTC).isoformat(),
             "original_event": event,
         }
-        await publish_dlq(dlq_envelope)
+        try:
+            await publish_dlq(dlq_envelope)
+        except Exception:
+            # 死信发送瞬断时重置为 RETRYING 并释放租约，确保消费回退重试可重新认领并补发 DLQ
+            await asyncio.to_thread(
+                store.update_ingest_job,
+                job_id,
+                status="RETRYING",
+                retry_count=max_retries,
+                error_message=last_err[:500],
+            )
+            raise
         record_dlq_message("rag.ingest.dlq")
         await asyncio.to_thread(
             store.update_ingest_job,

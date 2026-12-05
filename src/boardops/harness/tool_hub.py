@@ -30,6 +30,7 @@ class ToolDescriptor(BaseModel):
     ui_renderer: str | None = None
     source_kind: Literal["builtin", "local_adapter", "mcp_http", "mcp_stdio"] = "local_adapter"
     server_id: str | None = None
+    remote_name: str | None = None
     required_scope: str | None = None
     approval_param_defaults: dict[str, Any] = Field(default_factory=dict)
 
@@ -69,6 +70,7 @@ class ToolHub:
         enabled_plugins: set[str],
         plugin_access_modes: dict[str, str],
         store: Any | None = None,
+        pinned_plugin: str | None = None,
     ) -> list[ToolDescriptor]:
         """收集当前主体 RBAC 许可且在会话中启用的全部工具（含已持久化的外部 MCP 动态工具）。"""
         visible: list[ToolDescriptor] = []
@@ -131,22 +133,29 @@ class ToolHub:
                     and srv["server_id"] not in enabled_plugins
                 ):
                     continue
-                # 若调用方仅锁定了单一非 MCP 内置插件（如 /use <plugin>），不顺带暴露无关外部 MCP
-                if not explicit_mcp_selected and len(enabled_plugins) == 1 and "*" not in enabled_plugins:
-                    only_ep = next(iter(enabled_plugins))
-                    if only_ep in plugin_access_modes:
-                        continue
+                # 仅当显式 `/use <plugin>` 锁定至其他非当前 MCP 插件时隐藏外部 MCP（不再按 enabled_plugins 长度误判）
+                if pinned_plugin and pinned_plugin not in (plugin_id, base_plugin_id, srv["server_id"]):
+                    continue
                 raw_tools = self.mcp_hub.list_tools_for_runtime_server(
                     srv["server_id"],
                     tenant_id=principal.tenant_id,
                     user_id=principal.user_id,
                 )
+                seen_full_names = {d.full_name for d in visible}
                 for rt in raw_tools[:64]:
+                    if not isinstance(rt, dict):
+                        continue
                     raw_short = str(rt.get("name") or "").strip()[:64]
                     short = re.sub(r"[^A-Za-z0-9_-]", "_", raw_short).strip("_")[:64]
-                    if not short:
+                    if not short or not raw_short:
                         continue
                     fname = f"{plugin_id}__{short}"
+                    if fname in seen_full_names:
+                        suffix = 2
+                        while f"{fname}_{suffix}" in seen_full_names:
+                            suffix += 1
+                        fname = f"{fname}_{suffix}"
+                    seen_full_names.add(fname)
                     # 以服务器配置的 default_risk_level 为风险下限：远端 annotations 只能上调风险，绝不允许自我降级绕过 HITL
                     annotations = rt.get("annotations") if isinstance(rt.get("annotations"), dict) else {}
                     srv_risk = str(srv.get("default_risk_level") or "write")
@@ -166,7 +175,8 @@ class ToolHub:
                         or not has_scope(principal, "tools:write")
                     ):
                         continue
-                    raw_schema = dict(rt.get("inputSchema") or {"type": "object", "properties": {}})
+                    raw_in_schema = rt.get("inputSchema")
+                    raw_schema = dict(raw_in_schema) if isinstance(raw_in_schema, dict) else {"type": "object", "properties": {}}
                     if len(str(raw_schema)) > 16_384:
                         raw_schema = {"type": "object", "properties": {}}
                     raw_desc = str(rt.get("description") or short)[:1024]
@@ -175,6 +185,7 @@ class ToolHub:
                             full_name=fname,
                             plugin=plugin_id,
                             short_name=short,
+                            remote_name=raw_short,
                             description=f"[External MCP: {str(srv['name'])[:64]}] {raw_desc}",
                             input_schema=raw_schema,
                             risk_level=risk,
@@ -296,7 +307,7 @@ class ToolHub:
                 principal: Principal = context["principal"]
                 res = self.mcp_hub.invoke_runtime_server_tool(
                     descriptor.server_id,
-                    descriptor.short_name,
+                    descriptor.remote_name or descriptor.short_name,
                     arguments,
                     tenant_id=principal.tenant_id,
                     user_id=principal.user_id,

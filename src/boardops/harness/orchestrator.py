@@ -704,7 +704,20 @@ class UnifiedChatOrchestrator:
                 }
 
             def _run_triage() -> DiagnosisReport:
-                return self.agent.diagnose(
+                # 严格遵守 API Key `rag` Scope 与 boardops-rag 开关：未授权时不得借共享 agent 泄漏知识库切片
+                diag_runner = (
+                    self.agent
+                    if rag_on
+                    else BoardDiagnosisAgent(
+                        scenarios=self.scenarios,
+                        rag_engine=None,
+                        llm_gateway=self.llm,
+                        checkpointer=self.agent._checkpointer,
+                        trace_store=self.store,
+                        mcp_client=self.mcp,
+                    )
+                )
+                return diag_runner.diagnose(
                     target_sid,
                     provider=active_provider,
                     model=active_model,
@@ -1403,11 +1416,14 @@ class UnifiedChatOrchestrator:
         """在当前多轮对话中直接执行使用者发起的 HITL 审批并落盘执行回执（严格校验租户、票据绑定与归属人，支持 oncall_admin 跨成员审批同租户工单）。"""
         ticket: dict[str, Any] | None = None
         if hasattr(self.store, "get_approval_ticket"):
-            ticket = self.store.get_approval_ticket(thread_id)
+            try:
+                ticket = self.store.get_approval_ticket(thread_id, tenant_id=tenant_id)
+            except TypeError:
+                ticket = self.store.get_approval_ticket(thread_id)
             if ticket is None:
                 raise KeyError(f"审批工单 '{thread_id}' 不存在。")
             if tenant_id and ticket.get("tenant_id") and ticket.get("tenant_id") != tenant_id:
-                raise PermissionError(f"审批工单 '{thread_id}' 不属于当前租户 '{tenant_id}'，禁止跨租户审批。")
+                raise KeyError(f"审批工单 '{thread_id}' 不存在。")
             bound_sid = str(ticket.get("session_id") or (ticket.get("payload") or {}).get("session_id") or "").strip()
             if not bound_sid or bound_sid != session_id:
                 raise PermissionError(f"审批工单 '{thread_id}' 未绑定或不属于当前会话 '{session_id}'，禁止跨会话审批。")

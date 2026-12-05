@@ -12,7 +12,7 @@
   <!-- ==================== 极简顶栏（52px：品牌导航 | 模型 + 抽屉开关 + 用户头像菜单） ==================== -->
   <header class="h-[52px] shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 z-20">
     <div class="flex items-center gap-2 min-w-0">
-      <button id="toggle-sidebar-btn" type="button" class="lg:hidden p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition" aria-label="展开或收起会话侧栏" title="会话侧栏">
+      <button id="toggle-sidebar-btn" type="button" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" aria-controls="left-sidebar" aria-expanded="true" aria-label="展开或收起会话侧栏" title="展开/收起侧栏 (Ctrl+B)">
         ☰
       </button>
       <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0">
@@ -33,8 +33,13 @@
       </nav>
     </div>
 
-    <!-- 右侧极简控制组：智能模型选择器 / 实用双 Tab 抽屉开关 / 用户头像菜单（收容 Keys、缓存、身份与登出） -->
+    <!-- 右侧极简控制组：命令面板 / 智能模型选择器 / 实用双 Tab 抽屉开关 / 用户头像菜单 -->
     <div class="flex items-center gap-2 min-w-0">
+      <button id="cmd-palette-btn" type="button" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-300 text-xs text-slate-500 hover:text-slate-800 transition shrink-0" title="打开命令面板（快捷跳转会话、切模型、控插件）">
+        <span>⌕</span><span>命令面板</span>
+        <kbd class="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-400">Ctrl+K</kbd>
+      </button>
+
       <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg px-2.5 py-1 min-w-0 transition">
         <span id="model-status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="模型连接状态"></span>
         <select id="model-picker" aria-label="选择推理模型" class="bg-transparent text-xs font-mono font-medium text-slate-800 focus:outline-none max-w-[180px] sm:max-w-[230px] truncate cursor-pointer">
@@ -42,7 +47,7 @@
         </select>
       </div>
 
-      <button id="toggle-inspector-btn" type="button" aria-expanded="false" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 transition shrink-0" title="展开/收起右侧引用、工作区与遥测抽屉">
+      <button id="toggle-inspector-btn" type="button" aria-expanded="false" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 transition shrink-0" title="展开/收起右侧引用、工作区与遥测抽屉 (Ctrl+.)">
         <span>📑</span><span class="hidden sm:inline">抽屉</span>
         <span id="drawer-badge-count" hidden class="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-mono leading-tight">0</span>
       </button>
@@ -131,8 +136,19 @@
       </div>
     </aside>
 
-    <!-- 中栏：内容优先的清爽多轮对话流 + 标杆级悬浮输入框 -->
+    <!-- 中栏：会话上下文顶条 + 内容优先多轮对话流 + 标杆级悬浮输入框 -->
     <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas relative">
+      <!-- Antigravity 风格会话上下文条（有活跃会话或运行中时自动浮现） -->
+      <div id="session-context-bar" hidden class="shrink-0 h-10 px-4 sm:px-8 bg-white/90 backdrop-blur border-b border-slate-200/80 flex items-center justify-between gap-2 text-xs z-10">
+        <div class="flex items-center gap-2 min-w-0">
+          <button id="session-title-trigger" type="button" class="font-semibold text-slate-800 hover:text-blue-700 truncate max-w-[240px] sm:max-w-[380px] text-left transition" title="点击重命名当前会话">当前对话</button>
+          <span id="session-live-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono shrink-0">就绪</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="export-session-btn" type="button" class="px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11px] font-medium transition" title="将当前对话记录导出为 Markdown 文件">↓ 导出 MD</button>
+        </div>
+      </div>
+
       <div id="chat-scroll" class="flex-1 overflow-y-auto scroll-thin px-4 sm:px-8 py-6">
         <div id="chat-thread" class="max-w-[820px] mx-auto space-y-5">
           <div id="welcome-view" class="pt-6 pb-4">
@@ -143,7 +159,7 @@
               </div>
               <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">今天需要完成什么任务？</h1>
               <p class="text-sm text-slate-500 mt-2">
-                直接提问由模型自主决策；支持 <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">/</code> 快捷指令、<code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">Ctrl+V</code> 粘贴截图或拖入图片/文档。
+                直接提问由模型自主决策；支持 <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">/</code> 指令、<code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">@</code> 引用文件/插件、<code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">Ctrl+K</code> 命令面板或 <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">Ctrl+V</code> 贴图。
               </p>
             </div>
             <div id="starter-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
@@ -151,19 +167,31 @@
         </div>
       </div>
 
-      <!-- 向上阅读时出现的轻量「回到底部」悬浮按钮（绝不强抢滚动条） -->
-      <button id="scroll-bottom-btn" type="button" hidden class="absolute bottom-36 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-full bg-white/95 border border-slate-200 shadow-md hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1 transition">
-        <span>↓</span><span>回到底部</span>
-      </button>
-
-      <!-- 底部极简悬浮输入框（支持粘贴/拖拽、键盘 / 菜单、原生 Popover 附件与插件弹层） -->
+      <!-- 底部极简悬浮输入框（支持运行中排队、粘贴/拖拽、键盘 / 与 @ 菜单、原生 Popover 附件与插件弹层） -->
       <div class="shrink-0 px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas to-transparent">
         <div class="max-w-[820px] mx-auto relative">
+          <!-- 向上阅读时出现的轻量「回到底部」悬浮按钮（锚定于输入框正上方，不被高输入框或排队条遮挡） -->
+          <button id="scroll-bottom-btn" type="button" hidden class="absolute -top-10 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-white/95 border border-slate-200 shadow-md hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1 transition">
+            <span>↓</span><span>回到底部</span>
+          </button>
+
+          <!-- Antigravity 风格：流式运行中排队消息条 -->
+          <div id="queued-prompt-bar" hidden class="mb-2 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-mono font-semibold shrink-0">已排队</span>
+              <span id="queued-prompt-text" class="text-blue-900 truncate"></span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button id="edit-queued-btn" type="button" class="px-2 py-0.5 rounded hover:bg-blue-100 text-blue-700 font-medium transition">编辑</button>
+              <button id="cancel-queued-btn" type="button" class="px-1.5 py-0.5 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-700 transition" aria-label="取消排队消息" title="取消排队">✕</button>
+            </div>
+          </div>
+
           <div id="composer-attachments" class="hidden mb-2 flex items-center gap-2 flex-wrap"></div>
-          <div id="slash-menu" role="listbox" aria-label="快捷指令菜单" class="hidden absolute bottom-full left-0 mb-2 w-96 max-w-full bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 max-h-64 overflow-y-auto scroll-thin"></div>
+          <div id="slash-menu" role="listbox" aria-label="快捷指令与上下文菜单" class="hidden absolute bottom-full left-0 mb-2 w-96 max-w-full bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 max-h-64 overflow-y-auto scroll-thin"></div>
 
           <div id="composer-box" class="bg-white border border-slate-200 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 rounded-2xl shadow-sm transition">
-            <textarea id="chat-input" rows="2" role="combobox" aria-autocomplete="list" aria-controls="slash-menu" aria-expanded="false" placeholder="直接提问，输入 / 呼出指令菜单（↑↓选择、Enter发送、Shift+Enter换行、Ctrl+V 贴图）..." class="w-full px-4 pt-3 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-44"></textarea>
+            <textarea id="chat-input" rows="2" role="combobox" aria-autocomplete="list" aria-controls="slash-menu" aria-expanded="false" placeholder="直接提问，输入 / 指令或 @ 引用文件/插件（↑↓选择、Enter发送、运行中Enter排队、Ctrl+K命令面板）..." class="w-full px-4 pt-3 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-44"></textarea>
 
             <!-- 隐藏文件选择器：图片多模态 & 知识库文档上传 -->
             <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
@@ -222,14 +250,18 @@
                   </div>
                 </div>
 
-                <!-- 3. 单一入口 /compact -->
-                <button id="compact-composer-btn" type="button" class="px-2 py-1 rounded-lg text-xs text-slate-600 hover:bg-amber-50 hover:text-amber-700 transition" title="压缩当前多轮历史为上下文锚点">
-                  🗜️ <span class="hidden sm:inline">压缩</span>
+                <!-- 3. 单一入口 /compact + 实时上下文占比微指示器 -->
+                <button id="compact-composer-btn" type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-600 hover:bg-amber-50 hover:text-amber-700 transition" title="压缩当前多轮历史为上下文锚点（/compact）">
+                  <span>🗜️</span><span class="hidden sm:inline">压缩</span>
+                  <span id="composer-ctx-pill" class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]">0%</span>
                 </button>
               </div>
 
               <div class="flex items-center gap-2">
-                <span id="composer-hint" class="text-[11px] font-mono text-slate-400 hidden md:inline">Ctrl+V 贴图 · / 指令</span>
+                <span id="composer-hint" class="text-[11px] font-mono text-slate-400 hidden md:inline">/ 指令 · @ 引用 · Ctrl+K</span>
+                <button id="queue-btn" type="button" class="hidden px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center gap-1 transition" title="加入下一轮排队，本轮完成后自动发送">
+                  <span>⏳</span><span>排队 ↵</span>
+                </button>
                 <button id="stop-btn" type="button" class="hidden px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1 transition">
                   <span>⏹</span><span>停止</span>
                 </button>
@@ -243,8 +275,9 @@
       </div>
     </main>
 
-    <!-- 右栏：默认折叠的实用双 Tab 抽屉（窄屏覆盖式浮层，大屏侧边并排） -->
-    <aside id="inspector-rail" hidden class="fixed inset-y-[52px] right-0 z-30 w-80 max-w-[90vw] shadow-xl xl:static xl:inset-auto xl:z-auto xl:shadow-none shrink-0 bg-white border-l border-slate-200 hidden flex-col min-h-0 overflow-hidden">
+    <!-- 右栏：默认折叠的实用双 Tab 抽屉（桌面端 xl:relative 锚定调宽拖拽柄，窄屏 fixed 覆盖浮层） -->
+    <aside id="inspector-rail" hidden class="fixed inset-y-[52px] right-0 z-30 w-80 max-w-[90vw] shadow-xl xl:relative xl:inset-auto xl:z-auto xl:shadow-none shrink-0 bg-white border-l border-slate-200 hidden flex-col min-h-0 overflow-hidden">
+      <div id="inspector-resize-handle" class="drawer-resize-handle hidden xl:block absolute inset-y-0 left-0 w-1.5 z-20 transition" title="拖拽调整右侧抽屉宽度" aria-hidden="true"></div>
       <div class="px-3 pt-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
         <div role="tablist" aria-label="右侧辅助面板" class="flex items-center gap-3 text-xs font-semibold">
           <button id="drawer-tab-artifacts" type="button" role="tab" aria-selected="true" class="pb-2 text-slate-600 hover:text-slate-900 transition">
@@ -264,6 +297,7 @@
             <span class="font-semibold text-slate-700">📄 引用原文溯源</span>
             <span id="citation-count-pill" class="text-[10px] font-mono text-slate-400">0 条</span>
           </div>
+          <div id="citation-list-strip" hidden class="flex flex-wrap gap-1"></div>
           <div id="citation-viewer" class="text-xs text-slate-500 leading-relaxed">
             点击对话中的 <code class="font-mono text-blue-700">📄 手册页码</code> 徽章，即可在此查看完整切片原文与出处元数据。
           </div>
@@ -277,7 +311,17 @@
           <div id="workspace-files-list" class="space-y-1.5 text-xs text-slate-500">
             当前会话工作区暂无产物文件。
           </div>
-          <div id="workspace-file-preview" hidden class="mt-2 p-2 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] max-h-48 overflow-auto scroll-thin whitespace-pre-wrap"></div>
+          <div id="workspace-preview-wrap" hidden class="mt-2 rounded-lg border border-slate-200 overflow-hidden bg-slate-900">
+            <div class="px-2.5 py-1.5 bg-slate-800 text-slate-200 flex items-center justify-between gap-2 text-[11px] font-mono">
+              <span id="workspace-preview-name" class="truncate">preview</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="workspace-preview-copy" type="button" class="hover:text-white text-slate-300 transition">复制</button>
+                <span class="sr-only" role="status"></span>
+                <button id="workspace-preview-close" type="button" class="hover:text-white text-slate-400 transition" aria-label="关闭文件预览">✕</button>
+              </div>
+            </div>
+            <div id="workspace-file-preview" class="p-2.5 text-slate-100 font-mono text-[11px] max-h-56 overflow-auto scroll-thin whitespace-pre-wrap"></div>
+          </div>
         </section>
 
         <section id="rag-ingest-section" hidden class="p-2.5 rounded-xl bg-teal-50/60 border border-teal-200/80 space-y-1.5">
@@ -381,6 +425,23 @@
         <button type="submit" value="confirm" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">保存</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- ==================== 原生 <dialog> Antigravity 命令面板 (Ctrl+K) ==================== -->
+  <dialog id="cmd-palette-dialog" closedby="any" aria-labelledby="cmd-palette-title" class="rounded-2xl border border-slate-200 shadow-2xl p-0 bg-white overflow-hidden">
+    <div class="flex flex-col max-h-[72vh]">
+      <div class="px-3.5 py-2.5 border-b border-slate-200 flex items-center gap-2">
+        <span class="text-slate-400 text-sm" aria-hidden="true">⌕</span>
+        <h2 id="cmd-palette-title" class="sr-only">命令面板</h2>
+        <input id="cmd-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-controls="cmd-palette-list" aria-expanded="true" autofocus placeholder="搜索会话、切换模型、启停插件或执行指令…" aria-label="搜索命令面板" class="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none" />
+        <button id="cmd-palette-close" type="button" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-mono text-slate-500 transition">ESC</button>
+      </div>
+      <div id="cmd-palette-list" role="listbox" aria-label="可用命令" class="flex-1 overflow-y-auto scroll-thin p-2 space-y-1 text-xs"></div>
+      <div class="px-3.5 py-2 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between text-[11px] text-slate-400 font-mono">
+        <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+        <span>Ctrl+K · Ctrl+B 侧栏 · Ctrl+. 抽屉</span>
+      </div>
+    </div>
   </dialog>
 
   <!-- ==================== 弹窗 1：接入外部 MCP Server ==================== -->

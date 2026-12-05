@@ -12,6 +12,7 @@ from boardops.auth.rbac import attenuate_principal_for_subagent, get_role_policy
 from boardops.harness.cancellation import CancellationToken
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
+from boardops.ops.guardrails import redact_sensitive_info
 from boardops.ops.telemetry import record_multi_agent_fanout
 
 
@@ -323,11 +324,25 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         _handle_spawn_subagent,
     )
 
-    # 5) 结构化任务规划清单（通用任务进度可视化）
+    # 5) 结构化任务规划清单（通用任务进度可视化，严格校验类型、长度与敏感信息脱敏）
+    _VALID_PLAN_STATUSES = {"pending", "in_progress", "done", "completed", "skipped", "failed"}
+
     def _handle_update_plan(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-        steps = list(args.get("steps") or [])[:12]
+        raw_steps = args.get("steps")
+        steps: list[dict[str, str]] = []
+        if isinstance(raw_steps, list):
+            for item in raw_steps[:12]:
+                if not isinstance(item, dict):
+                    continue
+                raw_title = str(item.get("title") or "").strip()[:240]
+                if not raw_title:
+                    continue
+                safe_title, _ = redact_sensitive_info(raw_title)
+                raw_status = str(item.get("status") or "pending").strip().lower()
+                norm_status = raw_status if raw_status in _VALID_PLAN_STATUSES else "pending"
+                steps.append({"title": safe_title, "status": norm_status})
         emit_event = ctx.get("emit_event")
-        if emit_event:
+        if emit_event and steps:
             emit_event({"event": "plan_update", "steps": steps})
         ctx["latest_plan"] = steps
         return {"ok": True, "steps_count": len(steps)}

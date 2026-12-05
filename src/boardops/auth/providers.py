@@ -196,6 +196,9 @@ class OIDCIdentityProvider(IdentityProvider):
         ):
             resp.raise_for_status()
             data = self._read_bounded_json(resp)
+        disc_issuer = str(data.get("issuer") or "").strip().rstrip("/")
+        if disc_issuer and disc_issuer != self.issuer_url:
+            raise ValueError(f"OIDC discovery issuer mismatch: expected '{self.issuer_url}', got '{disc_issuer}'")
         jwks_uri = str(data.get("jwks_uri") or "").strip()
         if not jwks_uri:
             raise ValueError(f"OIDC discovery document missing jwks_uri: {disc_url}")
@@ -208,21 +211,28 @@ class OIDCIdentityProvider(IdentityProvider):
         with self._jwks_lock:
             if not force_refresh and self._jwks_cache is not None and (now - self._jwks_cache[0]) < self.jwks_ttl_sec:
                 return list(self._jwks_cache[1])
-            if force_refresh and self._jwks_cache is not None and (now - self._last_force_refresh) < self._force_refresh_cooldown_sec:
-                # 冷却期防恶意随机 kid 触发出网 JWKS 放大攻击
-                return list(self._jwks_cache[1])
-            jwks_uri, jwks_ip = self._resolve_jwks_uri()
-            with (
-                build_pinned_httpx_client(jwks_uri, pinned_ip=jwks_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
-                client.stream("GET", jwks_uri) as resp,
+            if (now - self._last_force_refresh) < self._force_refresh_cooldown_sec and (
+                force_refresh or self._jwks_cache is None
             ):
-                resp.raise_for_status()
-                body = self._read_bounded_json(resp)
-            keys = [dict(k) for k in (body.get("keys") or []) if isinstance(k, dict)]
-            self._jwks_cache = (now, keys)
-            if force_refresh:
-                self._last_force_refresh = now
-            return list(keys)
+                # 冷却期防恶意随机 kid 或 IdP 故障期触发出网 JWKS 放大打满线程池
+                return list(self._jwks_cache[1]) if self._jwks_cache is not None else []
+            try:
+                jwks_uri, jwks_ip = self._resolve_jwks_uri()
+                with (
+                    build_pinned_httpx_client(jwks_uri, pinned_ip=jwks_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+                    client.stream("GET", jwks_uri) as resp,
+                ):
+                    resp.raise_for_status()
+                    body = self._read_bounded_json(resp)
+                keys = [dict(k) for k in (body.get("keys") or []) if isinstance(k, dict)]
+                self._jwks_cache = (now, keys)
+                if force_refresh:
+                    self._last_force_refresh = now
+                return list(keys)
+            except Exception:
+                # 故障同样记入冷却期，防止持续超时阻塞 FastAPI 工作线程池
+                self._last_force_refresh = time.monotonic()
+                raise
 
     def verify_id_token(self, id_token: str) -> dict[str, Any] | None:
         """按 JWKS 公钥严格核验 OIDC ID Token（仅允许非对称 RS/ES 算法，防止 alg=none 与 HS256 混淆攻击）。"""

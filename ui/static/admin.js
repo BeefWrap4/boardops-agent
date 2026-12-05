@@ -6,6 +6,7 @@ const ADMIN_STATE = {
   principal: null,
   policy: null,
   authMode: 'required',
+  loading: false,
 };
 
 async function apiFetch(url, options = {}) {
@@ -115,6 +116,8 @@ function switchAuditTab(tabName) {
     btn.classList.toggle('text-blue-700', active);
     btn.classList.toggle('border-transparent', !active);
     btn.classList.toggle('text-slate-500', !active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    btn.tabIndex = active ? 0 : -1;
   });
   if (tabName === 'iam') loadIamPanel();
 }
@@ -430,7 +433,15 @@ async function logoutAdmin() {
 }
 
 async function ensureAdminAuth() {
-  let meResp = await apiFetch('/auth/me');
+  let meResp = await apiFetch('/auth/me').catch(() => null);
+  if (!meResp) {
+    showAdminGate(
+      '连接失败 · 无法访问后端鉴权接口',
+      '与监控后端的网络连接中断或超时。请确认服务运行正常后点击右上角“刷新数据”重试。',
+      '👤 连接失败',
+    );
+    return false;
+  }
   if (!meResp.ok) {
     const h = await apiFetch('/health').then(x => (x.ok ? safeJson(x, {}) : {})).catch(() => ({}));
     if (h.auth_mode === 'demo_impersonate') {
@@ -438,11 +449,19 @@ async function ensureAdminAuth() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'oncall_lead' }),
-      });
-      if (sw.ok) {
-        meResp = await apiFetch('/auth/me');
+      }).catch(() => null);
+      if (sw && sw.ok) {
+        meResp = await apiFetch('/auth/me').catch(() => null);
       }
     }
+  }
+  if (!meResp) {
+    showAdminGate(
+      '连接失败 · 无法访问后端鉴权接口',
+      '与监控后端的网络连接中断或超时。请确认服务运行正常后点击右上角“刷新数据”重试。',
+      '👤 连接失败',
+    );
+    return false;
   }
   if (!meResp.ok) {
     if (meResp.status === 401) {
@@ -499,6 +518,19 @@ async function ensureAdminAuth() {
 }
 
 async function loadAllTelemetry() {
+  if (ADMIN_STATE.loading) return;
+  ADMIN_STATE.loading = true;
+  const refreshBtn = document.getElementById('admin-refresh-btn');
+  if (refreshBtn) refreshBtn.disabled = true;
+  try {
+    await _loadAllTelemetryInner();
+  } finally {
+    ADMIN_STATE.loading = false;
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
+async function _loadAllTelemetryInner() {
   applyObservabilityLinks({});
   const ok = await ensureAdminAuth();
   if (!ok) return;
@@ -712,15 +744,18 @@ async function loadIamPanel() {
   `;
   }).join('');
 
-  document.getElementById('iam-audit-tbody').innerHTML = audits.length ? audits.map(a => `
+  document.getElementById('iam-audit-tbody').innerHTML = audits.length ? audits.map(a => {
+    const detailJson = JSON.stringify(a.detail || {});
+    return `
     <tr>
       <td class="py-1.5 px-3 font-mono text-slate-400">${esc((a.created_at || '').slice(0, 19))}</td>
       <td class="py-1.5 px-3 font-mono text-slate-700">${esc(a.actor_user_id)}</td>
       <td class="py-1.5 px-3 font-mono font-semibold text-blue-700">${esc(a.action)}</td>
       <td class="py-1.5 px-3 font-mono text-slate-600">${esc(a.target_id)}</td>
-      <td class="py-1.5 px-3 font-mono text-slate-500 max-w-xs truncate">${esc(JSON.stringify(a.detail || {}))}</td>
+      <td class="py-1.5 px-3 font-mono text-slate-500 max-w-xs truncate" title="${esc(detailJson)}">${esc(detailJson)}</td>
     </tr>
-  `).join('') : '<tr><td colspan="5" class="py-4 text-center text-slate-400">暂无 IAM 审计日志</td></tr>';
+  `;
+  }).join('') : '<tr><td colspan="5" class="py-4 text-center text-slate-400">暂无 IAM 审计日志</td></tr>';
 }
 
 async function iamCreateUser() {
@@ -799,6 +834,25 @@ document.getElementById('iam-create-btn')?.addEventListener('click', iamCreateUs
 document.getElementById('audit-tabs')?.addEventListener('click', e => {
   const btn = e.target.closest('.audit-tab');
   if (btn && btn.dataset.tab) switchAuditTab(btn.dataset.tab);
+});
+document.getElementById('audit-tabs')?.addEventListener('keydown', e => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const visibleTabs = Array.from(document.querySelectorAll('#audit-tabs .audit-tab')).filter(
+    el => !el.classList.contains('hidden'),
+  );
+  if (!visibleTabs.length) return;
+  const idx = visibleTabs.indexOf(document.activeElement);
+  let nextIdx = idx < 0 ? 0 : idx;
+  if (e.key === 'ArrowRight') nextIdx = (nextIdx + 1) % visibleTabs.length;
+  else if (e.key === 'ArrowLeft') nextIdx = (nextIdx - 1 + visibleTabs.length) % visibleTabs.length;
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+  e.preventDefault();
+  const target = visibleTabs[nextIdx];
+  if (target && target.dataset.tab) {
+    switchAuditTab(target.dataset.tab);
+    target.focus();
+  }
 });
 document.getElementById('traces-tbody')?.addEventListener('click', e => {
   const btn = e.target.closest('.trace-detail-btn');

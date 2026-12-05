@@ -105,12 +105,14 @@ def _validate_document_limits(path: Path) -> None:
                                     f"文档 '{path.name}' 实际解压体积超过安全上限（>{MAX_ZIP_UNCOMPRESSED_BYTES}），已拦截"
                                 )
                             if is_xml:
-                                probe = xml_tail + buf
+                                # 剔除 UTF-16/UTF-32 填充空字节，阻断通过 UTF-16LE/BE 编码绕过 <!DOCTYPE / <!ENTITY 检查
+                                norm_buf = buf.replace(b"\x00", b"")
+                                probe = xml_tail + norm_buf
                                 if _XML_DTD_RE.search(probe):
                                     raise ValueError(
                                         f"文档 '{path.name}' 含非法 XML DOCTYPE/ENTITY 声明，疑似 XXE/DTD 实体膨胀攻击"
                                     )
-                                xml_tail = buf[-32:]
+                                xml_tail = norm_buf[-32:]
                             if file_size > 0 and (actual_uncompressed / file_size) > MAX_ZIP_COMPRESSION_RATIO:
                                 raise ValueError(
                                     f"文档 '{path.name}' 实际压缩比异常（>{MAX_ZIP_COMPRESSION_RATIO}x），疑似 ZIP 炸弹"
@@ -458,9 +460,10 @@ def _parse_docx(
             raise ValueError(
                 f"Word 文档 '{path.name}' 表格总行数超过上限（{MAX_TABLE_ROWS}），已拒绝解析"
             )
-        t_rows = [[c.text.strip() for c in r.cells] for r in tbl.rows]
+        t_rows = [[c.text.strip()[:2000] for c in r.cells[:MAX_TABLE_COLS]] for r in tbl.rows]
         if len(t_rows) >= 2:
-            table_mds.append((f"{doc_title} - Table {t_idx}", _format_md_table(t_rows[0], t_rows[1:])))
+            tmd = _format_md_table(t_rows[0], t_rows[1:])[:MAX_TABLE_CHILD_CHARS]
+            table_mds.append((f"{doc_title} - Table {t_idx}", tmd))
 
     full_parent = "\n\n".join(
         [f"## {h}\n" + "\n".join(lines) for h, lines in sections]
@@ -517,7 +520,7 @@ def _parse_markdown(
     if not _validated:
         _validate_document_limits(path)
     eff_name = (logical_source_file or path.name).strip() or path.name
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = _read_text_with_fallback(path).replace("\r\n", "\n")
     h1, h2, h3 = Path(eff_name).stem, "", ""
     sections: list[tuple[str, str, str]] = []  # (breadcrumb, locator, body)
     cur_lines: list[str] = []

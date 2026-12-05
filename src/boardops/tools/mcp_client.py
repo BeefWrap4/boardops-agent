@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from typing import Any
 
@@ -36,6 +37,7 @@ class MCPHardwareToolClient:
     ) -> None:
         self.base_url = base_url.strip().rstrip("/")
         self.timeout_sec = timeout_sec
+        self._http_lock = threading.Lock()
         self._http: httpx.Client | None = None
         if self.base_url:
             self._http = self._build_pinned_client()
@@ -51,16 +53,14 @@ class MCPHardwareToolClient:
             follow_redirects=False,
         )
 
-    def _refresh_pinned_client(self) -> httpx.Client:
-        old = self._http
-        new_client = self._build_pinned_client()
-        self._http = new_client
-        if old is not None:
-            from contextlib import suppress
-
-            with suppress(Exception):
-                old.close()
-        return new_client
+    def _refresh_pinned_client(self, stale_client: httpx.Client | None = None) -> httpx.Client:
+        # 线程安全合并刷新：避免并发线程同时重建且绝不同步关闭其他线程仍在使用的旧 httpx.Client
+        with self._http_lock:
+            if stale_client is not None and self._http is not None and self._http is not stale_client:
+                return self._http
+            new_client = self._build_pinned_client()
+            self._http = new_client
+            return new_client
 
     @property
     def is_remote(self) -> bool:
@@ -125,15 +125,17 @@ class MCPHardwareToolClient:
                 mcp_tok = get_settings().mcp_auth_token.strip()
                 if mcp_tok:
                     req_headers["Authorization"] = f"Bearer {mcp_tok}"
+                http_client = self._http
+                assert http_client is not None
                 try:
-                    resp = self._http.post(
+                    resp = http_client.post(
                         f"{self.base_url}/mcp",
                         json=payload,
                         headers=req_headers,
                     )
                 except (httpx.ConnectError, httpx.TimeoutException, OSError):
                     # 远端容器重启换 IP 时自动重新解析并重建 DNS 钉扎客户端重试一次
-                    refreshed = self._refresh_pinned_client()
+                    refreshed = self._refresh_pinned_client(stale_client=http_client)
                     resp = refreshed.post(
                         f"{self.base_url}/mcp",
                         json=payload,

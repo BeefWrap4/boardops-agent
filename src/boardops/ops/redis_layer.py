@@ -332,6 +332,23 @@ class RedisDistributedLayer:
             record_redis_fail_open("incr_with_ttl")
             return None
 
+    def decr_floor_zero(self, key: str, delta: int, *, ttl_sec: int = 300) -> int | None:
+        """原子扣减并将结果钳位在 >= 0，避免并发释放或跨日导致负值。"""
+        if self._client is None:
+            return None
+        try:
+            lua = (
+                "local cur = tonumber(redis.call('GET', KEYS[1]) or '0') "
+                "local nxt = cur - tonumber(ARGV[1]) "
+                "if nxt <= 0 then redis.call('DEL', KEYS[1]); return 0 "
+                "else redis.call('SET', KEYS[1], nxt, 'EX', tonumber(ARGV[2])); return nxt end"
+            )
+            res = self._client.eval(lua, 1, key, int(delta), max(30, int(ttl_sec)))
+            return int(res)
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("decr_floor_zero")
+            return None
+
     def revoke_jti(self, jti: str, *, ttl_sec: int = 86_400) -> bool:
         if self._client is None:
             return False

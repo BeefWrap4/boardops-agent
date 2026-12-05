@@ -393,17 +393,28 @@ def test_p1_2_to_p1_4_api_semaphore_csrf_origin_rpm_and_health(
         )
         assert r_csrf_bypass.status_code == 403
 
-        # P1-4c: 多跳 X-Forwarded-Proto: https, http 与显式默认端口 :443 规范化对齐
+        # P1-4c + R5-P3-1: 多跳 X-Forwarded-Proto 取最右可信代理跳（防左侧客户端伪造）并与 :443 规范化对齐
         r_https_ok = client.post(
             "/chat/sessions",
             json={"title": "norm-origin-ok"},
             headers={
                 "Host": "boardops.example.com",
                 "Origin": "https://boardops.example.com:443",
-                "X-Forwarded-Proto": "https, http",
+                "X-Forwarded-Proto": "http, https",
             },
         )
         assert r_https_ok.status_code == 200
+        # 左侧客户端伪造 https 但最右可信代理为 http 时必须拒绝
+        r_https_spoof = client.post(
+            "/chat/sessions",
+            json={"title": "norm-origin-spoof"},
+            headers={
+                "Host": "boardops.example.com",
+                "Origin": "https://boardops.example.com:443",
+                "X-Forwarded-Proto": "https, http",
+            },
+        )
+        assert r_https_spoof.status_code == 403
         client.cookies.clear()
 
         # P2-2: 无 Redis 时，租户 quota_rpm=2 必须由进程内滑动窗口准确拦截第 3 次请求

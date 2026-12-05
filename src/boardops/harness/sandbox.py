@@ -22,8 +22,9 @@ from boardops.config import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 _SAFE_SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
-# 限制单 API 副本同时运行的 AST 子进程数量，防止并发分配内存击穿容器 cgroup 上限触发 OOM-Kill
+# 限制单 API 副本同时运行的 AST / Docker 沙箱并发数，防止资源耗尽
 _AST_SANDBOX_SEMAPHORE = threading.BoundedSemaphore(2)
+_DOCKER_SANDBOX_SEMAPHORE = threading.BoundedSemaphore(4)
 _ALLOWED_IMPORTS = frozenset({"math", "statistics", "json", "re", "datetime", "collections", "itertools", "decimal"})
 _FORBIDDEN_ATTRS = frozenset(
     {
@@ -491,6 +492,16 @@ class SubprocessASTSandbox(SandboxExecutor):
                     proc.wait(timeout=2.0)
                 except Exception as clean_exc:  # noqa: BLE001
                     logger.debug("AST sandbox cleanup skipped: %s", clean_exc)
+            if proc is not None:
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+            for th in (locals().get("t_out"), locals().get("t_err")):
+                if isinstance(th, threading.Thread) and th.is_alive():
+                    th.join(timeout=1.0)
 
 
 _CONTAINER_RUNNER_SCRIPT = (
@@ -633,6 +644,13 @@ class DockerSandboxExecutor(SandboxExecutor):
                 "error": "Docker 容器沙箱引擎不可用（请检查 Docker Daemon 或切换 SANDBOX_BACKEND=ast）",
             }
 
+        if not _DOCKER_SANDBOX_SEMAPHORE.acquire(timeout=10.0):
+            return {
+                "ok": False,
+                "backend": self.backend_name,
+                "stdout": "",
+                "error": "容器沙箱并发槽位已满，请稍后重试",
+            }
         container_name = f"bops-sbx-{uuid.uuid4().hex[:10]}"
         cmd = self.build_docker_command(container_name, workspace_dir=workspace_dir)
         hard_timeout = max(2.0, min(timeout_sec + 3.0, 20.0))
@@ -768,11 +786,22 @@ class DockerSandboxExecutor(SandboxExecutor):
                     proc.wait(timeout=2.0)
                 except Exception as clean_exc:  # noqa: BLE001
                     logger.debug("Docker sandbox reap skipped: %s", clean_exc)
+            if proc is not None:
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+            for th in (locals().get("t_out"), locals().get("t_err")):
+                if isinstance(th, threading.Thread) and th.is_alive():
+                    th.join(timeout=1.0)
             if not exited_normally:
                 try:
                     subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=4.0, check=False)
                 except Exception as rm_exc:  # noqa: BLE001
                     logger.debug("Docker sandbox final rm skipped: %s", rm_exc)
+            _DOCKER_SANDBOX_SEMAPHORE.release()
 
 
 def create_sandbox_executor(settings: Settings | None = None) -> SandboxExecutor:
