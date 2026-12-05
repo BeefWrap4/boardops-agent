@@ -7,12 +7,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Severity = Literal["INFO", "WARN", "ERROR", "CRITICAL"]
+_SEVERITY_RANK: dict[str, int] = {"INFO": 0, "WARN": 1, "ERROR": 2, "CRITICAL": 3}
 
 
 class AlarmEvent(BaseModel):
@@ -26,6 +27,13 @@ class AlarmEvent(BaseModel):
     message: str
     register_schema: str | None = None  # 若附带寄存器快照，指定对应的位域解析 Schema
     register_hex: str | None = None     # 抓拍到的寄存器十六进制值
+
+    @field_validator("timestamp", mode="after")
+    @classmethod
+    def _normalize_utc(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 class BoardScenario(BaseModel):
@@ -86,13 +94,14 @@ def aggregate_alarm_storm(
         group_sorted = sorted(group, key=lambda x: x.timestamp)
         first = group_sorted[0]
         last = group_sorted[-1]
-        # 优先取包含寄存器 Dump 的那条事件，避免丢失关键硬件现场
+        # 优先取包含寄存器 Dump 的那条事件，避免丢失关键硬件现场；严重度取簇内最高级别
         reg_event = next((e for e in group_sorted if e.register_hex), first)
+        max_sev = max(group_sorted, key=lambda e: _SEVERITY_RANK.get(e.severity, 0)).severity
         clusters.append(
             AggregatedAlarmCluster(
                 device=device,
                 alarm_code=alarm_code,
-                severity=first.severity,
+                severity=max_sev,
                 count=len(group_sorted),
                 first_seen=first.timestamp,
                 last_seen=last.timestamp,

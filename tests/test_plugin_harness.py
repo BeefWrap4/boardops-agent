@@ -266,18 +266,19 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
     r_admin = client.get("/admin")
     assert r_admin.status_code == 200 and "READ-ONLY TELEMETRY" in r_admin.text and "chart-rag-120q" in r_admin.text
 
-    r_models = client.get("/models")
-    assert r_models.status_code == 200 and len(r_models.json()["models"]) >= 2
-
-    # 默认 AUTH_MODE=required 下匿名访问 /plugins 与 /ops/overview 必须返回 401
+    # 默认 AUTH_MODE=required 下匿名访问 /models、/plugins 与 /ops/overview 必须返回 401
+    assert client.get("/models").status_code == 401
     assert client.get("/plugins").status_code == 401
     assert client.get("/ops/overview").status_code == 401
 
-    # 认证为 oncall_lead（oncall_admin）后可访问 /plugins 与只读 /ops/overview
+    # 认证为 oncall_lead（oncall_admin）后可访问 /models、/plugins 与只读 /ops/overview
     seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
     login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert login is not None
     auth_hdr = {"Authorization": f"Bearer {login[1]}"}
+
+    r_models = client.get("/models", headers=auth_hdr)
+    assert r_models.status_code == 200 and len(r_models.json()["models"]) >= 2
 
     r_plugins = client.get("/plugins", headers=auth_hdr)
     assert r_plugins.status_code == 200 and len(r_plugins.json()["plugins"]) >= 4

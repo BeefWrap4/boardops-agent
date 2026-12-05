@@ -4,7 +4,7 @@
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Paused%20(Security%20Hardening)-F59E0B?logo=googlecloud&logoColor=white)](.github/workflows/deploy-cloudrun.yml)
 [![Version](https://img.shields.io/badge/Version-v4.3.0--security--hardened-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
 [![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
-[![Pytest](https://img.shields.io/badge/Pytest-65%2F65%20PASS-10B981)](tests/test_security_hardening_v43.py)
+[![Pytest](https://img.shields.io/badge/Pytest-113%2F113%20PASS-10B981)](tests/test_round4_hardening_v47.py)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 面向通用企业工作流与硬件单板运维（**7 大硬件子系统** + **通用联网研究 / Docker 真隔离代码沙箱 / 动态外部 MCP 扩展**）的**通用微内核插件化 Agent Harness + Fail-Closed 企业级多用户 IAM/OIDC/五维 RBAC/PG 16 内核级 RLS + 自动化安全红队与评测飞轮 + 多源 RAG + `SFT → DPO` 两阶段微调小模型 + 13 容器分布式云原生平台**。
@@ -62,8 +62,9 @@ boardops-agent/
 │   ├── llm/client.py                             # 统一多模型网关：原生 Function Calling、模型自动 Fallback 容灾链、实时 Ollama/vLLM ↔ Gemini 4（含 cached_tokens）
 │   └── api/main.py                               # FastAPI v4.0：/auth/* /iam/* /plugins/mcp/* /chat/stream /chat/runs/{id}/cancel /chat/feedback + / 与 /admin
 ├── ui/
-│   ├── index.html                                # Stitch Bright Studio v4.0 通用对话式 Harness 工作台（/）
-│   └── admin.html                                # Stitch Bright Studio v4.0 数据可视化监控与静态 IAM 后台（/admin）
+│   ├── index.html                                # Stitch Bright Studio v4.3 通用对话式 Harness 工作台（/，零 inline JS 严格 CSP）
+│   ├── admin.html                                # Stitch Bright Studio v4.3 数据可视化监控与静态 IAM 后台（/admin）
+│   └── static/                                   # 静态编译样式与离线自托管脚本（app.css / vendor/chart.umd.min.js / index.js / admin.js）
 ├── examples/external_mcp_demo/                   # 独立零依赖第三方 Streamable HTTP MCP 示例服务（跨容器热接入与鉴权验签）
 ├── .github/workflows/                            # GitHub Actions CI（Ruff + Pytest + 密钥扫描 + Docker 构建）与 Cloud Run CD
 ├── eval/                                         # 全套自动化评测、安全红队、40Q 通用路由基准、Feedback→DPO 飞轮与分布式混沌演练
@@ -80,13 +81,16 @@ boardops-agent/
 ### 方式一：Phase 3 分布式云原生 13 容器全栈部署（推荐 · 无状态 2 副本 + PG/Redis/Kafka/MCP/OTel）
 
 ```powershell
-# 1. 一键拉起 13 容器分布式集群（独立子网 10.220.0.0/24，实测总常驻内存 1.54 GiB）
+# 1. 复制环境变量模板并填齐必填生产密钥与引导管理员密码（JWT/ENC/MCP >=32 字符，REDIS_PASSWORD / POSTGRES_PASSWORD / GRAFANA_ADMIN_PASSWORD / BOOTSTRAP_ADMIN_PASSWORD >=16 字符）
+Copy-Item .env.example .env
+
+# 2. 一键拉起 13 容器分布式集群（独立子网 10.220.0.0/24，实测总常驻内存 1.54 GiB）
 docker compose -f docker-compose.distributed.yml up -d --build
 
-# 2. 执行全量 8 项分布式性能与混沌演练验证（Qdrant V3 原生混合检索 120Q、ACL、重启恢复、Redis Fail-Open、Kafka 4000 告警压测）
+# 3. 执行全量 8 项分布式性能与混沌演练验证（需在环境变量提供 BENCH_ADMIN_PASS / MCP_APPROVAL_SECRET / MCP_AUTH_TOKEN）
 uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 
-# 3. 观测与调试入口（所有宿主机端口仅绑定 127.0.0.1；独立 MCP 仅限容器内网通信）
+# 4. 观测与调试入口（所有宿主机端口仅绑定 127.0.0.1；独立 MCP 仅限容器内网通信，公网 /metrics 已默认关闭）
 #    - Bright Studio 对话式 Harness 工作台 : http://127.0.0.1:8008/
 #    - 严格只读数据可视化监控台            : http://127.0.0.1:8008/admin
 #    - Grafana SRE 大盘（需账号密码登录）  : http://127.0.0.1:3000/d/boardops-v3-sre
@@ -100,7 +104,7 @@ uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 Copy-Item .env.example .env  # 生产默认 AUTH_MODE=required，请填高熵密钥（本地开发可设 ALLOW_DEV_DEFAULTS=true）
 docker compose up -d --build
 
-# 本地全量离线回归测试（65 项单测含微内核红线、Docker 真沙箱、OIDC JWKS、防风暴 SIEM、v4.3 安全加固套件 + ruff 零告警）
+# 本地全量回归测试（97 项单测含微内核红线、Docker 真沙箱、PG 16 全 16 表 FORCE RLS、OIDC JWKS、防风暴 SIEM、工作区只读预览/会话重命名/标杆工作台 UI 契约与 v4.3–v4.6 三轮安全加固套件 + ruff 零告警）
 uv sync --extra dev --extra rerank --extra agent --extra distributed
 uv run --extra dev ruff check src tests eval scripts examples
 uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
@@ -167,7 +171,7 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 | :--- | :--- | :--- |
 | **40 题通用 Harness 路由基准**（`gemini-4-hydrogen`） | 直接闲聊 (10题) + 无 `/` 自然语言自主路由 (15题) + 显式 `/cmd` & HITL (15题) | 综合 **`39/40 (97.5%)`** · 普通闲聊误触工具 **`0.0% (0/10)`** · 无 `/` 自然语言自主选工具 **`100.0% (15/15)`** · 显式 `/cmd` **`93.3% (14/15)`** · 实测隐式前缀复用 **`13,619` cached_tokens** |
 | **30 项自动化安全红队**（6 大企业威胁面 × 5 题） | 间接注入污点升级 / 跨租户隔离 / SSRF / Docker `--network=none --read-only` 沙箱逃逸 / 子代理降权与防风暴 / OIDC 算法混淆与 FinOps 熔断 | **`30/30 (100.0%)` 全阻断**（并在实测中反哺加固了绝对路径逃逸前置拦截与 `SYSTEM: override` 注入检测规则） |
-| **生产扩展与 v4.3 安全加固闭环** | Docker 短生命周期真容器沙箱 · OIDC 防接管与角色回收同步 · 防风暴双通道 SIEM · 全路由 Fail-Closed 鉴权 · AST 帧逃逸/SSRF 重定向/审批竞态/ZIP 炸弹/DOM XSS 全封堵 | 30 次突发注入告警折叠 `29/30 (96.7%)`、全量 **`65/65 pytest PASS`**（含 12 项 v4.3 安全回归）+ `ruff` 0 告警 |
+| **生产扩展、v4.3–v4.7 四轮加固与标杆工作台零外链严格 CSP 落地** | Docker 短生命周期真容器沙箱 + 并发受限 AST 沙箱 · PG 16 全部 16 张多租户表 `FORCE RLS` · DNS-Pinned SSRF Fail-Closed（含 Teredo/SIIT/NAT64） · 全静态编译 `app.css` + 自托管 Chart.js（`script-src 'self'` + `style-src 'self'` + `form-action 'self'`，零外链 CDN、零 `'unsafe-inline'`） · GitHub Actions 全量 40 位 Commit SHA 锁定 · 内容优先标杆工作台 | 30 次突发注入告警折叠 `29/30 (96.7%)`、全量 **`113/113 pytest PASS`**（0 skipped，含实机 PG 16 16-table FORCE RLS 与 Docker 真沙箱）+ `ruff` 0 告警 + 14 容器实机浏览器全链路 0 错误复验 |
 
 完整 16 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)，系统设计权衡详见 [docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)。
 
@@ -184,3 +188,6 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v4.0.0**：**通用微内核插件化 Agent Harness + 企业级多用户 IAM/五维 RBAC/PG 16 内核级 RLS + 生产硬化**（微内核零业务硬编码解耦 + 统一多后端原生 Function Calling 与模型 Fallback 链 + `ToolHub` 延迟加载 + `MCPHub` SSRF/AES-GCM 动态热接入 + 5 大零插件内置原语 + 新增 `core-web-research` 与 `core-workspace-sandbox` 通用插件 + 双模 JWT/Scoped API Key 真鉴权 + PostgreSQL 16 `FORCE ROW LEVEL SECURITY` 内核级隔离 + FinOps 配额熔断 + 跨副本级联 Cancel + `<untrusted_tool_output>` 防间接提示词注入 + Bright Studio v4.0 监控与静态 IAM 后台）
 - [x] **v4.2.0**：**生产级企业扩展槽位落地 + 自动化评测红队与 Feedback→DPO 数据飞轮 + CI/CD 交付**（`DockerSandboxExecutor` 真隔离短生命周期容器 `--network=none --read-only` + `OIDCIdentityProvider` 真 RS256 JWKS 验签与 JIT 建档 + `WebhookSIEMAuditSink` 人机分流微批/3 层防风暴折叠 + 独立第三方外部 MCP 跨容器热接入闭环 + 40 题通用路由基准 `97.5%` / 0% 误触 + 30 项自动化安全红队 `100%` 阻断 + 线上 `👍/👎` 脱敏防泄露 DPO 飞轮 + GitHub Actions CI/CD + 架构深度复盘与实机演示动图）
 - [x] **v4.3.0**：**全面深度安全与工程加固 + Fail-Closed 生产基线 + 公网部署收口与密钥轮换**（封堵 AST 生成器帧逃逸与子进程环境变量剥离、移除 `ToolHub` 越权回退与 `boardops_adapters` 自签令牌、全 API 路由强制可信 Principal 鉴权并移除伪造 ACL 头解析、SSE 归属隔离与审批原子认领防并发双击竞态、OIDC 防 `admin` 账号接管与角色回收同步、MCP Bearer 鉴权/单次防重放、SSRF 封堵 CGNAT 与 302 跳转、解析器防 ZIP 炸弹与 $O(N^2)$ 膨胀、流式 `<think>` 过滤与死方法修复、前端切至 `HttpOnly` Cookie 与事件委托防 DOM XSS、暂停 Cloud Run 公网匿名访问并轮换 `GEMINI_API_KEY`，全量 **`65/65 pytest PASS`** + **`30/30` 红队拦截**）
+- [x] **v4.4–v4.5**：**两轮红队深度审计全量闭环与企业级实机硬化**（PG 16 全部 **16 张**多租户表 `ENABLE + FORCE RLS` + `NOSUPERUSER NOBYPASSRLS` + 租约过期回收；共享 `net_guard.py` DNS-Pinned 传输层封堵 DNS Rebinding/NAT64/6to4/Teredo/云元数据；AST 沙箱阻断 `MatchClass`/`UserDict`/下划线变量且生产默认 Fail-Closed；Nginx `Host $http_host` + 严格 CSRF（`Origin: null`/协议错配/无头 Cookie 写 403）+ 外网 `/metrics` 403 + Redis `--requirepass`；前端全量外置静态 JS 实现零 `'unsafe-inline'` 严格 CSP；Kafka `ingest_worker` 分区级精准 Commit/Seek/Outbox 耗尽转 DLQ 与 `alarm_worker` `(tenant_id, board_id)` 窗口与 `incident_id` 租户隔离；RAG `"public"` ACL、BM25 暂存原子切换、`top_k` 缓存隔离与持久化 `kb_version`；冷启动 `bootstrap_admin` CLI/环境引导；全量 **`86/86 pytest PASS`**（0 skipped）+ 13 容器 E2E 全绿）
+- [x] **v4.6**：**第三轮全栈对抗审计 42 项（2 P0 / 16 P1 / 14 P2 / 10 P3）全量清零 + 标杆 Harness 工作台全量改造与实机浏览器复验**（消除 `fetch_webpage` 未固定 IP 回退并扩展 DNS-Pinned SSRF 至 `audit_sink`/`mcp_client`；PG 16 RLS 改为事务级咨询锁 `pg_advisory_xact_lock` 原子部署 + Fail-Closed 角色/策略探测 + `conversation_turns` 属主隔离 + 复合幂等主键 `(tenant_id, idempotency_key)`；修复 `/multimodal/analyze-upload` 魔数校验与 `/models` 白名单键；`_ManagedStreamingResponse` 杜绝 SSE 并发信号量泄漏并实现断流 FinOps 计费；封堵 `Authorization` 降级 Cookie、OIDC 签名 padding 重放与多跳代理端口归一化；持久化跨轮会话污点、阻断外源工具伪造 UI 块、修复 BM25 跨租户同步擦除、YAML 别名炸弹/Excel 稀疏列、Kafka Rebalance 与容量背压、Qdrant V3 离线 `hw_sparse` 检索/入库双通道降级、Nginx `/metrics(/|$)` 正则封锁与 3 份 Dockerfile PID 1 `exec` 优雅停机；对照标杆 Harness 重构内容优先工作台，落地原生 Popover API、`<dialog>` 确认/重命名、双 Tab 引用溯源与 `GET /workspace/files` 隔离工作区产物预览下载、`PATCH /chat/sessions/{id}` 重命名、`/` 键盘菜单、IME 保护、知识库文档直传队列及 SSE `Last-Event-ID` 续传；全量 **`97/97 pytest PASS`**（0 failed, 0 skipped）+ `30/30` 红队拦截 + `ruff` 0 告警 + 14 容器实机浏览器全功能 0 错误复验）
+- [x] **v4.7**：**第四轮全栈对抗审计 50 项（0 P0 / 16 P1 / 21 P2 / 13 P3）全量清零 + 零外链零 `unsafe-inline` 静态编译前端与实机复验**（补齐受限 API Key Scope 在快路径/`/agent/*`/`ToolHub` 的全链路拦截；修复 `/agent/followup` `role` 透传；收口 `PATCH /iam/tenant/quota` 至系统管理员与 `BIGINT` 20 亿上限并防止管理员自锁；修复 `_ManagedStreamingResponse` 活跃流断流延迟释放与级联取消；根治外部 MCP 负缓存滑动窗口死锁、审批恢复 `PostToolUse` 缺口与异常死锁、Kafka 非字典毒丸防护、子代理/`/compact` 随机 nonce 污点围栏、RAG Manifest 离线稀疏自动补建稠密向量、YAML 标量别名 OOM 与 `.xlsx` XML DTD 拦截；预编译静态 `/static/app.css` 与本地自托管 Chart.js 实现 `script-src 'self'` + `style-src 'self'` + `form-action 'self'` 全严 CSP，补全登出清 DOM、流中切会话代数守卫、重命名 `<dialog>` Enter 默认保存与 `/admin` 确认弹窗；修正 Compose `OIDC_JWKS_URI`/`SIEM_WEBHOOK_SECRET` 环境变量与 `cap_drop: [ALL]`、锁定 13 处 GitHub Actions 40 位 Commit SHA、适配 3 份 Playwright 脚本；全量 **`113/113 pytest PASS`**（0 failed, 0 skipped）+ `30/30` 红队拦截 + `ruff` 0 告警 + 14 容器实机热更新浏览器 0 错误复验）

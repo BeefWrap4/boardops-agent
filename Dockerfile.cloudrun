@@ -2,17 +2,24 @@
 # 内置 2,680 切片压缩硬件 BM25+V2.1 软路由索引、4 张预渲染 TI 图表、4 大标准通用+硬件插件、双模 JWT/RBAC 鉴权、全部 v2.x/v3.x/v4.0 实测报告与 Bright Studio v4.0 UI
 FROM python:3.12-slim
 
+ARG PIP_INDEX_URL=https://pypi.org/simple/
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple/
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
+    UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX} \
     DEMO_MODE=false \
     AUTH_MODE=required \
+    TRUST_MANAGED_PROXY=true \
+    SANDBOX_BACKEND=ast \
+    WORKSPACE_SANDBOX_DIR=/tmp/boardops_workspaces \
     DEFAULT_LLM_PROVIDER=gemini \
     PORT=8080
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
 
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --extra agent --no-install-project
@@ -37,4 +44,7 @@ USER boardops
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "uv run --no-sync uvicorn boardops.api.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8080\")}/health', timeout=3)"
+
+CMD ["sh", "-c", "exec /app/.venv/bin/uvicorn boardops.api.main:app --host 0.0.0.0 --port ${PORT:-8080}"]

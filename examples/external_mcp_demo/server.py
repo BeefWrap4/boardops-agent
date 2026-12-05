@@ -9,6 +9,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import threading
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Request
 
 app = FastAPI(title="External Enterprise Ops MCP Demo", version="1.0.0")
+_TICKETS_LOCK = threading.Lock()
+_MAX_TICKETS = 200
 
 _TICKETS: list[dict[str, Any]] = [
     {
@@ -110,7 +113,12 @@ def health() -> dict[str, Any]:
 @app.post("/mcp")
 async def mcp_jsonrpc(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _check_auth(authorization)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: invalid JSON"}}
+    if not isinstance(body, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     rpc_id = body.get("id")
     method = str(body.get("method") or "")
     params = body.get("params") or {}
@@ -124,9 +132,11 @@ async def mcp_jsonrpc(request: Request, authorization: str | None = Header(defau
         if name == "ticket_search":
             q = str(args.get("query") or "").strip().lower()
             st = str(args.get("status") or "").strip().lower()
+            with _TICKETS_LOCK:
+                snapshot = list(_TICKETS)
             hits = [
                 t
-                for t in _TICKETS
+                for t in snapshot
                 if (not st or t["status"] == st)
                 and (not q or q in t["title"].lower() or q in t["owner"].lower() or q in t["ticket_id"].lower())
             ]
@@ -146,7 +156,10 @@ async def mcp_jsonrpc(request: Request, authorization: str | None = Header(defau
                 "owner": str(args.get("owner") or "oncall"),
                 "updated_at": datetime.now(UTC).isoformat(),
             }
-            _TICKETS.append(rec)
+            with _TICKETS_LOCK:
+                _TICKETS.append(rec)
+                if len(_TICKETS) > _MAX_TICKETS:
+                    del _TICKETS[: len(_TICKETS) - _MAX_TICKETS]
             out = {"created": True, "ticket": rec}
         else:
             return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}

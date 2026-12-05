@@ -75,6 +75,7 @@ def test_oidc_jwks_rs256_verification_jit_and_alg_confusion_defense() -> None:
         jwks_uri="https://idp.example.internal/jwks.json",
         role_claim="groups",
         group_role_map={"boardops-admins": "platform_admin", "sre-oncall": "oncall_admin"},
+        allowed_tenants={"corp_a"},
     )
     provider._fetch_jwks_keys = lambda force_refresh=False: [pub_jwk]  # type: ignore[method-assign]
 

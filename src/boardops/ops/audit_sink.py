@@ -14,9 +14,12 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
-import httpx
-
 from boardops.config import Settings, get_settings
+from boardops.ops.net_guard import (
+    build_pinned_httpx_client,
+    sanitize_url_for_log,
+    validate_and_resolve_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -135,9 +138,14 @@ class WebhookSIEMAuditSink(AuditSink):
         return bool(self.alert_webhook_url)
 
     def _default_post(self, url: str, body_bytes: bytes, headers: dict[str, str]) -> int:
-        resp = httpx.post(url, content=body_bytes, headers=headers, timeout=self.timeout_sec)
-        resp.raise_for_status()
-        return resp.status_code
+        # 始终经 net_guard 阻断云元数据/链路本地/NAT64 并执行 DNS 钉扎直连（允许内网 SIEM/企业 Webhook）
+        ok, reason, pinned_ip = validate_and_resolve_url(url, allow_private=True)
+        if not ok:
+            raise ValueError(f"Audit webhook URL blocked by SSRF policy: {reason}")
+        with build_pinned_httpx_client(url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False) as client:
+            resp = client.post(url, content=body_bytes, headers=headers)
+            resp.raise_for_status()
+            return resp.status_code
 
     def _post_with_retry(self, url: str, payload_obj: dict[str, Any]) -> bool:
         body_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -163,7 +171,12 @@ class WebhookSIEMAuditSink(AuditSink):
                 return True
             except Exception as exc:  # noqa: BLE001
                 if attempt + 1 >= self.max_retries:
-                    logger.warning("Audit webhook delivery failed after %d attempts (%s): %s", self.max_retries, url, exc)
+                    logger.warning(
+                        "Audit webhook delivery failed after %d attempts (%s): %s",
+                        self.max_retries,
+                        sanitize_url_for_log(url),
+                        exc,
+                    )
                     return False
                 time.sleep(min(1.5, 0.1 * (2**attempt)))
         return False
@@ -204,11 +217,18 @@ class WebhookSIEMAuditSink(AuditSink):
                 alert_to_send = self._evaluate_human_alert_locked(envelope, ts_mono)
 
         if self._async_mode and self._worker is not None and self._worker.is_alive():
-            # 生产异步模式：绝不在业务请求线程同步发起阻塞 HTTP 外发，入有界队列并唤醒后台线程
+            # 生产异步模式：绝不在业务请求线程同步发起阻塞 HTTP 外发，入有界队列并唤醒后台线程；队列溢出时记入死信与失败统计
             with self._lock:
                 if batch_to_send:
+                    if len(self._pending_batches) >= (self._pending_batches.maxlen or 128):
+                        dropped = self._pending_batches.popleft()
+                        self._stats["siem_failed"] += 1
+                        self._dead_letter.append({"channel": "siem_overflow", "count": len(dropped), "batch": dropped[:2]})
                     self._pending_batches.append(batch_to_send)
                 if alert_to_send is not None:
+                    if len(self._pending_alerts) >= (self._pending_alerts.maxlen or 128):
+                        self._pending_alerts.popleft()
+                        self._stats["alerts_failed"] += 1
                     self._pending_alerts.append(alert_to_send)
             if batch_to_send or alert_to_send is not None:
                 self._wake_event.set()
@@ -230,6 +250,13 @@ class WebhookSIEMAuditSink(AuditSink):
             if ev_rank < _SEVERITY_RANK["medium"]:
                 self._stats["alerts_below_threshold"] += 1
                 return None
+            # 插入前即执行有界淘汰，杜绝大量低频 unique-actor 喷洒引发 _burst_tracker 内存泄漏
+            if len(self._burst_tracker) >= 4096:
+                stale_b = [k for k, d in list(self._burst_tracker.items()) if not d or now_ts - d[-1] > 60.0]
+                for k in stale_b:
+                    self._burst_tracker.pop(k, None)
+                while len(self._burst_tracker) >= 4096:
+                    self._burst_tracker.pop(next(iter(self._burst_tracker)))
             # MEDIUM 事件（如 rbac_denied / llm_fallback）：仅同用户 60s 内连续触发 >= burst_threshold 才升级
             bkey = (envelope["tenant_id"], envelope["event_type"], envelope["actor"])
             dq = self._burst_tracker.setdefault(bkey, deque())
@@ -242,12 +269,29 @@ class WebhookSIEMAuditSink(AuditSink):
             escalated_burst = True
             dq.clear()
 
-        # 第二层：按 (tenant_id, event_type) 滑动冷却窗折叠
+        # 第二层：按 (tenant_id, event_type) 滑动冷却窗折叠（有界淘汰防长时运行内存膨胀）
+        if len(self._burst_tracker) > 4096:
+            stale_b = [k for k, dq in list(self._burst_tracker.items()) if not dq or now_ts - dq[-1] > 60.0]
+            for k in stale_b:
+                self._burst_tracker.pop(k, None)
+            while len(self._burst_tracker) > 4096:
+                self._burst_tracker.pop(next(iter(self._burst_tracker)))
+        if len(self._cooldown_state) > 4096:
+            stale_c = [
+                k
+                for k, st in list(self._cooldown_state.items())
+                if st.get("folded_count", 0) == 0 and (now_ts - float(st.get("last_sent_at", 0.0))) >= self.alert_cooldown_sec
+            ]
+            for k in stale_c:
+                self._cooldown_state.pop(k, None)
+            while len(self._cooldown_state) > 4096:
+                self._cooldown_state.pop(next(iter(self._cooldown_state)))
         ckey = (envelope["tenant_id"], envelope["event_type"])
         state = self._cooldown_state.get(ckey)
         if state is not None and (now_ts - state["last_sent_at"]) < self.alert_cooldown_sec:
             state["folded_count"] += 1
-            state["actors"].add(envelope["actor"])
+            if len(state["actors"]) < 50:
+                state["actors"].add(envelope["actor"])
             if envelope["trace_id"] and len(state["sample_traces"]) < 5:
                 state["sample_traces"].append(envelope["trace_id"])
             state["latest_payload"] = envelope["payload"]
@@ -270,7 +314,8 @@ class WebhookSIEMAuditSink(AuditSink):
                 }
             else:
                 state["folded_count"] += 1
-                state["actors"].add(envelope["actor"])
+                if len(state["actors"]) < 50:
+                    state["actors"].add(envelope["actor"])
             return None
 
         prior_folded = int(state["folded_count"]) if state is not None else 0

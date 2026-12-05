@@ -106,7 +106,7 @@ class BoardDiagnosisAgent:
         total_ms: float,
         *,
         thread_id: str | None = None,
-        status: Literal["completed", "pending_approval", "rejected"] = "completed",
+        status: Literal["completed", "pending_approval", "rejected", "failed"] = "completed",
         pending_approval: dict[str, Any] | None = None,
     ) -> DiagnosisReport:
         diag = StructuredDiagnosis.model_validate(final_state["diagnosis"])
@@ -161,13 +161,17 @@ class BoardDiagnosisAgent:
         model: str | None = None,
         max_retries: int = 1,
         thread_id: str | None = None,
+        session_id: str = "",
         require_approval: bool = False,
         acl_context: ACLContext | None = None,
     ) -> DiagnosisReport:
         """同步执行端到端状态机诊断；当命中高危修复且 require_approval=True 时自动挂起并落盘 Checkpoint。"""
         t0 = time.perf_counter()
         tid = thread_id or f"th_{uuid.uuid4().hex[:12]}"
-        config = {"configurable": {"thread_id": tid}}
+        eff_tenant = acl_context.tenant_id if acl_context else "default"
+        # 在 Checkpointer 内部按租户命名空间隔离 thread_id，杜绝无审批工单时跨租户 checkpoint 覆盖/劫持
+        scoped_tid = f"{eff_tenant}:{tid}"
+        config = {"configurable": {"thread_id": scoped_tid}}
 
         with trace_span(
             "agent.diagnose",
@@ -181,6 +185,7 @@ class BoardDiagnosisAgent:
                 {
                     "scenario_id": scenario_id,
                     "thread_id": tid,
+                    "session_id": session_id,
                     "provider": provider,
                     "model": model,
                     "max_retries": max_retries,
@@ -240,34 +245,39 @@ class BoardDiagnosisAgent:
         idempotency_key: str | None = None,
         reason: str = "",
     ) -> DiagnosisReport:
-        """从 PostgreSQL / Memory Checkpointer 恢复被 interrupt() 挂起的诊断工作流（严格校验租户归属与单次消费状态）。"""
+        """从 PostgreSQL / Memory Checkpointer 恢复被 interrupt() 挂起的诊断工作流（严格校验租户归属与服务端确定性幂等键）。"""
         t0 = time.perf_counter()
-        config = {"configurable": {"thread_id": thread_id}}
+        ticket = (
+            self._trace_store.get_approval_ticket(thread_id)
+            if self._trace_store is not None
+            and hasattr(self._trace_store, "get_approval_ticket")
+            else None
+        )
+        if ticket is not None:
+            ticket_tenant = str(ticket.get("tenant_id") or "default")
+            if tenant_id and ticket_tenant != tenant_id:
+                raise PermissionError(
+                    f"Approval ticket '{thread_id}' does not belong to tenant '{tenant_id}'."
+                )
+            if ticket.get("status") != "PENDING":
+                raise ValueError(
+                    f"Approval ticket '{thread_id}' is already finalized ({ticket.get('status')})."
+                )
+        eff_lookup_tenant = tenant_id or (str(ticket.get("tenant_id") or "default") if ticket else "default")
+        scoped_config = {"configurable": {"thread_id": f"{eff_lookup_tenant}:{thread_id}"}}
+        legacy_config = {"configurable": {"thread_id": thread_id}}
 
         with trace_span(
             "agent.resume_approval",
             {"thread_id": thread_id, "approved": approved, "approver": approver},
         ):
+            config = scoped_config
             snap = self._graph.get_state(config)
             if snap is None or not snap.values:
+                snap = self._graph.get_state(legacy_config)
+                config = legacy_config
+            if snap is None or not snap.values:
                 raise KeyError(f"Checkpoint not found for thread_id='{thread_id}'")
-
-            ticket = (
-                self._trace_store.get_approval_ticket(thread_id)
-                if self._trace_store is not None
-                and hasattr(self._trace_store, "get_approval_ticket")
-                else None
-            )
-            if ticket is not None:
-                ticket_tenant = str(ticket.get("tenant_id") or "default")
-                if tenant_id and ticket_tenant != tenant_id:
-                    raise PermissionError(
-                        f"Approval ticket '{thread_id}' does not belong to tenant '{tenant_id}'."
-                    )
-                if ticket.get("status") != "PENDING":
-                    raise ValueError(
-                        f"Approval ticket '{thread_id}' is already finalized ({ticket.get('status')})."
-                    )
 
             pending = _extract_interrupt_payload(getattr(snap, "interrupts", None))
             if pending is None:
@@ -282,7 +292,30 @@ class BoardDiagnosisAgent:
             scenario_id = str(pending.get("scenario_id") or snap.values.get("scenario_id", ""))
             action_name = str(pending.get("action_name", ""))
             target_device = str(pending.get("target_device", ""))
-            idem_key = idempotency_key or f"idem_{thread_id}_{action_name}"
+            # 强制绑定服务端确定性工单幂等键（完全忽略客户端伪造键），杜绝跨租户回执探测与幂等绕过
+            bound_idem = (
+                str(pending.get("idempotency_key") or "")
+                or (str((ticket.get("payload") or {}).get("idempotency_key") or "") if ticket else "")
+            )
+            _ = idempotency_key
+            idem_key = bound_idem or f"idem_{pending_tenant}_{thread_id}_{action_name}"
+
+            # 原子状态跃迁 PENDING -> EXECUTING/REJECTED：彻底关闭并发双击双重执行窗口
+            if (
+                ticket is not None
+                and self._trace_store is not None
+                and hasattr(self._trace_store, "claim_approval_ticket")
+            ):
+                claimed = self._trace_store.claim_approval_ticket(
+                    thread_id,
+                    new_status="EXECUTING" if approved else "REJECTED",
+                    approver=approver,
+                    tenant_id=pending_tenant,
+                )
+                if not claimed:
+                    raise ValueError(
+                        f"Approval ticket '{thread_id}' is already claimed or finalized."
+                    )
 
             approval_token = ""
             if approved:
@@ -294,27 +327,54 @@ class BoardDiagnosisAgent:
                     target_device=target_device,
                     approver=approver,
                     idempotency_key=idem_key,
+                    tenant_id=pending_tenant,
                 )
 
-            final_state = self._graph.invoke(
-                Command(
-                    resume={
-                        "approved": approved,
-                        "approver": approver,
-                        "approval_token": approval_token,
-                        "idempotency_key": idem_key,
-                        "role": approver_role,
-                        "reason": reason,
-                    }
-                ),
-                config=config,
-            )
+            try:
+                final_state = self._graph.invoke(
+                    Command(
+                        resume={
+                            "approved": approved,
+                            "approver": approver,
+                            "approval_token": approval_token,
+                            "idempotency_key": idem_key,
+                            "tenant_id": pending_tenant,
+                            "role": approver_role,
+                            "reason": reason,
+                        }
+                    ),
+                    config=config,
+                )
+            except Exception as exc:
+                if self._trace_store is not None and hasattr(self._trace_store, "upsert_approval_ticket"):
+                    self._trace_store.upsert_approval_ticket(
+                        thread_id=thread_id,
+                        scenario_id=scenario_id,
+                        action_name=action_name,
+                        target_device=target_device,
+                        status="FAILED",
+                        payload=pending,
+                        approver=approver,
+                        approval_token=None,
+                        result={"ok": False, "error": str(exc)},
+                        tenant_id=pending_tenant,
+                    )
+                raise
 
             decision_label = "approved" if approved else "rejected"
             record_approval_interrupt(action_name or "unknown", decision_label)
 
             remediation = final_state.get("remediation_result")
-            ticket_status = "APPROVED_EXECUTED" if approved else "REJECTED"
+            executed_ok = bool(isinstance(remediation, dict) and remediation.get("executed") is True)
+            if not approved:
+                ticket_status = "REJECTED"
+                rep_status = "rejected"
+            elif executed_ok:
+                ticket_status = "APPROVED_EXECUTED"
+                rep_status = "completed"
+            else:
+                ticket_status = "APPROVED_FAILED"
+                rep_status = "failed"
             if self._trace_store is not None and hasattr(
                 self._trace_store, "upsert_approval_ticket"
             ):
@@ -336,7 +396,7 @@ class BoardDiagnosisAgent:
                 dict(final_state),
                 round((time.perf_counter() - t0) * 1000.0, 2),
                 thread_id=thread_id,
-                status="completed" if approved else "rejected",
+                status=rep_status,
             )
 
     def diagnose_stream(
@@ -347,16 +407,19 @@ class BoardDiagnosisAgent:
         model: str | None = None,
         max_retries: int = 1,
         thread_id: str | None = None,
+        session_id: str = "",
         require_approval: bool = False,
         acl_context: ACLContext | None = None,
     ) -> Iterator[dict[str, Any]]:
         """基于 LangGraph 原生 .stream(stream_mode='updates') 逐节点实时推送 SSE 状态事件。"""
         t0 = time.perf_counter()
         tid = thread_id or f"th_{uuid.uuid4().hex[:12]}"
-        config = {"configurable": {"thread_id": tid}}
+        eff_tenant = acl_context.tenant_id if acl_context else "default"
+        config = {"configurable": {"thread_id": f"{eff_tenant}:{tid}"}}
         merged_state: dict[str, Any] = {
             "scenario_id": scenario_id,
             "thread_id": tid,
+            "session_id": session_id,
             "provider": provider,
             "model": model,
             "max_retries": max_retries,
@@ -389,6 +452,21 @@ class BoardDiagnosisAgent:
                         "trace_step": latest_step,
                     }
 
+        if pending is not None:
+            trace_list = list(merged_state.get("trace") or [])
+            trace_list.append(
+                TraceStep(
+                    node="request_remediation_approval",
+                    status="pending_approval",
+                    latency_ms=0.0,
+                    summary=(
+                        f"已挂起等待人工审批高危写操作 {pending.get('action_name')}"
+                        f"（thread_id={tid}）"
+                    ),
+                ).model_dump()
+            )
+            merged_state["trace"] = trace_list
+
         report = self._state_to_report(
             scenario_id,
             merged_state,
@@ -409,6 +487,7 @@ class BoardDiagnosisAgent:
         model: str | None = None,
         acl_context: ACLContext | None = None,
         owner_user_id: str = "u_oncall",
+        role: str | None = None,
     ) -> dict[str, Any]:
         """基于持久化长短期记忆裁剪的多轮故障追问（严格租户隔离 + 不可信手册数据围栏）。"""
         acl = acl_context or ACLContext()
@@ -417,6 +496,8 @@ class BoardDiagnosisAgent:
             max_chars=3200,
             max_recent_turns=8,
             tenant_id=acl.tenant_id,
+            owner_user_id=owner_user_id,
+            role=role or acl.role,
         )
         extra_docs: list[dict[str, Any]] = []
         if self._rag_engine is not None:

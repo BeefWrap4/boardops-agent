@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -97,6 +98,8 @@ class _ThinkTagStreamFilter:
 
     _OPEN = "<think>"
     _CLOSE = "</think>"
+    _OPEN_RE = re.compile(r"<think>", re.IGNORECASE)
+    _CLOSE_RE = re.compile(r"</think>", re.IGNORECASE)
 
     def __init__(self) -> None:
         self._in_think = False
@@ -109,28 +112,27 @@ class _ThinkTagStreamFilter:
         self._pending = ""
         out: list[str] = []
         while buf:
-            low = buf.lower()
             if not self._in_think:
-                idx = low.find(self._OPEN)
-                if idx != -1:
-                    if idx > 0:
-                        out.append(buf[:idx])
-                    buf = buf[idx + len(self._OPEN) :]
+                m = self._OPEN_RE.search(buf)
+                if m is not None:
+                    if m.start() > 0:
+                        out.append(buf[: m.start()])
+                    buf = buf[m.end() :]
                     self._in_think = True
                     continue
-                keep = self._partial_suffix_len(low, self._OPEN)
+                keep = self._partial_suffix_len(buf.lower(), self._OPEN)
                 if keep:
                     out.append(buf[:-keep])
                     self._pending = buf[-keep:]
                 else:
                     out.append(buf)
                 break
-            idx = low.find(self._CLOSE)
-            if idx != -1:
-                buf = buf[idx + len(self._CLOSE) :]
+            m = self._CLOSE_RE.search(buf)
+            if m is not None:
+                buf = buf[m.end() :]
                 self._in_think = False
                 continue
-            keep = self._partial_suffix_len(low, self._CLOSE)
+            keep = self._partial_suffix_len(buf.lower(), self._CLOSE)
             if keep:
                 self._pending = buf[-keep:]
             break
@@ -174,17 +176,39 @@ class LLMGateway:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         # 懒加载客户端指针：真正发请求时才初始化连接，避免无网络/未填 Key 时启动即报错
+        self._client_lock = threading.Lock()
         self._local_client: OpenAI | None = None
         self._gemini_client: genai.Client | None = None
         self._gemini_beta_client: genai.Client | None = None
 
+    def _is_ollama_backend(self) -> bool:
+        """仅在本地推理地址指向 Ollama 时注入 `extra_body={'think': False}`，避免 vLLM/OpenAI 返回 HTTP 400。"""
+        base = (self.settings.local_llm_base_url or "").lower()
+        key = (self.settings.local_llm_api_key or "").lower()
+        return ("11434" in base) or ("ollama" in base) or ("ollama" in key)
+
+    def close(self) -> None:
+        """关闭已创建的本地/云端 HTTP 连接池。"""
+        with self._client_lock:
+            for attr in ("_local_client", "_gemini_client", "_gemini_beta_client"):
+                client = getattr(self, attr, None)
+                if client is not None and hasattr(client, "close"):
+                    try:
+                        client.close()
+                    except Exception as close_exc:  # noqa: BLE001
+                        logger.debug("LLM client close skipped: %s", close_exc)
+                setattr(self, attr, None)
+
     def _get_local_client(self) -> OpenAI:
         """获取本地 OpenAI 兼容客户端（用于连接 Ollama 或 vLLM）。"""
         if self._local_client is None:
-            self._local_client = OpenAI(
-                base_url=self.settings.local_llm_base_url,
-                api_key=self.settings.local_llm_api_key,
-            )
+            with self._client_lock:
+                if self._local_client is None:
+                    self._local_client = OpenAI(
+                        base_url=self.settings.local_llm_base_url,
+                        api_key=self.settings.local_llm_api_key,
+                        max_retries=0,
+                    )
         return self._local_client
 
     def _get_gemini_client(self) -> genai.Client:
@@ -195,10 +219,13 @@ class LLMGateway:
                 "或切换 provider='local' 使用本地 Ollama/vLLM 私有化推理。"
             )
         if self._gemini_client is None:
-            self._gemini_client = genai.Client(
-                api_key=self.settings.gemini_api_key,
-                http_options={"timeout": 90_000},
-            )
+            with self._client_lock:
+                if self._gemini_client is None:
+                    timeout_ms = max(5_000, int(self.settings.llm_timeout_sec * 1000))
+                    self._gemini_client = genai.Client(
+                        api_key=self.settings.gemini_api_key,
+                        http_options={"timeout": timeout_ms},
+                    )
         return self._gemini_client
 
     def _get_gemini_beta_client(self) -> genai.Client:
@@ -206,10 +233,13 @@ class LLMGateway:
         if not self.settings.gemini_api_key:
             raise ValueError("调用 Gemini Decisions API 需要配置 GEMINI_API_KEY。")
         if self._gemini_beta_client is None:
-            self._gemini_beta_client = genai.Client(
-                api_key=self.settings.gemini_api_key,
-                http_options={"api_version": "v1beta", "timeout": 60_000},
-            )
+            with self._client_lock:
+                if self._gemini_beta_client is None:
+                    timeout_ms = max(5_000, int(self.settings.llm_timeout_sec * 1000))
+                    self._gemini_beta_client = genai.Client(
+                        api_key=self.settings.gemini_api_key,
+                        http_options={"api_version": "v1beta", "timeout": timeout_ms},
+                    )
         return self._gemini_beta_client
 
     def generate(
@@ -251,25 +281,63 @@ class LLMGateway:
                 if disable_thinking:
                     if "qwen3" in target_model.lower():
                         msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
-                    local_kwargs["extra_body"] = {"think": False}
+                    if self._is_ollama_backend():
+                        local_kwargs["extra_body"] = {"think": False}
                 return self._get_local_client().chat.completions.create(**local_kwargs)
 
             fallback_used = False
             try:
                 resp = _call_local(active_model)
             except Exception as primary_exc:
+                if _is_non_retryable_client_error(primary_exc):
+                    raise
                 fb_model = self.settings.local_fallback_model
-                if fb_model and fb_model != active_model:
+                local_chain_models = [
+                    m
+                    for p_c, m in parse_fallback_chain(self.settings.llm_fallback_chain)
+                    if p_c == "local" and m != active_model
+                ]
+                if fb_model and fb_model != active_model and fb_model not in local_chain_models:
+                    local_chain_models.insert(0, fb_model)
+                resp = None
+                for cand_m in local_chain_models:
+                    record_llm_fallback(f"local:{active_model}", f"local:{cand_m}")
                     logger.warning(
                         "主模型 %s 调用失败 (%s)，自动触发熔断降级至备用模型 %s",
                         active_model,
                         primary_exc,
-                        fb_model,
+                        cand_m,
                     )
-                    active_model = fb_model
-                    fallback_used = True
-                    resp = _call_local(active_model)
-                else:
+                    try:
+                        resp = _call_local(cand_m)
+                        active_model = cand_m
+                        fallback_used = True
+                        break
+                    except Exception as fb_exc:  # noqa: BLE001
+                        logger.warning("备用本地模型 %s 调用失败: %s", cand_m, fb_exc)
+                        continue
+                if resp is None:
+                    if self.settings.allow_cloud_fallback_for_confidential and self.settings.gemini_api_key:
+                        cloud_cands = [
+                            m
+                            for p_c, m in parse_fallback_chain(self.settings.llm_fallback_chain)
+                            if p_c == "gemini"
+                        ]
+                        if cloud_cands:
+                            record_llm_fallback(f"local:{active_model}", f"gemini:{cloud_cands[0]}")
+                            cloud_resp = self.generate(
+                                prompt,
+                                system_instruction=system_instruction,
+                                provider="gemini",
+                                model=cloud_cands[0],
+                                temperature=temperature,
+                                max_tokens=max_tokens,
+                                cached_content=cached_content,
+                                json_mode=json_mode,
+                                disable_thinking=disable_thinking,
+                            )
+                            cloud_resp.fallback_used = True
+                            return cloud_resp
                     raise
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -353,6 +421,8 @@ class LLMGateway:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         usage = interaction.usage
         in_toks = getattr(usage, "total_input_tokens", 0) or 0
+        thought_toks = getattr(usage, "total_thought_tokens", 0) or 0
+        out_toks = (getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
         cached_toks = getattr(usage, "total_cached_tokens", 0) or 0
         observe_kv_cache_tokens(in_toks, cached_toks)
         return LLMResponse(
@@ -361,9 +431,9 @@ class LLMGateway:
             model=active_model,
             latency_ms=round(elapsed_ms, 2),
             input_tokens=in_toks,
-            output_tokens=getattr(usage, "total_output_tokens", 0) or 0,
+            output_tokens=out_toks,
             cached_tokens=cached_toks,
-            total_tokens=getattr(usage, "total_tokens", 0) or 0,
+            total_tokens=(getattr(usage, "total_tokens", 0) or (in_toks + out_toks)),
             redacted_tags=redacted_tags,
         )
 
@@ -397,7 +467,7 @@ class LLMGateway:
                 "stream": True,
                 "timeout": self.settings.llm_timeout_sec,
             }
-            if disable_thinking:
+            if disable_thinking and self._is_ollama_backend():
                 stream_kwargs["extra_body"] = {"think": False}
             stream = self._get_local_client().chat.completions.create(**stream_kwargs)
             think_filter = _ThinkTagStreamFilter()
@@ -442,7 +512,11 @@ class LLMGateway:
         gemini_stream = self._get_gemini_client().interactions.create(**kwargs)
         try:
             for event in gemini_stream:
-                if getattr(event, "event_type", "") == "step.delta":
+                ev_type = getattr(event, "event_type", "")
+                if ev_type == "error":
+                    err_obj = getattr(event, "error", None)
+                    raise RuntimeError(f"Gemini stream error: {err_obj}")
+                if ev_type == "step.delta":
                     delta_obj = getattr(event, "delta", None)
                     if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
                         txt = getattr(delta_obj, "text", "") or ""
@@ -489,7 +563,7 @@ class LLMGateway:
                 "stream_options": {"include_usage": True},
                 "timeout": self.settings.llm_timeout_sec,
             }
-            if disable_thinking:
+            if disable_thinking and self._is_ollama_backend():
                 stream_kwargs["extra_body"] = {"think": False}
             stream = self._get_local_client().chat.completions.create(**stream_kwargs)
             think_filter = _ThinkTagStreamFilter()
@@ -530,7 +604,7 @@ class LLMGateway:
             }
             return
 
-        # 云端 Gemini：拆分 Layer 0 system_instruction 与多轮消息体（全部外发文本含 system 均脱敏）
+        # 云端 Gemini：拆分 Layer 0 system_instruction 与多轮消息体（全部外发文本含 system 均脱敏，并采集真实 usage）
         sys_parts = [redact_sensitive_info(m["content"])[0] for m in messages if m.get("role") == "system"]
         system_instruction = "\n".join(sys_parts).strip()
         conv_lines = []
@@ -541,23 +615,57 @@ class LLMGateway:
             conv_lines.append(f"[{m.get('role', 'user').upper()}] {safe_txt}")
         merged_input = "\n\n".join(conv_lines)
         active_model = model or self.settings.gemini_model
-        for delta in self.generate_stream(
-            merged_input,
-            system_instruction=system_instruction,
-            provider="gemini",
-            model=active_model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            disable_thinking=disable_thinking,
-        ):
-            yield {"type": "token", "delta": delta}
+        stream_gen_cfg: dict[str, Any] = {
+            "temperature": temperature,
+            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+        }
+        if disable_thinking and active_model.startswith("gemini-4"):
+            stream_gen_cfg["thinking_level"] = "low"
+        g_kwargs: dict[str, Any] = {
+            "model": active_model,
+            "input": merged_input,
+            "store": False,
+            "stream": True,
+            "generation_config": stream_gen_cfg,
+        }
+        if system_instruction:
+            g_kwargs["system_instruction"] = system_instruction
+
+        in_toks = 0
+        out_toks = 0
+        cached_toks = 0
+        gemini_stream = self._get_gemini_client().interactions.create(**g_kwargs)
+        try:
+            for event in gemini_stream:
+                ev_type = getattr(event, "event_type", "")
+                if ev_type == "step.delta":
+                    delta_obj = getattr(event, "delta", None)
+                    if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
+                        txt = getattr(delta_obj, "text", "") or ""
+                        if txt:
+                            yield {"type": "token", "delta": txt}
+                elif ev_type in ("interaction.completed", "interaction.complete"):
+                    inter = getattr(event, "interaction", None)
+                    usage = getattr(inter, "usage", None) if inter is not None else None
+                    if usage is not None:
+                        in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
+                        thought_toks = int(getattr(usage, "total_thought_tokens", 0) or 0)
+                        out_toks = int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
+                        cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
+                elif ev_type == "error":
+                    err_obj = getattr(event, "error", None)
+                    raise RuntimeError(f"Gemini stream error: {err_obj}")
+        finally:
+            if hasattr(gemini_stream, "close"):
+                gemini_stream.close()
+        observe_kv_cache_tokens(in_toks, cached_toks)
         yield {
             "type": "usage",
             "provider": "gemini",
             "model": active_model,
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0,
+            "input_tokens": in_toks,
+            "output_tokens": out_toks,
+            "cached_tokens": cached_toks,
         }
 
     def generate_agent_turn_stream(
@@ -572,6 +680,7 @@ class LLMGateway:
         disable_thinking: bool = True,
         fallback_chain: list[tuple[ProviderName, str]] | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        model_allowed_fn: Callable[[str], bool] | None = None,
     ) -> Iterator[dict[str, Any]]:
         """v4.0 通用微内核统一多后端 Function Calling + LLM 自动 Fallback 路由 + 级联取消生成器。
 
@@ -590,6 +699,8 @@ class LLMGateway:
         configured_chain = fallback_chain if fallback_chain is not None else parse_fallback_chain(self.settings.llm_fallback_chain)
         for cand in configured_chain:
             if cand not in candidates:
+                if model_allowed_fn is not None and not model_allowed_fn(cand[1]):
+                    continue
                 if cand[0] == "gemini":
                     if not self.settings.gemini_api_key:
                         continue
@@ -606,7 +717,7 @@ class LLMGateway:
                 candidates.append(cand)
         if primary_provider == "local" and self.settings.local_fallback_model:
             fb_local: tuple[ProviderName, str] = ("local", self.settings.local_fallback_model)
-            if fb_local not in candidates:
+            if fb_local not in candidates and (model_allowed_fn is None or model_allowed_fn(fb_local[1])):
                 candidates.append(fb_local)
 
         # 按函数名字母序稳定排序工具清单，最大化 vLLM / Ollama / Gemini Prefix KV Cache 命中率
@@ -703,7 +814,7 @@ class LLMGateway:
         if sorted_tools:
             stream_kwargs["tools"] = sorted_tools
             stream_kwargs["tool_choice"] = "auto"
-        if disable_thinking:
+        if disable_thinking and self._is_ollama_backend():
             stream_kwargs["extra_body"] = {"think": False}
 
         stream = self._get_local_client().chat.completions.create(**stream_kwargs)
@@ -717,7 +828,7 @@ class LLMGateway:
             for chunk in stream:
                 if cancel_check and cancel_check():
                     yield {"type": "cancelled"}
-                    break
+                    return
                 usage = getattr(chunk, "usage", None)
                 if usage is not None:
                     in_toks = getattr(usage, "prompt_tokens", 0) or in_toks
@@ -730,10 +841,25 @@ class LLMGateway:
                 delta_obj = chunk.choices[0].delta
                 tc_deltas = getattr(delta_obj, "tool_calls", None) or []
                 for tcd in tc_deltas:
-                    idx = int(getattr(tcd, "index", 0) or 0)
+                    raw_idx = getattr(tcd, "index", None)
+                    tcd_id = str(getattr(tcd, "id", "") or "")
+                    if raw_idx is None:
+                        if tcd_id:
+                            existing = next((k for k, v in tc_acc.items() if v["id"] == tcd_id), None)
+                            idx = existing if existing is not None else (max(tc_acc) + 1 if tc_acc else 0)
+                        else:
+                            idx = max(tc_acc) if tc_acc else 0
+                    else:
+                        cand_idx = int(raw_idx)
+                        # 兼容部分 OpenAI/Ollama 后端并行工具调用均上报 index=0 但带不同 id 的行为，避免拼接损坏
+                        if tcd_id and cand_idx in tc_acc and tc_acc[cand_idx]["id"] and tc_acc[cand_idx]["id"] != tcd_id:
+                            existing = next((k for k, v in tc_acc.items() if v["id"] == tcd_id), None)
+                            idx = existing if existing is not None else (max(tc_acc) + 1)
+                        else:
+                            idx = cand_idx
                     slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                    if getattr(tcd, "id", None):
-                        slot["id"] = str(tcd.id)
+                    if tcd_id:
+                        slot["id"] = tcd_id
                     fn = getattr(tcd, "function", None)
                     if fn is not None:
                         if getattr(fn, "name", None):
@@ -802,21 +928,29 @@ class LLMGateway:
         ]
         system_instruction = "\n".join(sys_parts).strip()
 
+        # 采用确定性稳定标签（配合闭合标签转义）替代每步随机 nonce，保持 Layer-1 历史前缀字节稳定以命中 Gemini 隐式 KV Cache
         conv_lines: list[str] = []
         for m in messages:
             role = str(m.get("role") or "user")
             if role == "system":
                 continue
             if role == "tool":
-                tname = m.get("name", "tool")
+                tname = re.sub(r"[^A-Za-z0-9_.-]", "_", str(m.get("name") or "tool"))[:64] or "tool"
                 safe_res, _ = redact_sensitive_info(str(m.get("content", "")))
-                conv_lines.append(f"[TOOL_RESULT:{tname}] {safe_res}")
+                safe_res = re.sub(r"</\s*turn\s*>", "</turn_escaped>", safe_res, flags=re.IGNORECASE)
+                conv_lines.append(f'<turn role="tool" name="{tname}">\n{safe_res}\n</turn>')
             elif role == "assistant" and m.get("tool_calls"):
+                if m.get("content"):
+                    safe_ac, _ = redact_sensitive_info(str(m.get("content", "")))
+                    safe_ac = re.sub(r"</\s*turn\s*>", "</turn_escaped>", safe_ac, flags=re.IGNORECASE)
+                    conv_lines.append(f'<turn role="assistant">\n{safe_ac}\n</turn>')
                 calls_desc, _ = redact_sensitive_info(json.dumps(m.get("tool_calls"), ensure_ascii=False))
-                conv_lines.append(f"[ASSISTANT_TOOL_CALLS] {calls_desc}")
+                calls_desc = re.sub(r"</\s*turn\s*>", "</turn_escaped>", calls_desc, flags=re.IGNORECASE)
+                conv_lines.append(f'<turn role="assistant_tool_calls">\n{calls_desc}\n</turn>')
             else:
                 safe_txt, _ = redact_sensitive_info(str(m.get("content", "")))
-                conv_lines.append(f"[{role.upper()}] {safe_txt}")
+                safe_txt = re.sub(r"</\s*turn\s*>", "</turn_escaped>", safe_txt, flags=re.IGNORECASE)
+                conv_lines.append(f'<turn role="{role}">\n{safe_txt}\n</turn>')
 
         merged_input = "\n\n".join(conv_lines)
         gen_cfg: dict[str, Any] = {
@@ -830,11 +964,12 @@ class LLMGateway:
         for t in sorted_tools:
             fn = t.get("function") or t
             if fn.get("name"):
+                safe_desc, _ = redact_sensitive_info(str(fn.get("description") or ""))
                 gemini_tools.append(
                     {
                         "type": "function",
                         "name": str(fn["name"]),
-                        "description": str(fn.get("description") or ""),
+                        "description": safe_desc,
                         "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
                     }
                 )
@@ -855,6 +990,7 @@ class LLMGateway:
         out_toks = 0
         cached_toks = 0
         seen_call_ids: set[str] = set()
+        seen_call_sigs: set[tuple[str, str]] = set()
         pending_calls: dict[int, dict[str, Any]] = {}
 
         def _flush_pending(idx_key: int) -> dict[str, Any] | None:
@@ -878,6 +1014,10 @@ class LLMGateway:
                 except json.JSONDecodeError as exc:
                     parsed_args["__parse_error__"] = str(exc)
                     parsed_args["raw_arguments"] = raw_json
+            sig = (name, json.dumps(parsed_args, sort_keys=True, ensure_ascii=False))
+            if sig in seen_call_sigs:
+                return None
+            seen_call_sigs.add(sig)
             return {
                 "type": "tool_call",
                 "call": ToolCallChunk(call_id=cid, name=name, arguments=parsed_args),
@@ -888,12 +1028,16 @@ class LLMGateway:
             for event in gemini_stream:
                 if cancel_check and cancel_check():
                     yield {"type": "cancelled"}
-                    break
+                    return
                 ev_type = getattr(event, "event_type", "")
+                if ev_type == "error":
+                    err_obj = getattr(event, "error", None)
+                    raise RuntimeError(f"Gemini stream error: {err_obj}")
                 if ev_type == "step.start":
                     step_obj = getattr(event, "step", None)
                     if step_obj is not None and getattr(step_obj, "type", "") == "function_call":
-                        idx = int(getattr(event, "index", len(pending_calls)) or 0)
+                        raw_idx = getattr(event, "index", None)
+                        idx = int(raw_idx) if raw_idx is not None else (max(pending_calls) + 1 if pending_calls else 0)
                         cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
                         init_args = getattr(step_obj, "arguments", None)
                         pending_calls[idx] = {
@@ -910,7 +1054,8 @@ class LLMGateway:
                         if txt:
                             yield {"type": "token", "delta": txt}
                     elif d_type == "arguments_delta":
-                        idx = int(getattr(event, "index", 0) or 0)
+                        raw_idx = getattr(event, "index", None)
+                        idx = int(raw_idx) if raw_idx is not None else (max(pending_calls) if pending_calls else 0)
                         chunk = getattr(delta_obj, "arguments", None)
                         if idx in pending_calls and chunk is not None:
                             if isinstance(chunk, str):
@@ -926,15 +1071,19 @@ class LLMGateway:
                     step_obj = getattr(event, "step", None)
                     if step_obj is not None and getattr(step_obj, "type", "") == "function_call":
                         cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
-                        if cid not in seen_call_ids:
+                        s_name = str(getattr(step_obj, "name", ""))
+                        args = getattr(step_obj, "arguments", None) or {}
+                        norm_args = dict(args) if isinstance(args, dict) else {"value": args}
+                        sig = (s_name, json.dumps(norm_args, sort_keys=True, ensure_ascii=False))
+                        if cid not in seen_call_ids and sig not in seen_call_sigs:
                             seen_call_ids.add(cid)
-                            args = getattr(step_obj, "arguments", None) or {}
+                            seen_call_sigs.add(sig)
                             yield {
                                 "type": "tool_call",
                                 "call": ToolCallChunk(
                                     call_id=cid,
-                                    name=str(getattr(step_obj, "name", "")),
-                                    arguments=dict(args) if isinstance(args, dict) else {"value": args},
+                                    name=s_name,
+                                    arguments=norm_args,
                                 ),
                             }
                 elif ev_type in ("interaction.completed", "interaction.complete"):
@@ -947,20 +1096,25 @@ class LLMGateway:
                         usage = getattr(inter, "usage", None)
                         if usage is not None:
                             in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
-                            out_toks = int(getattr(usage, "total_output_tokens", 0) or 0)
+                            thought_toks = int(getattr(usage, "total_thought_tokens", 0) or 0)
+                            out_toks = int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
                             cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
                         for step_obj in getattr(inter, "steps", None) or []:
                             if getattr(step_obj, "type", "") == "function_call":
                                 cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
-                                if cid not in seen_call_ids:
+                                s_name = str(getattr(step_obj, "name", ""))
+                                args = getattr(step_obj, "arguments", None) or {}
+                                norm_args = dict(args) if isinstance(args, dict) else {"value": args}
+                                sig = (s_name, json.dumps(norm_args, sort_keys=True, ensure_ascii=False))
+                                if cid not in seen_call_ids and sig not in seen_call_sigs:
                                     seen_call_ids.add(cid)
-                                    args = getattr(step_obj, "arguments", None) or {}
+                                    seen_call_sigs.add(sig)
                                     yield {
                                         "type": "tool_call",
                                         "call": ToolCallChunk(
                                             call_id=cid,
-                                            name=str(getattr(step_obj, "name", "")),
-                                            arguments=dict(args) if isinstance(args, dict) else {"value": args},
+                                            name=s_name,
+                                            arguments=norm_args,
                                         ),
                                     }
         finally:
@@ -990,7 +1144,7 @@ class LLMGateway:
         """调用 gemini-decision-1 批量做校准型是/否判定（用于 RAG 忠实度与幻觉评测）。"""
         safe_context, _ = redact_sensitive_info(context_text)
         formatted_questions = {
-            key: {"type": "noul", "instructions": instr}
+            key: {"type": "noul", "instructions": redact_sensitive_info(instr)[0]}
             for key, instr in questions.items()
         }
         result = self._get_gemini_beta_client().decisions.create(

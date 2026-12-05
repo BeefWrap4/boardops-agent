@@ -127,6 +127,7 @@ class PolicyHookEngine:
             descriptor.risk_level,
             descriptor.plugin,
             tainted_by_external=tainted_by_external,
+            required_scope=descriptor.required_scope,
         )
         # 污点隔离：受外部不可信输入污染的轮次严禁持久化跨会话记忆（防长期记忆投毒）
         if tainted_by_external and descriptor.short_name == "memory_save":

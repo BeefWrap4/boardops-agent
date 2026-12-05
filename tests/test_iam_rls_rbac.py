@@ -137,15 +137,16 @@ def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
         client = TestClient(api_main.app)
 
         # 1. Demo 换签真 JWT：guest 与 rf_eng 可演示切换，admin 严禁通过 demo-switch 免密提权
-        r_guest = client.post("/auth/demo-switch", json={"username": "guest_user"})
+        origin_hdr = {"Origin": "http://testserver"}
+        r_guest = client.post("/auth/demo-switch", headers=origin_hdr, json={"username": "guest_user"})
         assert r_guest.status_code == 200
         tok_guest = r_guest.json()["token"]
 
-        r_eng = client.post("/auth/demo-switch", json={"username": "rf_eng"})
+        r_eng = client.post("/auth/demo-switch", headers=origin_hdr, json={"username": "rf_eng"})
         assert r_eng.status_code == 200
         tok_eng = r_eng.json()["token"]
 
-        r_admin_demo = client.post("/auth/demo-switch", json={"username": "admin"})
+        r_admin_demo = client.post("/auth/demo-switch", headers=origin_hdr, json={"username": "admin"})
         assert r_admin_demo.status_code == 400
 
         # admin 必须走真实密码登录 /auth/login

@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from typing import Any
 
 from boardops.ops.telemetry import record_cache_lookup, record_redis_fail_open
+
+logger = logging.getLogger(__name__)
 
 try:
     import redis
@@ -58,12 +61,15 @@ class RedisDistributedLayer:
         self._client: Any | None = None
         self._rate_script: Any | None = None
         self._local_seq: int = 0
+        self._seq_lock = threading.Lock()
         self._owner_lock = threading.Lock()
         self._local_sse_owners: dict[str, tuple[str, str, float]] = {}
 
         if self.redis_url and _REDIS_AVAILABLE:
+            from boardops.ops.net_guard import normalize_uri_password
+
             self._client = redis.Redis.from_url(
-                self.redis_url,
+                normalize_uri_password(self.redis_url),
                 socket_timeout=socket_timeout_sec,
                 socket_connect_timeout=socket_timeout_sec,
                 decode_responses=True,
@@ -74,6 +80,32 @@ class RedisDistributedLayer:
     @property
     def enabled(self) -> bool:
         return self._client is not None
+
+    def close(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception as close_exc:  # noqa: BLE001
+                logger.debug("Redis client close skipped: %s", close_exc)
+
+    def mark_run_cancelled(self, run_id: str, *, ttl_sec: int = 600) -> bool:
+        if self._client is None:
+            return False
+        try:
+            self._client.setex(f"boardops:cancel:{run_id}", max(60, int(ttl_sec)), "1")
+            return True
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("mark_run_cancelled")
+            return False
+
+    def is_run_cancelled(self, run_id: str) -> bool:
+        if self._client is None:
+            return False
+        try:
+            return bool(self._client.get(f"boardops:cancel:{run_id}"))
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("is_run_cancelled")
+            return False
 
     def ping(self) -> bool:
         if self._client is None:
@@ -110,6 +142,22 @@ class RedisDistributedLayer:
             record_redis_fail_open("rate_limit")
             return True, 0, True
 
+    def get_rate_limit_count(self, bucket_key: str, *, window_sec: int = 60) -> tuple[int, bool]:
+        """只读查询分布式滑动窗口当前计数（用于多副本登录失败锁校验，不额外写入计数）。"""
+        if self._client is None:
+            return 0, False
+        now = time.time()
+        key = f"boardops:rl:{bucket_key}"
+        try:
+            pipe = self._client.pipeline()
+            pipe.zremrangebyscore(key, "-inf", now - window_sec)
+            pipe.zcard(key)
+            res = pipe.execute()
+            return int(res[1]), False
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("get_rate_limit_count")
+            return 0, True
+
     # ==================== 2. 知识库全局版本号（缓存失效锚点） ====================
 
     def get_kb_version(self) -> int:
@@ -122,14 +170,27 @@ class RedisDistributedLayer:
             record_redis_fail_open("get_kb_version")
             return 1
 
-    def bump_kb_version(self) -> int:
+    def bump_kb_version_checked(self, *, min_version: int = 2) -> tuple[int, bool]:
+        """线程安全原子递增知识库版本号并返回 `(version, degraded)` 元组，无共享可变实例状态竞争。"""
         if self._client is None:
-            return 1
+            return 1, True
+        lua = (
+            "local cur = tonumber(redis.call('GET', KEYS[1]) or '1'); "
+            "local nxt = math.max(tonumber(ARGV[1]), cur + 1); "
+            "redis.call('SET', KEYS[1], tostring(nxt)); "
+            "return nxt"
+        )
         try:
-            return int(self._client.incr(_KB_VERSION_KEY))
+            return int(self._client.eval(lua, 1, _KB_VERSION_KEY, str(max(2, int(min_version))))), False
         except Exception:  # noqa: BLE001
             record_redis_fail_open("bump_kb_version")
-            return 1
+            return 1, True
+
+    def bump_kb_version(self, *, min_version: int = 2) -> int:
+        """原子递增知识库版本号：键缺失时直接跃迁至 >=2，杜绝首次入库/Redis 重启后 1 -> 1 缓存不失效。"""
+        ver, degraded = self.bump_kb_version_checked(min_version=min_version)
+        self.last_kb_bump_degraded = degraded
+        return ver
 
     # ==================== 3. 5 维严格隔离 Exact Cache ====================
 
@@ -143,8 +204,9 @@ class RedisDistributedLayer:
         entity_signature: list[str],
         question: str,
         use_reranker: bool,
+        top_k: int = 5,
     ) -> str:
-        """构造 5 维隔离精确缓存键，彻底杜绝跨租户/跨密级/旧知识库/错寄存器误命中。"""
+        """构造 6 维隔离精确缓存键（含 top_k），彻底杜绝跨租户/跨密级/旧知识库/错寄存器/截断召回误命中。"""
         canonical = json.dumps(
             {
                 "tenant": tenant_id,
@@ -152,6 +214,7 @@ class RedisDistributedLayer:
                 "kb_v": kb_version,
                 "model": model_id,
                 "rerank": use_reranker,
+                "top_k": int(top_k),
                 "entities": entity_signature,
                 "q": " ".join(question.strip().lower().split()),
             },
@@ -204,6 +267,8 @@ class RedisDistributedLayer:
             if len(self._local_sse_owners) > 2048:
                 now = time.time()
                 self._local_sse_owners = {k: v for k, v in self._local_sse_owners.items() if v[2] > now}
+                while len(self._local_sse_owners) >= 2048:
+                    self._local_sse_owners.pop(next(iter(self._local_sse_owners)), None)
             self._local_sse_owners[run_id] = (tenant_id, user_id, exp)
         if self._client is not None:
             try:
@@ -277,6 +342,17 @@ class RedisDistributedLayer:
             record_redis_fail_open("revoke_jti")
             return False
 
+    def consume_jti_once(self, jti: str, *, ttl_sec: int = 3600) -> tuple[bool, bool]:
+        """原子 SET NX EX 一次性消费防重放键，返回 `(claimed, degraded)`。"""
+        if self._client is None:
+            return True, True
+        try:
+            ok = self._client.set(f"boardops:jwt_revoked:{jti}", "1", nx=True, ex=max(60, int(ttl_sec)))
+            return bool(ok), False
+        except Exception:  # noqa: BLE001
+            record_redis_fail_open("consume_jti_once")
+            return True, True
+
     def is_jti_revoked(self, jti: str) -> bool:
         if self._client is None:
             return False
@@ -295,9 +371,15 @@ class RedisDistributedLayer:
         ttl_sec: int = 300,
     ) -> str:
         """将 SSE 帧写入 Redis Stream 并返回单调递增事件 ID，支持客户端携带 Last-Event-ID 零丢帧重连。"""
+        owner_ttl = max(360, int(ttl_sec) + 60)
+        with self._owner_lock:
+            cur = self._local_sse_owners.get(run_id)
+            if cur is not None:
+                self._local_sse_owners[run_id] = (cur[0], cur[1], time.time() + owner_ttl)
         if self._client is None:
-            self._local_seq += 1
-            return f"local-{self._local_seq}"
+            with self._seq_lock:
+                self._local_seq += 1
+                return f"local-{self._local_seq}"
         stream_key = f"boardops:sse:{run_id}"
         try:
             event_id = self._client.xadd(
@@ -310,11 +392,13 @@ class RedisDistributedLayer:
                 approximate=True,
             )
             self._client.expire(stream_key, ttl_sec)
+            self._client.expire(f"boardops:sse:owner:{run_id}", owner_ttl)
             return str(event_id)
         except Exception:  # noqa: BLE001
             record_redis_fail_open("publish_sse_event")
-            self._local_seq += 1
-            return f"local-{self._local_seq}"
+            with self._seq_lock:
+                self._local_seq += 1
+                return f"local-{self._local_seq}"
 
     def replay_sse_events(
         self,

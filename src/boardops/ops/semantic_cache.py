@@ -25,6 +25,7 @@ from qdrant_client.models import (
     Filter,
     MatchValue,
     PointStruct,
+    Range,
     VectorParams,
 )
 
@@ -33,14 +34,33 @@ from boardops.rag.parser import extract_hardware_entities
 
 logger = logging.getLogger(__name__)
 
-CHIP_MODEL_RE = re.compile(r"\b(?:lmk\d{4,5}|lmx\d{4,5}|stm32[a-z0-9]*|xc7[a-z0-9]*)\b", re.IGNORECASE)
+CHIP_MODEL_RE = re.compile(
+    r"\b(?:lmk\d{4,5}|lmx\d{4,5}|ucd\d{5}[a-z]?|tps\d{3}[a-z]\d{2}[a-z]?|dp\d{5}[a-z]{0,2}|ds\d{3}[a-z]{2}\d{4}|tca\d{4}[a-z]?|ina\d{3}|tmp\d{3}|kintex\d?|stm32[a-z0-9]*|xc7[a-z0-9]*)\b",
+    re.IGNORECASE,
+)
+DOC_TICKET_ID_RE = re.compile(r"\b(?:ECN|INC|RMA|ECO|PCN)-[A-Z0-9][A-Z0-9_-]{1,24}\b", re.IGNORECASE)
+GENERIC_IC_RE = re.compile(r"\b[A-Z]{2,5}\d{3,5}[A-Z0-9]{0,4}\b")
+BIT_INDEX_RE = re.compile(r"\bbit\s*\[?\s*(\d{1,2}(?::\d{1,2})?)\s*\]?", re.IGNORECASE)
+PIN_RAIL_CH_RE = re.compile(r"\b(pin|rail|ch|channel)\s*[-_#:]?\s*(\d{1,3})\b", re.IGNORECASE)
+VOLTAGE_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(m?v)\b", re.IGNORECASE)
 
 
 def extract_cache_entity_signature(question: str) -> list[str]:
-    """提取问题的硬件实体指纹（排序去重）：包含芯片型号、十六进制地址、R编号及下划线位域名。"""
+    """提取问题的硬件实体指纹（排序去重）：包含芯片型号、单据/ECN 编号、位索引、引脚/通道/电压、十六进制地址、R 编号及下划线位域名。"""
     entities: set[str] = set()
     for chip in CHIP_MODEL_RE.findall(question):
         entities.add(chip.lower())
+    for tid in DOC_TICKET_ID_RE.findall(question):
+        entities.add(tid.lower())
+    for ic in GENERIC_IC_RE.findall(question):
+        entities.add(ic.lower())
+    for b_idx in BIT_INDEX_RE.findall(question):
+        entities.add(f"bit:{b_idx}")
+    for kind, num in PIN_RAIL_CH_RE.findall(question):
+        norm_k = "ch" if kind.lower() == "channel" else kind.lower()
+        entities.add(f"{norm_k}:{num}")
+    for val, unit in VOLTAGE_RE.findall(question):
+        entities.add(f"v:{val}{unit.lower()}")
     for ent in extract_hardware_entities(question, limit=24):
         low = ent.lower()
         # 十六进制统一去掉前导零，确保 0x0184 与 0x184 归为同一实体
@@ -59,7 +79,7 @@ class HardwareSemanticCache:
         qdrant_client: QdrantClient,
         *,
         collection_name: str = "semantic_cache_v2",
-        similarity_threshold: float = 0.88,
+        similarity_threshold: float = 0.94,
         ttl_seconds: int = 3600,
     ) -> None:
         self.qdrant = qdrant_client
@@ -79,6 +99,24 @@ class HardwareSemanticCache:
         if self.qdrant.collection_exists(self.collection):
             self.qdrant.delete(collection_name=self.collection, points_selector=Filter())
 
+    def prune_stale(self, *, current_kb_version: int) -> None:
+        """清理低于当前 kb_version 或已过 TTL 的旧缓存条目，防止语义缓存无限膨胀。"""
+        if not self.qdrant.collection_exists(self.collection):
+            return
+        try:
+            cutoff_ts = time.time() - float(self.ttl_seconds)
+            self.qdrant.delete(
+                collection_name=self.collection,
+                points_selector=Filter(
+                    should=[
+                        FieldCondition(key="kb_version", range=Range(lt=int(current_kb_version))),
+                        FieldCondition(key="created_at", range=Range(lt=cutoff_ts)),
+                    ]
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Semantic cache stale pruning skipped: %s", exc)
+
     def lookup(
         self,
         question: str,
@@ -90,6 +128,7 @@ class HardwareSemanticCache:
         acl_hash: str = "default",
         kb_version: int = 1,
         model_id: str = "default",
+        top_k: int = 5,
     ) -> tuple[dict[str, Any] | None, float]:
         """查询 5 维隔离语义缓存，命中返回 (缓存响应字典, 相似度)；未命中或门控拦截返回 (None, 0.0)。"""
         if not self.qdrant.collection_exists(self.collection):
@@ -97,7 +136,7 @@ class HardwareSemanticCache:
             return None, 0.0
 
         req_entities = extract_cache_entity_signature(question)
-        # 下推 5 维隔离过滤条件到 Qdrant，避免多租户邻近向量挤占 top-8 导致缓存命中率坍塌
+        # 下推多维隔离过滤条件到 Qdrant，避免多租户/不同 top_k 邻近向量挤占或误命中
         q_filter = Filter(
             must=[
                 FieldCondition(key="provider", match=MatchValue(value=provider)),
@@ -106,6 +145,7 @@ class HardwareSemanticCache:
                 FieldCondition(key="acl_hash", match=MatchValue(value=acl_hash)),
                 FieldCondition(key="kb_version", match=MatchValue(value=int(kb_version))),
                 FieldCondition(key="model_id", match=MatchValue(value=model_id)),
+                FieldCondition(key="top_k", match=MatchValue(value=int(top_k))),
             ]
         )
         resp = self.qdrant.query_points(
@@ -158,14 +198,15 @@ class HardwareSemanticCache:
         acl_hash: str = "default",
         kb_version: int = 1,
         model_id: str = "default",
+        top_k: int = 5,
     ) -> None:
-        """将问答结果写入语义缓存并附带 5 维隔离指纹（租户/ACL/知识库版本/模型/硬件实体）。"""
+        """将问答结果写入语义缓存并附带多维隔离指纹（租户/ACL/知识库版本/模型/top_k/硬件实体）。"""
         self._ensure_collection(len(query_vector))
         entities = extract_cache_entity_signature(question)
         point_id = str(
             uuid.uuid5(
                 uuid.NAMESPACE_DNS,
-                f"cache:{tenant_id}:{acl_hash}:v{kb_version}:{provider}:{model_id}:{use_reranker}:{question.strip().lower()}",
+                f"cache:{tenant_id}:{acl_hash}:v{kb_version}:{provider}:{model_id}:{use_reranker}:k{int(top_k)}:{question.strip().lower()}",
             )
         )
         self.qdrant.upsert(
@@ -180,8 +221,9 @@ class HardwareSemanticCache:
                         "use_reranker": use_reranker,
                         "tenant_id": tenant_id,
                         "acl_hash": acl_hash,
-                        "kb_version": kb_version,
+                        "kb_version": int(kb_version),
                         "model_id": model_id,
+                        "top_k": int(top_k),
                         "entity_signature": entities,
                         "created_at": time.time(),
                         "response_json": json.dumps(response_dict, ensure_ascii=False),

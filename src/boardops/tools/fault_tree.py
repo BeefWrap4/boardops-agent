@@ -68,13 +68,13 @@ class FaultTreeHint(BaseModel):
 def query_fault_tree(
     primary_device: str,
     primary_alarm_code: str,
-    decoded_anomalies: list[str],
+    decoded_anomalies: list[str] | None = None,
     *,
     mode_pin_meaning: str = "",
 ) -> FaultTreeHint:
     """根据首因器件、告警码及精确解码出的异常位域，匹配确定性单板故障树规则。"""
     downstream = BOARD_DEPENDENCY_GRAPH.get(primary_device, [])
-    anom_joined = " ".join(decoded_anomalies).upper()
+    anom_joined = " ".join(decoded_anomalies or []).upper()
     code_up = primary_alarm_code.upper()
 
     # 规则 1：最上游电源轨欠压（PMIC 异常优先于一切下游时钟/FPGA 告警）

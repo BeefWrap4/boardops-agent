@@ -42,18 +42,23 @@ plugins/my-crm-ops/
   "description": "查询客户工单状态并在人工确认后创建/更新跟进记录。",
   "category": "business",
   "accessMode": "read-write-guarded",
-  "defaultEnabled": true,
-  "commands": [
+  "rules": ["rules/crm-safety.md"],
+  "skills": ["skills/account-audit/SKILL.md"],
+  "hooksConfig": "hooks.json",
+  "readTools": ["crm_fetch_ticket"],
+  "writeTools": ["crm_update_ticket"],
+  "slashCommands": [
     {
-      "name": "/crm",
-      "description": "显式路由至 CRM 插件执行客户查询或受控工单写入",
-      "usage": "/crm 查询客户 ACME 的未关闭工单"
+      "command": "/crm",
+      "description": "显式路由至 CRM 插件执行客户查询或受控工单写入（例：/crm 查询客户 ACME 的未关闭工单）"
     }
   ],
   "composerSlots": [],
   "starterPrompts": [
     {
-      "label": "📋 CRM 客户工单查询",
+      "icon": "📋",
+      "title": "CRM 客户工单查询",
+      "subtitle": "my-crm-ops · 只读工单检索",
       "prompt": "/crm 查询最近 7 天高优先级工单并汇总风险"
     }
   ]
@@ -62,7 +67,7 @@ plugins/my-crm-ops/
 
 关键字段说明：
 - `accessMode`：`"read-only"`（所有角色可用）或 `"read-write-guarded"`（`guest` 自动禁用，写操作受五维 RBAC 与对话内 HITL 审批门禁保护）。
-- `commands`：声明后自动出现在前端 `/` 指令补全菜单中，用户既可以直接自然语言让大模型自主决定是否调用，也可以用 `/crm` 或 `/use my-crm-ops` 显式指派。
+- `slashCommands`：声明后自动出现在前端 `/` 指令补全菜单中，用户既可以直接自然语言让大模型自主决定是否调用，也可以用 `/crm` 或 `/use my-crm-ops` 显式指派。
 - `starterPrompts`：自动在对话欢迎页渲染快捷入口卡片，**无需修改一行前端 HTML**。
 
 ### 2.2 编写 `hooks.json`
@@ -72,15 +77,19 @@ plugins/my-crm-ops/
   "hooks": [
     {
       "event": "PreToolUse",
-      "matcher": "crm_update_ticket|crm_close_ticket",
-      "action": "require_approval",
-      "reason": "修改客户工单状态属于外部写操作，必须在对话流内经操作人确认后执行。"
+      "id": "crm-write-approval",
+      "handler": "require_write_approval",
+      "mode": "interrupt",
+      "matcher": "crm_update_ticket",
+      "description": "修改客户工单状态属于外部写操作，必须在对话流内经操作人确认后执行。"
     },
     {
       "event": "PostToolUse",
+      "id": "crm-untrusted-wrap",
+      "handler": "wrap_untrusted_output",
+      "mode": "advisory",
       "matcher": "crm_fetch_ticket",
-      "action": "wrap_untrusted",
-      "reason": "客户工单正文属于外部不可信输入，自动包裹 <untrusted_tool_output> 防间接提示词注入。"
+      "description": "客户工单正文属于外部不可信输入，自动包裹 <untrusted_tool_output> 防间接提示词注入。"
     }
   ]
 }
@@ -123,11 +132,11 @@ def register_crm_tools(hub: ToolHub) -> None:
    返回 `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"..."}]}}`
 
 ### 接入方式
-- **前端界面**：点击左侧插件栏 `+ 外部 MCP`，填写名称、URL、作用域（`user` 个人独享 / `tenant` 租户共享，仅 `platform_admin` 可建租户级）、默认风险等级（`read` / `write`）及可选 Bearer Token。
+- **前端界面**：点击输入框下方「🧩 插件」弹出菜单中的 `+ 外部 MCP`，填写名称、URL、作用域（`user` 个人独享 / `tenant` 租户共享，仅 `platform_admin` 可建租户级）、默认风险等级（`read` / `write`）及可选 Bearer Token。
 - **REST API**：调用 `POST /plugins/mcp/connect`（带 `Authorization: Bearer <JWT or API Key>`）。
 
 ### 内置安全护栏
-- **SSRF 防护（含重定向与非公网段）**：默认拦截全部非全局公网 IP（含回环 `127.0.0.1`、CGNAT `100.64.0.0/10`、IPv4-Mapped IPv6、链路本地云元数据 `169.254.169.254`）、非 HTTP(S) 协议及重定向跳转；每次探测与调用前均重新校验目标地址（企业受信任内网 MCP 可通过环境变量 `MCP_ALLOW_PRIVATE_HOSTS` 白名单精确放行）；
+- **SSRF 防护（含 DNS Pinning、NAT64/6to4/Teredo 与重定向阻断）**：默认拦截全部非全局公网 IP（含回环 `127.0.0.1`、CGNAT `100.64.0.0/10`、IPv4-Mapped IPv6、NAT64 `64:ff9b::/96`、6to4/Teredo、云元数据 `169.254.169.254`）、非 HTTP(S) 协议及重定向跳转；TCP 连接层直接绑定单次解析出的公网 IP（DNS Pinning，彻底杜绝 DNS Rebinding TOCTOU 同时保留 TLS SNI 与证书主机名校验；企业受信任内网 MCP 可通过环境变量 `MCP_ALLOW_PRIVATE_HOSTS` 白名单精确放行）；
 - **工具级风险注解（Fail-Safe）**：支持 MCP 标准 `annotations`（`readOnlyHint` / `destructiveHint`）；未显式声明 `readOnlyHint: true` 的外部工具默认按 `write` 管控，并在调用前执行 JSON Schema 参数校验；
 - **鉴权头加密落盘**：Bearer Token / 自定义 Header 使用 **HKDF + AES-256-GCM（绑定每行 `tenant_id:server_id` AAD）** 加密存入 PostgreSQL/SQLite `runtime_mcp_servers` 表（受 PG 16 `FORCE ROW LEVEL SECURITY` 隔离）；
 - **Fail-Open 故障隔离**：远程 MCP 超时或不可用不会影响其他插件与主对话流；

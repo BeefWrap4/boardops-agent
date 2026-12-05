@@ -69,9 +69,18 @@ def main() -> None:
         page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: page_errors.append(str(e)))
 
-        # Frame 1: Bright Studio v4.2 通用工作台首页
+        # Frame 1: Bright Studio v4.3 通用工作台首页
+        admin_user = os.getenv("BOARDOPS_ADMIN_USER", "admin")
+        admin_pass = os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
         page.goto(f"{BASE_URL}/", wait_until="networkidle", timeout=30000)
-        page.wait_for_selector("#plugin-list > label", timeout=15000)
+        if page.locator("#login-modal").is_visible():
+            if not admin_pass:
+                raise RuntimeError("AUTH_MODE=required 下需要设置 BOARDOPS_ADMIN_PASSWORD 或 BOOTSTRAP_ADMIN_PASSWORD")
+            page.fill("#login-user", admin_user)
+            page.fill("#login-pass", admin_pass)
+            page.click("#login-form button[type='submit']")
+            page.locator("#login-modal").wait_for(state="hidden", timeout=15000)
+        page.wait_for_selector("#tools-menu-btn", timeout=15000)
         page.wait_for_function("() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000)
         page.wait_for_timeout(600)
         _snap_frame(page, frames, "1/6  BoardOps v4.2 通用微内核工作台：4 大标准插件 + 动态外部 MCP + 真实 JWT 身份切换", 2600)
@@ -107,14 +116,30 @@ def main() -> None:
         summary["approval_executed_ok"] = True
         _snap_frame(page, frames, "3/6  点击 [批准并执行] -> 服务端 JWT 验签幂等恢复 -> 独立 MCP 写回 PLL_LOCKED", 2600)
 
-        # Frame 4: 一键切外部访客 guest_user，展示五维 RBAC 降权（写插件自动禁用 + 后台不可访问）
-        page.select_option("#identity-picker", "guest_user")
-        page.wait_for_timeout(900)
-        _snap_frame(page, frames, "4/6  一键切换外部访客 (guest L0)：服务端换签真 JWT，写插件自动禁用 + 跨用户会话零泄漏", 2600)
+        # Frame 4: 演示模式下展示切 guest 降权（生产强鉴权模式下跳过免密切换）
+        page.click("#user-menu-btn")
+        page.wait_for_timeout(250)
+        if page.locator("#identity-picker").is_visible() and not page.locator("#identity-picker").is_disabled():
+            page.select_option("#identity-picker", "guest_user")
+            page.wait_for_timeout(900)
+            _snap_frame(page, frames, "4/6  一键切换外部访客 (guest L0)：服务端换签真 JWT，写插件自动禁用 + 跨用户会话零泄漏", 2600)
+        else:
+            page.keyboard.press("Escape")
 
-        # Frame 5: 切回 platform_admin 进入 /admin，捕获完整 6 图表 + 红队得分 + 静态 IAM
-        page.select_option("#identity-picker", "admin")
-        page.wait_for_timeout(800)
+        # Frame 5: 通过真实 /auth/login 鉴权进入 /admin，捕获完整 6 图表 + 红队得分 + 静态 IAM
+        if admin_pass:
+            page.evaluate(
+                """async ([u, p]) => {
+                    await fetch('/auth/login', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: u, password: p }),
+                    });
+                }""",
+                [admin_user, admin_pass],
+            )
+        page.wait_for_timeout(600)
         page.goto(f"{BASE_URL}/admin", wait_until="networkidle", timeout=30000)
         page.wait_for_selector("#chart-redteam-30", timeout=15000)
         page.wait_for_function(
@@ -126,7 +151,7 @@ def main() -> None:
 
         # 滚动到 v4.2 路由基准 & 30/30 红队安全图表与静态 IAM Tab
         page.click("#tab-btn-iam")
-        page.wait_for_function("() => document.querySelectorAll('#iam-users-tbody tr').length >= 4", timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('#iam-users-tbody tr').length >= 1", timeout=10000)
         page.locator("#chart-redteam-30").scroll_into_view_if_needed()
         page.wait_for_timeout(600)
         _snap_frame(page, frames, "6/6  v4.2 40Q 通用路由基准 + 30/30 安全红队得分 + 防风暴 SIEM 遥测 + 静态 IAM 治理", 3200)

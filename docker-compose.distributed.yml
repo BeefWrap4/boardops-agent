@@ -22,7 +22,7 @@ services:
     volumes:
       - ./.docker_data/pg_v3:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U boardops -d boardops"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-boardops} -d $${POSTGRES_DB:-boardops}"]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -34,11 +34,13 @@ services:
     image: redis:8.8-alpine
     container_name: boardops-v3-redis
     mem_limit: 128m
-    command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -55,6 +57,11 @@ services:
       - "127.0.0.1:6334:6334"
     volumes:
       - ./.docker_data/qdrant_v3:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -n 1 <&3 | grep -q 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -97,6 +104,11 @@ services:
     ports:
       - "127.0.0.1:16686:16686"
       - "127.0.0.1:4317:4317"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:16686/ >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -109,6 +121,11 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -128,6 +145,11 @@ services:
       - ./deploy/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       - prometheus
     restart: unless-stopped
@@ -141,7 +163,11 @@ services:
     image: boardops-agent-v3:latest
     container_name: boardops-v3-mcp-tools
     mem_limit: 256m
-    command: ["uv", "run", "--no-sync", "python", "-m", "boardops.tools.mcp_server", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8010"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: ["/app/.venv/bin/python", "-m", "boardops.tools.mcp_server", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8010"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -154,8 +180,16 @@ services:
       - LOCAL_EMBED_MODEL=bge-m3
       - MCP_APPROVAL_SECRET=${MCP_APPROVAL_SECRET:?Set MCP_APPROVAL_SECRET in .env}
       - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN in .env}
+      - METRICS_PORT=9103
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - OTEL_EXPORTER_OTLP_INSECURE=true
       - OTEL_SERVICE_NAME=boardops-mcp-hw-tools
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9103/metrics', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
@@ -166,10 +200,16 @@ services:
       - boardops-v3-net
 
   boardops-api-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.distributed
     image: boardops-agent-v3:latest
-    pull_policy: never
     container_name: boardops-api-1
-    mem_limit: 512m
+    mem_limit: 768m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -184,22 +224,48 @@ services:
       - USE_QDRANT_NATIVE_HYBRID=true
       - QDRANT_COLLECTION_V3=hardware_datasheets_v3
       - PG_DSN=postgresql://${POSTGRES_USER:-boardops}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-boardops}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
       - REDIS_SOCKET_TIMEOUT_SEC=0.15
       - AUTH_MODE=${AUTH_MODE:-required}
+      - PUBLIC_METRICS_ENABLED=false
+      - BOOTSTRAP_ADMIN_USERNAME=${BOOTSTRAP_ADMIN_USERNAME:-}
+      - BOOTSTRAP_ADMIN_PASSWORD=${BOOTSTRAP_ADMIN_PASSWORD:-}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
       - SECRET_ENCRYPTION_KEY=${SECRET_ENCRYPTION_KEY:?Set SECRET_ENCRYPTION_KEY in .env}
       - MCP_TOOLS_URL=http://mcp-hw-tools:8010
       - MCP_APPROVAL_SECRET=${MCP_APPROVAL_SECRET:?Set MCP_APPROVAL_SECRET in .env}
       - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN in .env}
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - METRICS_PORT=9100
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - OTEL_EXPORTER_OTLP_INSECURE=true
       - OTEL_SERVICE_NAME=boardops-api
+      - TRUSTED_PROXY_IPS=127.0.0.1,::1,10.220.0.0/24
       - UPLOAD_STAGING_DIR=/app/.local_data/uploads
+      - WORKSPACE_SANDBOX_DIR=/app/.local_data/workspaces
       - DISTRIBUTED_RATE_LIMIT_PER_MIN=600
       - MCP_ALLOW_PRIVATE_HOSTS=ext-mcp-demo
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OIDC_ISSUER_URL=${OIDC_ISSUER_URL:-}
+      - OIDC_AUDIENCE=${OIDC_AUDIENCE:-}
+      - OIDC_JWKS_URI=${OIDC_JWKS_URI:-}
+      - OIDC_ALLOWED_TENANTS=${OIDC_ALLOWED_TENANTS:-}
+      - OIDC_ROLE_CLAIM=${OIDC_ROLE_CLAIM:-groups}
+      - OIDC_GROUP_ROLE_MAP=${OIDC_GROUP_ROLE_MAP:-}
+      - SIEM_WEBHOOK_URL=${SIEM_WEBHOOK_URL:-}
+      - SIEM_WEBHOOK_SECRET=${SIEM_WEBHOOK_SECRET:-}
+      - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      - ALERT_WEBHOOK_FORMAT=${ALERT_WEBHOOK_FORMAT:-generic_json}
+      - ALERT_MIN_SEVERITY=${ALERT_MIN_SEVERITY:-high}
+      - OBSERVABILITY_GRAFANA_URL=${OBSERVABILITY_GRAFANA_URL:-http://127.0.0.1:3000/d/boardops-v3-sre}
+      - OBSERVABILITY_JAEGER_URL=${OBSERVABILITY_JAEGER_URL:-http://127.0.0.1:16686/}
+      - OBSERVABILITY_PROMETHEUS_URL=${OBSERVABILITY_PROMETHEUS_URL:-http://127.0.0.1:9090/targets}
+      - DOCKER_HOST=${DOCKER_HOST:-}
+      # API 容器遵循零 docker.sock 挂载红线，默认启用并发限流与内存受限的子进程 AST 沙箱；如需容器级隔离请部署专用隔离沙箱节点并挂载兼容的 docker-cli 与 DOCKER_HOST
+      - SANDBOX_BACKEND=${SANDBOX_BACKEND:-ast}
     volumes:
-      - ./.docker_data/uploads_v3:/app/.local_data/uploads
+      - uploads_v3:/app/.local_data/uploads
+      - workspaces_v3:/app/.local_data/workspaces
     depends_on:
       postgres:
         condition: service_healthy
@@ -214,10 +280,16 @@ services:
       - boardops-v3-net
 
   boardops-api-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.distributed
     image: boardops-agent-v3:latest
-    pull_policy: never
     container_name: boardops-api-2
-    mem_limit: 512m
+    mem_limit: 768m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -232,22 +304,48 @@ services:
       - USE_QDRANT_NATIVE_HYBRID=true
       - QDRANT_COLLECTION_V3=hardware_datasheets_v3
       - PG_DSN=postgresql://${POSTGRES_USER:-boardops}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-boardops}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
       - REDIS_SOCKET_TIMEOUT_SEC=0.15
       - AUTH_MODE=${AUTH_MODE:-required}
+      - PUBLIC_METRICS_ENABLED=false
+      - BOOTSTRAP_ADMIN_USERNAME=${BOOTSTRAP_ADMIN_USERNAME:-}
+      - BOOTSTRAP_ADMIN_PASSWORD=${BOOTSTRAP_ADMIN_PASSWORD:-}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
       - SECRET_ENCRYPTION_KEY=${SECRET_ENCRYPTION_KEY:?Set SECRET_ENCRYPTION_KEY in .env}
       - MCP_TOOLS_URL=http://mcp-hw-tools:8010
       - MCP_APPROVAL_SECRET=${MCP_APPROVAL_SECRET:?Set MCP_APPROVAL_SECRET in .env}
       - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN in .env}
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - METRICS_PORT=9100
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - OTEL_EXPORTER_OTLP_INSECURE=true
       - OTEL_SERVICE_NAME=boardops-api
+      - TRUSTED_PROXY_IPS=127.0.0.1,::1,10.220.0.0/24
       - UPLOAD_STAGING_DIR=/app/.local_data/uploads
+      - WORKSPACE_SANDBOX_DIR=/app/.local_data/workspaces
       - DISTRIBUTED_RATE_LIMIT_PER_MIN=600
       - MCP_ALLOW_PRIVATE_HOSTS=ext-mcp-demo
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OIDC_ISSUER_URL=${OIDC_ISSUER_URL:-}
+      - OIDC_AUDIENCE=${OIDC_AUDIENCE:-}
+      - OIDC_JWKS_URI=${OIDC_JWKS_URI:-}
+      - OIDC_ALLOWED_TENANTS=${OIDC_ALLOWED_TENANTS:-}
+      - OIDC_ROLE_CLAIM=${OIDC_ROLE_CLAIM:-groups}
+      - OIDC_GROUP_ROLE_MAP=${OIDC_GROUP_ROLE_MAP:-}
+      - SIEM_WEBHOOK_URL=${SIEM_WEBHOOK_URL:-}
+      - SIEM_WEBHOOK_SECRET=${SIEM_WEBHOOK_SECRET:-}
+      - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      - ALERT_WEBHOOK_FORMAT=${ALERT_WEBHOOK_FORMAT:-generic_json}
+      - ALERT_MIN_SEVERITY=${ALERT_MIN_SEVERITY:-high}
+      - OBSERVABILITY_GRAFANA_URL=${OBSERVABILITY_GRAFANA_URL:-http://127.0.0.1:3000/d/boardops-v3-sre}
+      - OBSERVABILITY_JAEGER_URL=${OBSERVABILITY_JAEGER_URL:-http://127.0.0.1:16686/}
+      - OBSERVABILITY_PROMETHEUS_URL=${OBSERVABILITY_PROMETHEUS_URL:-http://127.0.0.1:9090/targets}
+      - DOCKER_HOST=${DOCKER_HOST:-}
+      # API 容器遵循零 docker.sock 挂载红线，默认启用并发限流与内存受限的子进程 AST 沙箱；如需容器级隔离请部署专用隔离沙箱节点并挂载兼容的 docker-cli 与 DOCKER_HOST
+      - SANDBOX_BACKEND=${SANDBOX_BACKEND:-ast}
     volumes:
-      - ./.docker_data/uploads_v3:/app/.local_data/uploads
+      - uploads_v3:/app/.local_data/uploads
+      - workspaces_v3:/app/.local_data/workspaces
     depends_on:
       postgres:
         condition: service_healthy
@@ -262,18 +360,26 @@ services:
       - boardops-v3-net
 
   ext-mcp-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile.distributed
     image: boardops-agent-v3:latest
-    pull_policy: never
     container_name: boardops-v3-ext-mcp-demo
     profiles: ["ext-mcp"]
     mem_limit: 128m
-    command: ["uv", "run", "--no-sync", "uvicorn", "examples.external_mcp_demo.server:app", "--host", "0.0.0.0", "--port", "8012"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: ["/app/.venv/bin/uvicorn", "examples.external_mcp_demo.server:app", "--host", "0.0.0.0", "--port", "8012"]
     ports:
       - "127.0.0.1:8012:8012"
     environment:
-      - EXT_MCP_AUTH_TOKEN=${EXT_MCP_AUTH_TOKEN:?Set EXT_MCP_AUTH_TOKEN in .env}
+      - EXT_MCP_AUTH_TOKEN=${EXT_MCP_AUTH_TOKEN:-}
     volumes:
       - ./examples:/app/examples:ro
+    healthcheck:
+      disable: true
     restart: unless-stopped
     networks:
       - boardops-v3-net
@@ -286,28 +392,48 @@ services:
       - "127.0.0.1:8008:8008"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8008/health >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
-      - boardops-api-1
-      - boardops-api-2
+      boardops-api-1:
+        condition: service_healthy
+      boardops-api-2:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - boardops-v3-net
 
   alarm-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.distributed
     image: boardops-agent-v3:latest
-    pull_policy: never
     container_name: boardops-v3-alarm-worker
     mem_limit: 256m
-    command: ["uv", "run", "--no-sync", "python", "-m", "boardops.workers.alarm_worker"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: ["/app/.venv/bin/python", "-m", "boardops.workers.alarm_worker"]
     environment:
       - INSTANCE_ID=alarm-worker-1
       - PG_DSN=postgresql://${POSTGRES_USER:-boardops}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-boardops}
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - OTEL_EXPORTER_OTLP_INSECURE=true
       - OTEL_SERVICE_NAME=boardops-alarm-worker
       - WORKER_METRICS_PORT=9101
       - ALARM_WINDOW_SEC=1.0
       - ALARM_MAX_BATCH=500
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
@@ -318,17 +444,23 @@ services:
       - boardops-v3-net
 
   ingest-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.distributed
     image: boardops-agent-v3:latest
-    pull_policy: never
     container_name: boardops-v3-ingest-worker
     mem_limit: 512m
-    command: ["uv", "run", "--no-sync", "python", "-m", "boardops.workers.ingest_worker"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: ["/app/.venv/bin/python", "-m", "boardops.workers.ingest_worker"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       - INSTANCE_ID=ingest-worker-1
       - PG_DSN=postgresql://${POSTGRES_USER:-boardops}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-boardops}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
       - QDRANT_URL=http://qdrant:6333
       - USE_QDRANT_NATIVE_HYBRID=true
       - QDRANT_COLLECTION_V3=hardware_datasheets_v3
@@ -336,11 +468,18 @@ services:
       - LOCAL_EMBED_MODEL=bge-m3
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - OTEL_EXPORTER_OTLP_INSECURE=true
       - OTEL_SERVICE_NAME=boardops-ingest-worker
       - WORKER_METRICS_PORT=9102
       - UPLOAD_STAGING_DIR=/app/.local_data/uploads
     volumes:
-      - ./.docker_data/uploads_v3:/app/.local_data/uploads
+      - uploads_v3:/app/.local_data/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/metrics', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
@@ -353,6 +492,10 @@ services:
     restart: unless-stopped
     networks:
       - boardops-v3-net
+
+volumes:
+  uploads_v3:
+  workspaces_v3:
 
 networks:
   boardops-v3-net:

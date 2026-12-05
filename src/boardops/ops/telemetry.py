@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -37,12 +39,30 @@ try:
 except ImportError:
     _OTEL_AVAILABLE = False
 
+_TELEMETRY_LOCK = threading.Lock()
 _TRACER_INITIALIZED = False
+_METRICS_SERVERS_STARTED: set[int] = set()
 _KNOWN_METRIC_DEPTS: frozenset[str] = frozenset(
     {"public", "guest", "rf_hw", "baseband", "oncall", "ops", "hw_qa", "sso", "admin", "general"}
 )
 _KNOWN_BOARDS: set[str] = set()
+_KNOWN_MODELS: set[str] = set()
+_BOUNDED_LABEL_POOLS: dict[str, set[str]] = {}
 _MAX_BOARD_CARDINALITY = 32
+_MAX_MODEL_CARDINALITY = 64
+
+
+def _bound_label(pool_name: str, raw: str, *, max_unique: int = 64, max_len: int = 64, fallback: str = "other") -> str:
+    """统一高基数收敛器：防止外部 MCP、动态设备名或租户数无限增长引发 Prometheus 内存爆炸。"""
+    clean = (raw or "").strip()[:max_len] or "unknown"
+    with _TELEMETRY_LOCK:
+        pool = _BOUNDED_LABEL_POOLS.setdefault(pool_name, set())
+        if clean in pool:
+            return clean
+        if len(pool) < max_unique:
+            pool.add(clean)
+            return clean
+    return fallback
 
 
 def _bound_dept_label(dept: str) -> str:
@@ -52,12 +72,44 @@ def _bound_dept_label(dept: str) -> str:
 
 def _bound_board_label(board_id: str) -> str:
     clean = (board_id or "").strip()[:32] or "unknown"
-    if clean in _KNOWN_BOARDS:
-        return clean
-    if len(_KNOWN_BOARDS) < _MAX_BOARD_CARDINALITY:
-        _KNOWN_BOARDS.add(clean)
-        return clean
+    with _TELEMETRY_LOCK:
+        if clean in _KNOWN_BOARDS:
+            return clean
+        if len(_KNOWN_BOARDS) < _MAX_BOARD_CARDINALITY:
+            _KNOWN_BOARDS.add(clean)
+            return clean
     return "other_board"
+
+
+def _bound_model_label(model: str) -> str:
+    clean = (model or "").strip()[:64] or "unknown"
+    with _TELEMETRY_LOCK:
+        if clean in _KNOWN_MODELS:
+            return clean
+        if len(_KNOWN_MODELS) < _MAX_MODEL_CARDINALITY:
+            _KNOWN_MODELS.add(clean)
+            return clean
+    return "other_model"
+
+
+def start_internal_metrics_server(port: int, *, addr: str | None = None) -> bool:
+    """在容器内网独立端口启动只读 Prometheus 指标端点（支持 METRICS_BIND_HOST 限制监听网卡，供内网抓取）。"""
+    if port <= 0 or not _PROM_AVAILABLE:
+        return False
+    bind_addr = (addr if addr is not None else os.getenv("METRICS_BIND_HOST", "0.0.0.0")).strip() or "0.0.0.0"
+    with _TELEMETRY_LOCK:
+        if port in _METRICS_SERVERS_STARTED:
+            return True
+        try:
+            from prometheus_client import start_http_server
+
+            start_http_server(port, addr=bind_addr)
+            _METRICS_SERVERS_STARTED.add(port)
+            logger.info("Internal Prometheus metrics server started on %s:%d", bind_addr, port)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to start internal metrics server on %s:%d: %s", bind_addr, port, exc)
+            return False
 
 if _PROM_AVAILABLE:
     CACHE_HITS_TOTAL = Counter(
@@ -175,36 +227,37 @@ def init_telemetry(
     if not cfg.otel_exporter_otlp_endpoint or not _OTEL_AVAILABLE:
         return False
 
-    if not _TRACER_INITIALIZED:
-        resource = Resource.create(
-            {
-                "service.name": svc_name,
-                "service.instance.id": cfg.instance_id,
-                "deployment.environment": "distributed-v3",
-            }
-        )
-        provider = TracerProvider(resource=resource)
-        exporter = OTLPSpanExporter(
-            endpoint=cfg.otel_exporter_otlp_endpoint,
-            insecure=cfg.otel_exporter_otlp_insecure,
-        )
-        provider.add_span_processor(BatchSpanProcessor(exporter))
-        otel_trace.set_tracer_provider(provider)
-        _TRACER_INITIALIZED = True
+    with _TELEMETRY_LOCK:
+        if not _TRACER_INITIALIZED:
+            resource = Resource.create(
+                {
+                    "service.name": svc_name,
+                    "service.instance.id": cfg.instance_id,
+                    "deployment.environment": "distributed-v3",
+                }
+            )
+            provider = TracerProvider(resource=resource)
+            exporter = OTLPSpanExporter(
+                endpoint=cfg.otel_exporter_otlp_endpoint,
+                insecure=cfg.otel_exporter_otlp_insecure,
+            )
+            provider.add_span_processor(BatchSpanProcessor(exporter))
+            otel_trace.set_tracer_provider(provider)
+            _TRACER_INITIALIZED = True
 
-        try:
-            from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+            try:
+                from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-            HTTPXClientInstrumentor().instrument()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("HTTPX OTel instrumentation skipped: %s", exc)
+                HTTPXClientInstrumentor().instrument()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("HTTPX OTel instrumentation skipped: %s", exc)
 
-        try:
-            from opentelemetry.instrumentation.redis import RedisInstrumentor
+            try:
+                from opentelemetry.instrumentation.redis import RedisInstrumentor
 
-            RedisInstrumentor().instrument()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Redis OTel instrumentation skipped: %s", exc)
+                RedisInstrumentor().instrument()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Redis OTel instrumentation skipped: %s", exc)
 
     if app is not None:
         try:
@@ -232,6 +285,31 @@ def trace_span(name: str, attributes: dict[str, Any] | None = None) -> Iterator[
         yield span
 
 
+def start_detached_span(name: str, attributes: dict[str, Any] | None = None) -> Any:
+    """创建不绑定线程 ContextVar 的独立 Span（供跨线程池 yield 的 SSE 同步生成器安全使用，调用方在 finally 中 span.end()）。"""
+    if not _OTEL_AVAILABLE:
+        return None
+    tracer = otel_trace.get_tracer("boardops.distributed")
+    span = tracer.start_span(name)
+    if attributes:
+        for k, v in attributes.items():
+            if v is not None:
+                span.set_attribute(k, str(v) if not isinstance(v, (bool, int, float)) else v)
+    return span
+
+
+def shutdown_telemetry() -> None:
+    """进程停机时刷出并关闭 BatchSpanProcessor，防止缓冲中的末尾 Span 丢失。"""
+    if not _OTEL_AVAILABLE:
+        return
+    try:
+        provider = otel_trace.get_tracer_provider()
+        if hasattr(provider, "shutdown"):
+            provider.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Telemetry provider shutdown skipped: %s", exc)
+
+
 def record_cache_lookup(layer: str, *, hit: bool) -> None:
     if _PROM_AVAILABLE:
         CACHE_HITS_TOTAL.labels(layer=layer, result="hit" if hit else "miss").inc()
@@ -249,7 +327,10 @@ def record_verifier_outcome(outcome: str) -> None:
 
 def record_approval_interrupt(action_name: str, decision: str) -> None:
     if _PROM_AVAILABLE:
-        APPROVAL_INTERRUPTS_TOTAL.labels(action_name=action_name, decision=decision).inc()
+        APPROVAL_INTERRUPTS_TOTAL.labels(
+            action_name=_bound_label("approval_action", action_name, max_unique=48, fallback="other_action"),
+            decision=decision,
+        ).inc()
 
 
 def record_acl_request(user_dept: str, clearance: int) -> None:
@@ -264,17 +345,23 @@ def record_alarm_events(board_id: str, count: int) -> None:
 
 def record_incident_created(primary_device: str) -> None:
     if _PROM_AVAILABLE:
-        INCIDENTS_CREATED_TOTAL.labels(primary_device=primary_device).inc()
+        INCIDENTS_CREATED_TOTAL.labels(
+            primary_device=_bound_label("primary_device", primary_device, max_unique=64, fallback="other_device")
+        ).inc()
 
 
 def record_dlq_message(topic: str) -> None:
     if _PROM_AVAILABLE:
-        DLQ_MESSAGES_TOTAL.labels(topic=topic).inc()
+        DLQ_MESSAGES_TOTAL.labels(topic=_bound_label("dlq_topic", topic, max_unique=16, fallback="other_topic")).inc()
 
 
 def record_mcp_tool_call(tool_name: str, mode: str, status: str) -> None:
     if _PROM_AVAILABLE:
-        MCP_TOOL_CALLS_TOTAL.labels(tool_name=tool_name, mode=mode, status=status).inc()
+        MCP_TOOL_CALLS_TOTAL.labels(
+            tool_name=_bound_label("mcp_tool", tool_name, max_unique=64, fallback="external_mcp_tool"),
+            mode=mode,
+            status=status,
+        ).inc()
 
 
 def observe_llm_ttft(seconds: float) -> None:
@@ -292,7 +379,10 @@ def observe_kv_cache_tokens(prompt_tokens: int, cached_tokens: int) -> None:
 
 def record_plugin_execution(plugin: str, skill: str = "default") -> None:
     if _PROM_AVAILABLE:
-        HARNESS_PLUGIN_EXECUTIONS_TOTAL.labels(plugin=plugin, skill=skill).inc()
+        HARNESS_PLUGIN_EXECUTIONS_TOTAL.labels(
+            plugin=_bound_label("plugin", plugin, max_unique=32, fallback="external_mcp"),
+            skill=_bound_label("skill", skill, max_unique=48, fallback="other_skill"),
+        ).inc()
 
 
 def record_multi_agent_fanout(mode: str) -> None:
@@ -302,22 +392,33 @@ def record_multi_agent_fanout(mode: str) -> None:
 
 def record_llm_fallback(from_model: str, to_model: str) -> None:
     if _PROM_AVAILABLE:
-        LLM_FALLBACK_TOTAL.labels(from_model=from_model, to_model=to_model).inc()
+        LLM_FALLBACK_TOTAL.labels(
+            from_model=_bound_model_label(from_model),
+            to_model=_bound_model_label(to_model),
+        ).inc()
 
 
 def record_finops_tokens(tenant_id: str, model: str, input_tokens: int, output_tokens: int) -> None:
     if _PROM_AVAILABLE:
+        safe_model = _bound_model_label(model)
+        safe_tenant = _bound_label("tenant_id", tenant_id, max_unique=128, fallback="other_tenant")
         if input_tokens > 0:
-            FINOPS_TOKENS_TOTAL.labels(tenant_id=tenant_id, model=model, direction="input").inc(input_tokens)
+            FINOPS_TOKENS_TOTAL.labels(tenant_id=safe_tenant, model=safe_model, direction="input").inc(input_tokens)
         if output_tokens > 0:
-            FINOPS_TOKENS_TOTAL.labels(tenant_id=tenant_id, model=model, direction="output").inc(output_tokens)
+            FINOPS_TOKENS_TOTAL.labels(tenant_id=safe_tenant, model=safe_model, direction="output").inc(output_tokens)
 
 
 def record_prompt_injection_warning(source: str) -> None:
     if _PROM_AVAILABLE:
-        PROMPT_INJECTION_WARNINGS_TOTAL.labels(source=source).inc()
+        PROMPT_INJECTION_WARNINGS_TOTAL.labels(
+            source=_bound_label("inj_source", source, max_unique=48, fallback="external_source")
+        ).inc()
 
 
 def record_tool_execution(plugin: str, tool: str, status: str) -> None:
     if _PROM_AVAILABLE:
-        TOOL_EXECUTIONS_TOTAL.labels(plugin=plugin, tool=tool, status=status).inc()
+        TOOL_EXECUTIONS_TOTAL.labels(
+            plugin=_bound_label("tool_plugin", plugin, max_unique=32, fallback="external_mcp"),
+            tool=_bound_label("tool_name", tool, max_unique=64, fallback="external_tool"),
+            status=status,
+        ).inc()

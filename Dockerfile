@@ -1,14 +1,18 @@
 # 生产级多阶段精简镜像：基于 Python 3.12 + uv，支持一键容器化部署 BoardOps-Agent
 FROM python:3.12-slim
 
+ARG PIP_INDEX_URL=https://pypi.org/simple/
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple/
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_LINK_MODE=copy
+    UV_LINK_MODE=copy \
+    UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX}
 
 WORKDIR /app
 
-# 安装 uv 包管理器（国内使用阿里云 PyPI 源加速）
-RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ uv
+# 安装固定版本 uv 包管理器（默认官方 PyPI，可按需通过 --build-arg PIP_INDEX_URL / UV_DEFAULT_INDEX 覆盖镜像源）
+RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
 
 # 先拷贝依赖声明文件以充分利用 Docker 层缓存
 COPY pyproject.toml uv.lock README.md ./
@@ -31,4 +35,7 @@ USER boardops
 
 EXPOSE 8008
 
-CMD ["uv", "run", "--no-sync", "uvicorn", "boardops.api.main:app", "--host", "0.0.0.0", "--port", "8008"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health', timeout=3)"
+
+CMD ["/app/.venv/bin/uvicorn", "boardops.api.main:app", "--host", "0.0.0.0", "--port", "8008"]

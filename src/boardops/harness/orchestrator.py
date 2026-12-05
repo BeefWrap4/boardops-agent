@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import re
 import time
 import uuid
@@ -20,6 +21,7 @@ from typing import Any
 from boardops.agent.graph import BoardDiagnosisAgent
 from boardops.agent.state import DiagnosisReport
 from boardops.config import get_settings
+from boardops.harness.cancellation import CancellationRegistry
 from boardops.harness.context import build_context_telemetry, is_context_dependent_query
 from boardops.harness.hooks import HarnessHookRunner
 from boardops.harness.registry import PluginRegistry
@@ -30,10 +32,14 @@ from boardops.ops.telemetry import (
     observe_llm_ttft,
     record_multi_agent_fanout,
     record_plugin_execution,
-    trace_span,
+    start_detached_span,
 )
 from boardops.rag.hybrid_v2 import HybridRAGv2
-from boardops.rag.multimodal import DATASHEET_DIAGRAM_PRESETS, MultimodalHardwareAnalyzer
+from boardops.rag.multimodal import (
+    DATASHEET_DIAGRAM_PRESETS,
+    MultimodalHardwareAnalyzer,
+    validate_image_magic_bytes,
+)
 from boardops.simulator.board_sim import BoardScenario
 from boardops.tools.mcp_client import MCPHardwareToolClient
 from boardops.tools.register_tools import REGISTER_SCHEMAS, parse_register_hex
@@ -47,17 +53,16 @@ MULTI_AGENT_RESEARCH_RE = re.compile(
     r"(?:ecn|勘误|复盘|整改|历史工单|sop|深度对比|联合会诊|多\s*agent)",
     re.IGNORECASE,
 )
+ALLOWED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"})
 CHIP_SCHEMA_HINTS: tuple[tuple[str, str], ...] = (
     ("lmk04828", "TI_LMK04828_PLL_STATUS"),
-    ("ucd90120", "TI_UCD90120A_FAULT_STATUS"),
     ("tps546d24", "TI_TPS546D24A_STATUS_WORD"),
     ("dp83867", "TI_DP83867IR_PHYSTS"),
     ("ds125df1610", "TI_DS125DF1610_CH_STATUS"),
-    ("tca9548", "TI_TCA9548A_BUS_STATUS"),
     ("ina226", "TI_INA226_MASK_ENABLE"),
-    ("tmp117", "TI_TMP117_CONFIG_STATUS"),
-    ("lmx2594", "TI_LMX2594_LD_VTUNE"),
-    ("fpga", "XILINX_7SERIES_BOOT_STATUS"),
+    ("tmp117", "TI_TMP117_CONFIG"),
+    ("fpga", "XILINX_7SERIES_CONFIG_STAT"),
+    ("xc7k", "XILINX_7SERIES_CONFIG_STAT"),
 )
 
 
@@ -76,6 +81,7 @@ class UnifiedChatOrchestrator:
         redis_layer: RedisDistributedLayer,
         mcp_client: MCPHardwareToolClient,
         llm_gateway: LLMGateway | None = None,
+        cancel_registry: CancellationRegistry | None = None,
     ) -> None:
         self.registry = registry
         self.hooks = hook_runner
@@ -86,6 +92,7 @@ class UnifiedChatOrchestrator:
         self.redis = redis_layer
         self.mcp = mcp_client
         self.llm = llm_gateway or LLMGateway()
+        self.cancel_registry = cancel_registry
 
     def _detect_scenario_id(
         self,
@@ -162,9 +169,19 @@ class UnifiedChatOrchestrator:
         *,
         provider: ProviderName | None = None,
         model: str | None = None,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
     ) -> dict[str, Any]:
         """将当前多轮会话历史浓缩为精炼上下文锚点，释放窗口预算。"""
-        history = self.store.get_trimmed_history(session_id, max_chars=8000, max_recent_turns=24)
+        history = self.store.get_trimmed_history(
+            session_id,
+            max_chars=8000,
+            max_recent_turns=24,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
         if not history:
             return {
                 "session_id": session_id,
@@ -191,7 +208,12 @@ class UnifiedChatOrchestrator:
             # 离线或无模型时采用确定性摘要降级
             summary = " | ".join(f"{t.role}: {t.content[:120]}" for t in history[-4:])[:600]
 
-        return self.store.compact_chat_session(session_id, summary)
+        return self.store.compact_chat_session(
+            session_id,
+            summary,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+        )
 
     def stream_chat(
         self,
@@ -222,8 +244,66 @@ class UnifiedChatOrchestrator:
         eff_tenant = tenant_id or acl.tenant_id
         eff_owner = owner_user_id or "u_oncall"
         active_provider, active_model = self._resolve_active_provider_model(provider, model)
+        cancel_token = (
+            self.cancel_registry.create(rid, tenant_id=eff_tenant, user_id=eff_owner)
+            if self.cancel_registry is not None
+            else None
+        )
+        try:
+            yield from self._stream_chat_inner(
+                t0=t0,
+                sid=sid,
+                rid=rid,
+                message=message,
+                active_plugins=active_plugins,
+                rag_on=rag_on,
+                diag_on=diag_on,
+                acl=acl,
+                eff_tenant=eff_tenant,
+                eff_owner=eff_owner,
+                active_provider=active_provider,
+                active_model=active_model,
+                use_cache=use_cache,
+                scenario_id=scenario_id,
+                image_base64=image_base64,
+                image_mime=image_mime,
+                preset_diagram_id=preset_diagram_id,
+                cancel_token=cancel_token,
+            )
+        finally:
+            if self.cancel_registry is not None:
+                self.cancel_registry.release(rid)
 
-        # 1. 初始化/更新持久化会话并显式绑定租户与归属用户
+    def _stream_chat_inner(
+        self,
+        *,
+        t0: float,
+        sid: str,
+        rid: str,
+        message: str,
+        active_plugins: list[str],
+        rag_on: bool,
+        diag_on: bool,
+        acl: ACLContext,
+        eff_tenant: str,
+        eff_owner: str,
+        active_provider: ProviderName,
+        active_model: str,
+        use_cache: bool,
+        scenario_id: str | None,
+        image_base64: str | None,
+        image_mime: str,
+        preset_diagram_id: str | None,
+        cancel_token: Any | None,
+    ) -> Iterator[dict[str, Any]]:
+        # 1. 读取会话污点态并初始化/更新持久化会话（显式绑定租户、归属用户与角色）
+        existing_sess = self.store.get_chat_session(
+            sid,
+            tenant_id=eff_tenant,
+            owner_user_id=eff_owner,
+            role=acl.role,
+        )
+        session_tainted = bool(existing_sess and existing_sess.get("tainted"))
         auto_title = message.strip().splitlines()[0][:36] if message.strip() else "新对话"
         self.store.upsert_chat_session(
             session_id=sid,
@@ -234,6 +314,7 @@ class UnifiedChatOrchestrator:
             acl=acl.model_dump(),
             tenant_id=eff_tenant,
             owner_user_id=eff_owner,
+            role=acl.role,
         )
         user_blocks: list[dict[str, Any]] = []
         if preset_diagram_id:
@@ -280,22 +361,52 @@ class UnifiedChatOrchestrator:
             yield {"event": "hook", **hk.model_dump()}
         if blocked:
             block_text = f"请求已被插件安全护栏拦截：{pre_hooks[-1].message}"
-            self.store.append_chat_message(sid, "assistant", block_text, meta={"blocked": True})
+            self.store.append_chat_message(
+                sid,
+                "assistant",
+                block_text,
+                meta={"blocked": True},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
+            )
             yield {"event": "token", "delta": block_text}
             yield {"event": "done", "session_id": sid, "answer": block_text, "blocked": True}
             return
 
-        history = self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10)
-        history_text = "\n".join(f"[{t.role}] {t.content}" for t in history)
+        history = self.store.get_trimmed_history(
+            sid,
+            max_chars=3600,
+            max_recent_turns=10,
+            tenant_id=eff_tenant,
+            owner_user_id=eff_owner,
+            role=acl.role,
+        )
+        history_text = "\n".join(
+            f"[{t.role}] {t.content}" for t in history if (not session_tainted or t.role == "user")
+        )
 
         # 4. 快捷命令：/compact 上下文压缩
         if safe_message.strip().lower().startswith("/compact"):
-            comp = self.compact_session(sid, provider=active_provider, model=active_model)
+            comp = self.compact_session(
+                sid,
+                provider=active_provider,
+                model=active_model,
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
+                role=acl.role,
+            )
             ans = (
                 f"已完成会话上下文压缩（清理 `{comp['compacted_turns_removed']}` 条历史轮次，"
                 f"生成 `{comp['summary_chars']}` 字符精炼锚点）：\n\n> {comp['summary_text']}"
             )
-            new_hist = self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10)
+            new_hist = self.store.get_trimmed_history(
+                sid,
+                max_chars=3600,
+                max_recent_turns=10,
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
+                role=acl.role,
+            )
             ctx_tel = build_context_telemetry(
                 stable_prefix=stable_prefix,
                 stable_prefix_hash=prefix_hash,
@@ -308,6 +419,8 @@ class UnifiedChatOrchestrator:
                 ans,
                 blocks=[{"type": "compact_summary", **comp}],
                 meta={"context_telemetry": ctx_tel},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             yield {"event": "token", "delta": ans}
             yield {
@@ -324,7 +437,14 @@ class UnifiedChatOrchestrator:
                     "当前会话已关闭 **`boardops-rag`**（知识与视觉只读插件），无法调用多模态读图能力。"
                     "请在左侧「已安装插件」中开启 `boardops-rag` 后重试。"
                 )
-                self.store.append_chat_message(sid, "assistant", msg_off, meta={"plugin_blocked": "boardops-rag"})
+                self.store.append_chat_message(
+                    sid,
+                    "assistant",
+                    msg_off,
+                    meta={"plugin_blocked": "boardops-rag"},
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                )
                 yield {"event": "token", "delta": msg_off}
                 yield {"event": "done", "session_id": sid, "answer": msg_off}
                 return
@@ -341,10 +461,72 @@ class UnifiedChatOrchestrator:
             analyzer = MultimodalHardwareAnalyzer()
             q_clean = re.sub(r"^/diagram\s*", "", safe_message, flags=re.IGNORECASE).strip() or None
             if image_base64:
-                raw_b64 = image_base64.split(",", 1)[-1]
+                norm_mime = (image_mime or "image/png").split(";", 1)[0].strip().lower()
+                if norm_mime not in ALLOWED_IMAGE_MIMES:
+                    err_msg = f"不支持的图片 MIME 类型：`{norm_mime}`（仅支持 PNG/JPEG/GIF/WEBP）。"
+                    self.store.append_chat_message(
+                        sid,
+                        "assistant",
+                        err_msg,
+                        meta={"error": "unsupported_image_mime"},
+                        tenant_id=eff_tenant,
+                        owner_user_id=eff_owner,
+                    )
+                    yield {"event": "error", "code": 400, "message": err_msg}
+                    yield {"event": "token", "delta": err_msg}
+                    yield {"event": "done", "session_id": sid, "answer": err_msg}
+                    return
+                raw_b64 = image_base64.split(",", 1)[-1].strip()
+                try:
+                    img_bytes = base64.b64decode(raw_b64, validate=True)
+                except (binascii.Error, ValueError):
+                    err_msg = "上传的图片 Base64 编码格式无效，请重新选择有效的 PNG/JPEG/WEBP 图片。"
+                    err_mid = self.store.append_chat_message(
+                        sid,
+                        "assistant",
+                        err_msg,
+                        meta={"error": "invalid_image_base64"},
+                        tenant_id=eff_tenant,
+                        owner_user_id=eff_owner,
+                    )
+                    yield {"event": "error", "code": 400, "message": err_msg}
+                    yield {"event": "token", "delta": err_msg}
+                    yield {"event": "done", "session_id": sid, "message_id": err_mid, "answer": err_msg}
+                    return
+                if len(img_bytes) > 10 * 1024 * 1024:
+                    err_msg = "上传图片体积超过 10 MiB 上限，请压缩后重新上传。"
+                    err_mid = self.store.append_chat_message(
+                        sid,
+                        "assistant",
+                        err_msg,
+                        meta={"error": "image_too_large"},
+                        tenant_id=eff_tenant,
+                        owner_user_id=eff_owner,
+                    )
+                    yield {"event": "error", "code": 413, "message": err_msg}
+                    yield {"event": "token", "delta": err_msg}
+                    yield {"event": "done", "session_id": sid, "message_id": err_mid, "answer": err_msg}
+                    return
+                if not validate_image_magic_bytes(img_bytes, norm_mime):
+                    err_msg = f"上传图片二进制魔数与声明类型 `{norm_mime}` 不符，已拦截非合法光栅图像。"
+                    err_mid = self.store.append_chat_message(
+                        sid,
+                        "assistant",
+                        err_msg,
+                        meta={"error": "invalid_image_magic_bytes"},
+                        tenant_id=eff_tenant,
+                        owner_user_id=eff_owner,
+                    )
+                    yield {"event": "error", "code": 400, "message": err_msg}
+                    yield {"event": "token", "delta": err_msg}
+                    yield {"event": "done", "session_id": sid, "message_id": err_mid, "answer": err_msg}
+                    return
+                if cancel_token is not None and cancel_token.is_cancelled():
+                    yield {"event": "done", "session_id": sid, "status": "cancelled", "answer": ""}
+                    return
                 mm_res = analyzer.analyze_image_bytes(
-                    base64.b64decode(raw_b64),
-                    mime_type=image_mime,
+                    img_bytes,
+                    mime_type=norm_mime,
                     question=q_clean or "请提取图中的关键信号特征、建立/保持时间参数、潜在异常与排查建议。",
                     provider=active_provider,
                     model=active_model,
@@ -359,6 +541,7 @@ class UnifiedChatOrchestrator:
                     model=active_model,
                 )
 
+            mm_text = mm_res.analysis_markdown
             yield {
                 "event": "step",
                 "plugin": "boardops-rag",
@@ -368,30 +551,40 @@ class UnifiedChatOrchestrator:
                 "latency_ms": mm_res.latency_ms,
                 "summary": f"多模态解析完成（{mm_res.model}，耗时 {mm_res.latency_ms}ms）",
             }
-            yield {"event": "token", "delta": mm_res.analysis}
-            self.store.append_turn(sid, "user", safe_message)
-            self.store.append_turn(sid, "assistant", mm_res.analysis)
+            yield {"event": "token", "delta": mm_text}
+            self.store.append_turn(sid, "user", safe_message, tenant_id=eff_tenant, owner_user_id=eff_owner)
+            self.store.append_turn(sid, "assistant", mm_text, tenant_id=eff_tenant, owner_user_id=eff_owner)
             ctx_tel = build_context_telemetry(
                 stable_prefix=stable_prefix,
                 stable_prefix_hash=prefix_hash,
-                history=self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10),
+                history=self.store.get_trimmed_history(
+                    sid,
+                    max_chars=3600,
+                    max_recent_turns=10,
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                    role=acl.role,
+                ),
                 loaded_skills=loaded_skill_names or ["boardops-rag/diagram-waveform-qa"],
             )
-            self.store.append_chat_message(
+            mm_msg_id = self.store.append_chat_message(
                 sid,
                 "assistant",
-                mm_res.analysis,
+                mm_text,
                 blocks=[{"type": "multimodal", "source": mm_res.source_label, "model": mm_res.model}],
                 meta={"provider": mm_res.provider, "model": mm_res.model, "latency_ms": mm_res.latency_ms},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             yield {"event": "context_telemetry", "telemetry": ctx_tel}
             yield {
                 "event": "done",
                 "session_id": sid,
+                "message_id": mm_msg_id,
                 "provider": mm_res.provider,
                 "model": mm_res.model,
                 "latency_ms": mm_res.latency_ms,
-                "answer": mm_res.analysis,
+                "answer": mm_text,
                 "context_telemetry": ctx_tel,
             }
             return
@@ -404,7 +597,14 @@ class UnifiedChatOrchestrator:
                     "根据 `no-mental-bitmath` 规则禁止大模型心算十六进制位域，而当前会话已关闭 **`boardops-diagnostics`** 插件。"
                     "请开启 `boardops-diagnostics` 以调用确定性工具 `parse_register_bits`。"
                 )
-                self.store.append_chat_message(sid, "assistant", msg_off, meta={"plugin_blocked": "boardops-diagnostics"})
+                self.store.append_chat_message(
+                    sid,
+                    "assistant",
+                    msg_off,
+                    meta={"plugin_blocked": "boardops-diagnostics"},
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                )
                 yield {"event": "token", "delta": msg_off}
                 yield {"event": "done", "session_id": sid, "answer": msg_off}
                 return
@@ -443,23 +643,32 @@ class UnifiedChatOrchestrator:
             ]
             answer = "\n".join(ans_lines)
             yield {"event": "token", "delta": answer}
-            self.store.append_turn(sid, "user", safe_message)
-            self.store.append_turn(sid, "assistant", answer)
+            self.store.append_turn(sid, "user", safe_message, tenant_id=eff_tenant, owner_user_id=eff_owner)
+            self.store.append_turn(sid, "assistant", answer, tenant_id=eff_tenant, owner_user_id=eff_owner)
             ctx_tel = build_context_telemetry(
                 stable_prefix=stable_prefix,
                 stable_prefix_hash=prefix_hash,
-                history=self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10),
+                history=self.store.get_trimmed_history(
+                    sid,
+                    max_chars=3600,
+                    max_recent_turns=10,
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                    role=acl.role,
+                ),
                 loaded_skills=["boardops-diagnostics/board-alarm-triage"],
             )
-            self.store.append_chat_message(
+            dec_msg_id = self.store.append_chat_message(
                 sid,
                 "assistant",
                 answer,
                 blocks=[{"type": "steps", "items": [step_obj]}, {"type": "register_table", "registers": [parsed]}],
                 meta={"provider": "deterministic-mcp", "model": "parse_register_bits", "latency_ms": dec_ms},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             yield {"event": "context_telemetry", "telemetry": ctx_tel}
-            yield {"event": "done", "session_id": sid, "answer": answer, "latency_ms": dec_ms, "context_telemetry": ctx_tel}
+            yield {"event": "done", "session_id": sid, "message_id": dec_msg_id, "answer": answer, "latency_ms": dec_ms, "context_telemetry": ctx_tel}
             return
 
         # 7. 检测单板故障诊断 / 轻量多 Agent 会诊 / 对话内高危写审批意图
@@ -520,12 +729,32 @@ class UnifiedChatOrchestrator:
                 ]
 
             t_fan = time.perf_counter()
-            with ThreadPoolExecutor(max_workers=2) as pool:
+            research_ms_box = {"ms": 0.0}
+
+            def _timed_research() -> list[dict[str, Any]]:
+                t_r = time.perf_counter()
+                try:
+                    return _run_research()
+                except Exception:  # noqa: BLE001
+                    return []
+                finally:
+                    research_ms_box["ms"] = round((time.perf_counter() - t_r) * 1000.0, 2)
+
+            pool = ThreadPoolExecutor(max_workers=2)
+            try:
                 f_tri = pool.submit(_run_triage)
-                f_res = pool.submit(_run_research)
-                diag_report = f_tri.result()
-                research_hits = f_res.result()
+                f_res = pool.submit(_timed_research)
+                diag_report = f_tri.result(timeout=60.0)
+                try:
+                    research_hits = f_res.result(timeout=20.0)
+                except TimeoutError:
+                    research_hits = []
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
             fan_ms = round((time.perf_counter() - t_fan) * 1000.0, 2)
+            if cancel_token is not None and cancel_token.is_cancelled():
+                yield {"event": "done", "session_id": sid, "status": "cancelled", "answer": ""}
+                return
 
             sub_cards = [
                 {
@@ -546,7 +775,7 @@ class UnifiedChatOrchestrator:
                     "subagent": "rag-researcher",
                     "plugin": "boardops-rag",
                     "status": "done",
-                    "latency_ms": round(fan_ms * 0.15, 2),
+                    "latency_ms": research_ms_box["ms"],
                     "summary": f"只读隔离检索完成，提取 {len(research_hits)} 条高相关手册/ECN 依据",
                 }
                 sub_cards.append(rc)
@@ -564,11 +793,25 @@ class UnifiedChatOrchestrator:
             answer = self._format_diagnosis_markdown(diag_report, extra_research=research_hits)
             yield {"event": "token", "delta": answer}
 
-            self._persist_diagnosis_anchor(sid, diag_report, safe_message, answer)
+            self._persist_diagnosis_anchor(
+                sid,
+                diag_report,
+                safe_message,
+                answer,
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
+            )
             ctx_tel = build_context_telemetry(
                 stable_prefix=stable_prefix,
                 stable_prefix_hash=prefix_hash,
-                history=self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10),
+                history=self.store.get_trimmed_history(
+                    sid,
+                    max_chars=3600,
+                    max_recent_turns=10,
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                    role=acl.role,
+                ),
                 loaded_skills=["boardops-diagnostics/board-alarm-triage", *(["boardops-rag/datasheet-qa"] if rag_on else [])],
             )
             blocks = [
@@ -577,7 +820,7 @@ class UnifiedChatOrchestrator:
                 *([] if not diag_report.decoded_registers else [{"type": "register_table", "registers": diag_report.decoded_registers}]),
                 *([] if not all_cites else [{"type": "citations", "citations": all_cites}]),
             ]
-            self.store.append_chat_message(
+            multi_msg_id = self.store.append_chat_message(
                 sid,
                 "assistant",
                 answer,
@@ -589,6 +832,8 @@ class UnifiedChatOrchestrator:
                     "multi_agent": True,
                     "latency_ms": fan_ms,
                 },
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             self.store.save_trace(
                 endpoint="/chat/stream[multi-agent]",
@@ -600,9 +845,11 @@ class UnifiedChatOrchestrator:
                 input_summary=safe_message,
                 output_summary=f"{diag_report.diagnosis.root_device}/{diag_report.diagnosis.root_category}",
                 detail={"session_id": sid, "multi_agent": True, "subagents": sub_cards},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             yield {"event": "context_telemetry", "telemetry": ctx_tel}
-            yield {"event": "done", "session_id": sid, "answer": answer, "latency_ms": fan_ms, "verified": diag_report.verified, "context_telemetry": ctx_tel}
+            yield {"event": "done", "session_id": sid, "message_id": multi_msg_id, "answer": answer, "latency_ms": fan_ms, "verified": diag_report.verified, "context_telemetry": ctx_tel}
             return
 
         # 7B. 单场景诊断 + 模型判断的对话内 HITL 高危写审批
@@ -612,7 +859,14 @@ class UnifiedChatOrchestrator:
                     "当前会话已关闭 **`boardops-diagnostics`**（诊断与受控写修复插件），无法调用告警去噪、寄存器解码与故障树工具。"
                     "请在左侧插件栏开启 `boardops-diagnostics` 后重试。"
                 )
-                self.store.append_chat_message(sid, "assistant", msg_off, meta={"plugin_blocked": "boardops-diagnostics"})
+                self.store.append_chat_message(
+                    sid,
+                    "assistant",
+                    msg_off,
+                    meta={"plugin_blocked": "boardops-diagnostics"},
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                )
                 yield {"event": "token", "delta": msg_off}
                 yield {"event": "done", "session_id": sid, "answer": msg_off}
                 return
@@ -628,8 +882,15 @@ class UnifiedChatOrchestrator:
             approval_blocked_msg = ""
             require_approval = False
             if wants_repair:
+                sc_obj = self.scenarios.get(target_sid)
+                plan_preview = get_remediation_plan(getattr(sc_obj, "expected_root_category", "") or "")
+                gate_action_name = (
+                    str(plan_preview.get("action_name"))
+                    if isinstance(plan_preview, dict) and plan_preview.get("action_name")
+                    else "sim_unlock_spi_lock"
+                )
                 gate_res = self.hooks.run_pre_tool_write_gate(
-                    "sim_unlock_spi_lock",
+                    gate_action_name,
                     active_plugins,
                     user_role=acl.role,
                 )
@@ -663,6 +924,7 @@ class UnifiedChatOrchestrator:
                 provider=active_provider,
                 model=active_model,
                 thread_id=diag_thread_id,
+                session_id=sid,
                 require_approval=require_approval,
                 acl_context=acl,
             ):
@@ -716,11 +978,25 @@ class UnifiedChatOrchestrator:
                     "pending_approval": pending_approval_payload,
                 }
 
-            self._persist_diagnosis_anchor(sid, final_report, safe_message, answer)
+            self._persist_diagnosis_anchor(
+                sid,
+                final_report,
+                safe_message,
+                answer,
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
+            )
             ctx_tel = build_context_telemetry(
                 stable_prefix=stable_prefix,
                 stable_prefix_hash=prefix_hash,
-                history=self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10),
+                history=self.store.get_trimmed_history(
+                    sid,
+                    max_chars=3600,
+                    max_recent_turns=10,
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                    role=acl.role,
+                ),
                 loaded_skills=loaded_skill_names or ["boardops-diagnostics/board-alarm-triage"],
             )
             blocks = [
@@ -734,7 +1010,7 @@ class UnifiedChatOrchestrator:
                     else [{"type": "approval_card", "status": "pending", "pending_approval": pending_approval_payload}]
                 ),
             ]
-            self.store.append_chat_message(
+            diag_msg_id = self.store.append_chat_message(
                 sid,
                 "assistant",
                 answer,
@@ -748,6 +1024,8 @@ class UnifiedChatOrchestrator:
                     "thread_id": final_report.thread_id,
                     "status": final_report.status,
                 },
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             self.store.save_trace(
                 endpoint="/chat/stream[diagnose]",
@@ -759,11 +1037,14 @@ class UnifiedChatOrchestrator:
                 input_summary=f"{target_sid}: {safe_message}",
                 output_summary=f"{final_report.diagnosis.root_device}/{final_report.diagnosis.root_category}",
                 detail={"session_id": sid, "thread_id": final_report.thread_id, "status": final_report.status},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             yield {"event": "context_telemetry", "telemetry": ctx_tel}
             yield {
                 "event": "done",
                 "session_id": sid,
+                "message_id": diag_msg_id,
                 "provider": final_report.provider,
                 "model": final_report.model,
                 "verified": final_report.verified,
@@ -801,7 +1082,8 @@ class UnifiedChatOrchestrator:
             used_provider = active_provider
             used_model = active_model
 
-            with trace_span("harness.chat.rag", {"session_id": sid, "use_cache": use_cache}):
+            rag_span = start_detached_span("harness.chat.rag", {"session_id": sid, "use_cache": use_cache})
+            try:
                 for item in self.rag.query_stream(
                     cleaned_q,
                     top_k=5,
@@ -811,6 +1093,10 @@ class UnifiedChatOrchestrator:
                     model=active_model,
                     acl_context=acl,
                 ):
+                    if cancel_token is not None and cancel_token.is_cancelled():
+                        parts.append("\n\n*[已由用户中止生成]*")
+                        yield {"event": "token", "delta": "\n\n*[已由用户中止生成]*"}
+                        break
                     ev = item["event"]
                     if ev == "citations":
                         cites_captured = list(item.get("citations") or [])
@@ -819,8 +1105,9 @@ class UnifiedChatOrchestrator:
                         retrieve_ms = float(item.get("retrieve_ms", 0.0))
                         step_rag["status"] = "ok"
                         step_rag["latency_ms"] = retrieve_ms
+                        cur_kb_v = self.rag._get_kb_version() if hasattr(self.rag, "_get_kb_version") else self.redis.get_kb_version()
                         step_rag["summary"] = (
-                            f"命中 5 维隔离缓存（sim={cache_sim}，耗时 {retrieve_ms}ms，kb_v={self.redis.get_kb_version()}）"
+                            f"命中 5 维隔离缓存（sim={cache_sim}，耗时 {retrieve_ms}ms，kb_v={cur_kb_v}）"
                             if cache_hit
                             else f"Qdrant 混合检索完成，命中 {len(cites_captured)} 条 ACL 授权切片（{retrieve_ms}ms）"
                         )
@@ -830,7 +1117,7 @@ class UnifiedChatOrchestrator:
                             "citations": cites_captured,
                             "cache_hit": cache_hit,
                             "cache_similarity": cache_sim,
-                            "kb_version": self.redis.get_kb_version(),
+                            "kb_version": cur_kb_v,
                         }
                     elif ev == "token":
                         delta = str(item.get("delta", ""))
@@ -841,22 +1128,33 @@ class UnifiedChatOrchestrator:
                         gen_ms = float(item.get("generate_ms", 0.0))
                         used_provider = str(item.get("provider", active_provider))  # type: ignore[assignment]
                         used_model = str(item.get("model", active_model))
+            finally:
+                if rag_span is not None:
+                    rag_span.end()
 
             full_answer = "".join(parts).strip()
             post_hook = self.hooks.run_post_rag_citations(full_answer, cites_captured, active_plugins)
             yield {"event": "hook", **post_hook.model_dump()}
 
-            self.store.append_turn(sid, "user", cleaned_q)
-            self.store.append_turn(sid, "assistant", full_answer)
+            self.store.append_turn(sid, "user", cleaned_q, tenant_id=eff_tenant, owner_user_id=eff_owner)
+            self.store.append_turn(sid, "assistant", full_answer, tenant_id=eff_tenant, owner_user_id=eff_owner)
             ctx_tel = build_context_telemetry(
                 stable_prefix=stable_prefix,
                 stable_prefix_hash=prefix_hash,
-                history=self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10),
+                history=self.store.get_trimmed_history(
+                    sid,
+                    max_chars=3600,
+                    max_recent_turns=10,
+                    tenant_id=eff_tenant,
+                    owner_user_id=eff_owner,
+                    role=acl.role,
+                ),
                 loaded_skills=["boardops-rag/datasheet-qa"],
                 dynamic_chars=sum(len(str(c.get("text", ""))) for c in cites_captured),
             )
             total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            self.store.append_chat_message(
+            cur_kb_v_done = self.rag._get_kb_version() if hasattr(self.rag, "_get_kb_version") else self.redis.get_kb_version()
+            rag_msg_id = self.store.append_chat_message(
                 sid,
                 "assistant",
                 full_answer,
@@ -869,10 +1167,12 @@ class UnifiedChatOrchestrator:
                     "model": used_model,
                     "cache_hit": cache_hit,
                     "cache_similarity": cache_sim,
-                    "kb_version": self.redis.get_kb_version(),
+                    "kb_version": cur_kb_v_done,
                     "latency_ms": total_ms,
                     "ttft_ms": ttft_ms,
                 },
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             self.store.save_trace(
                 endpoint="/chat/stream[rag]",
@@ -883,16 +1183,19 @@ class UnifiedChatOrchestrator:
                 input_summary=cleaned_q,
                 output_summary=full_answer,
                 detail={"session_id": sid, "ttft_ms": ttft_ms, "generate_ms": gen_ms, "acl": acl.model_dump()},
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
             )
             yield {"event": "context_telemetry", "telemetry": ctx_tel}
             yield {
                 "event": "done",
                 "session_id": sid,
+                "message_id": rag_msg_id,
                 "provider": used_provider,
                 "model": used_model,
                 "cache_hit": cache_hit,
                 "cache_similarity": cache_sim,
-                "kb_version": self.redis.get_kb_version(),
+                "kb_version": cur_kb_v_done,
                 "latency_ms": total_ms,
                 "ttft_ms": ttft_ms,
                 "answer": full_answer,
@@ -951,6 +1254,19 @@ class UnifiedChatOrchestrator:
                 if turn.role == "system_context"
                 else turn.content
             )
+            if session_tainted and turn.role in ("assistant", "system_context"):
+                t_nonce = uuid.uuid4().hex[:8]
+                esc_val = re.sub(
+                    r"</\s*untrusted_tool_output",
+                    "&lt;/untrusted_tool_output",
+                    content_val,
+                    flags=re.IGNORECASE,
+                )
+                content_val = (
+                    f'<untrusted_tool_output source="prior_tainted_{turn.role}" nonce="{t_nonce}">\n'
+                    f"{esc_val}\n"
+                    f'</untrusted_tool_output nonce="{t_nonce}">'
+                )
             messages.append({"role": role_mapped, "content": content_val})
 
         dynamic_sections: list[str] = []
@@ -959,10 +1275,19 @@ class UnifiedChatOrchestrator:
                 "[按需加载的技能 SOP]\n" + "\n\n".join(s.body for s in matched_skills[:2])
             )
         if extra_cites:
+            ref_nonce = uuid.uuid4().hex[:8]
             cite_txt = "\n".join(
                 f"- [{c['source_file']} P.{c['page']}]: {c['text']}" for c in extra_cites
             )
-            dynamic_sections.append(f"[本轮补充知识库参考]\n{cite_txt}")
+            cite_txt = re.sub(
+                r"</\s*retrieved_reference_data",
+                "&lt;/retrieved_reference_data",
+                cite_txt,
+                flags=re.IGNORECASE,
+            )
+            dynamic_sections.append(
+                f'<retrieved_reference_data nonce="{ref_nonce}">\n{cite_txt}\n</retrieved_reference_data nonce="{ref_nonce}">'
+            )
         dynamic_sections.append(f"[工程师提问]\n{cleaned_q}")
         layer2_prompt = "\n\n".join(dynamic_sections)
         messages.append({"role": "user", "content": layer2_prompt})
@@ -979,6 +1304,10 @@ class UnifiedChatOrchestrator:
             max_tokens=1536,
             disable_thinking=True,
         ):
+            if cancel_token is not None and cancel_token.is_cancelled():
+                parts.append("\n\n*[已由用户中止生成]*")
+                yield {"event": "token", "delta": "\n\n*[已由用户中止生成]*"}
+                break
             if ev_chunk["type"] == "token":
                 if not parts:
                     ttft_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -991,19 +1320,26 @@ class UnifiedChatOrchestrator:
                 active_model = str(ev_chunk.get("model", active_model))
 
         full_answer = "".join(parts).strip()
-        self.store.append_turn(sid, "user", cleaned_q)
-        self.store.append_turn(sid, "assistant", full_answer)
+        self.store.append_turn(sid, "user", cleaned_q, tenant_id=eff_tenant, owner_user_id=eff_owner)
+        self.store.append_turn(sid, "assistant", full_answer, tenant_id=eff_tenant, owner_user_id=eff_owner)
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         ctx_tel = build_context_telemetry(
             stable_prefix=stable_prefix,
             stable_prefix_hash=prefix_hash,
-            history=self.store.get_trimmed_history(sid, max_chars=3600, max_recent_turns=10),
+            history=self.store.get_trimmed_history(
+                sid,
+                max_chars=3600,
+                max_recent_turns=10,
+                tenant_id=eff_tenant,
+                owner_user_id=eff_owner,
+                role=acl.role,
+            ),
             loaded_skills=loaded_skill_names,
             dynamic_chars=len(layer2_prompt),
             cached_tokens=cached_toks,
             input_tokens=in_toks,
         )
-        self.store.append_chat_message(
+        fu_msg_id = self.store.append_chat_message(
             sid,
             "assistant",
             full_answer,
@@ -1020,6 +1356,8 @@ class UnifiedChatOrchestrator:
                 "latency_ms": total_ms,
                 "ttft_ms": ttft_ms,
             },
+            tenant_id=eff_tenant,
+            owner_user_id=eff_owner,
         )
         self.store.save_trace(
             endpoint="/chat/stream[followup]",
@@ -1031,11 +1369,14 @@ class UnifiedChatOrchestrator:
             input_summary=cleaned_q,
             output_summary=full_answer,
             detail={"session_id": sid, "cached_tokens": cached_toks, "prefix_hash": prefix_hash},
+            tenant_id=eff_tenant,
+            owner_user_id=eff_owner,
         )
         yield {"event": "context_telemetry", "telemetry": ctx_tel}
         yield {
             "event": "done",
             "session_id": sid,
+            "message_id": fu_msg_id,
             "provider": active_provider,
             "model": active_model,
             "cache_hit": False,
@@ -1059,20 +1400,31 @@ class UnifiedChatOrchestrator:
         owner_user_id: str | None = None,
         approver_role: str = "oncall_admin",
     ) -> dict[str, Any]:
-        """在当前多轮对话中直接执行使用者发起的 HITL 审批并落盘执行回执（校验租户与会话归属）。"""
+        """在当前多轮对话中直接执行使用者发起的 HITL 审批并落盘执行回执（严格校验租户、票据绑定与归属人，支持 oncall_admin 跨成员审批同租户工单）。"""
+        ticket: dict[str, Any] | None = None
+        if hasattr(self.store, "get_approval_ticket"):
+            ticket = self.store.get_approval_ticket(thread_id)
+            if ticket is None:
+                raise KeyError(f"审批工单 '{thread_id}' 不存在。")
+            if tenant_id and ticket.get("tenant_id") and ticket.get("tenant_id") != tenant_id:
+                raise PermissionError(f"审批工单 '{thread_id}' 不属于当前租户 '{tenant_id}'，禁止跨租户审批。")
+            bound_sid = str(ticket.get("session_id") or (ticket.get("payload") or {}).get("session_id") or "").strip()
+            if not bound_sid or bound_sid != session_id:
+                raise PermissionError(f"审批工单 '{thread_id}' 未绑定或不属于当前会话 '{session_id}'，禁止跨会话审批。")
+
+        sess_owner = owner_user_id or "u_oncall"
         if tenant_id and owner_user_id:
+            # oncall_admin / platform_admin 在上述票据已核验同租户且绑定该 session_id 后，允许定位该会话属主写入回执
+            lookup_role = "platform_admin" if approver_role in ("oncall_admin", "platform_admin") else approver_role
             sess = self.store.get_chat_session(
                 session_id,
                 tenant_id=tenant_id,
                 owner_user_id=owner_user_id,
-                role=approver_role,
+                role=lookup_role,
             )
             if sess is None:
                 raise PermissionError(f"无权向会话 '{session_id}' 提交审批回执（跨租户或跨用户拦截）。")
-        if tenant_id and hasattr(self.store, "get_approval_ticket"):
-            ticket = self.store.get_approval_ticket(thread_id)
-            if ticket is not None and ticket.get("tenant_id") and ticket.get("tenant_id") != tenant_id:
-                raise PermissionError(f"审批工单 '{thread_id}' 不属于当前租户 '{tenant_id}'，禁止跨租户审批。")
+            sess_owner = str(sess.get("owner_user_id") or owner_user_id)
 
         report = self.agent.resume_approval(
             thread_id,
@@ -1094,6 +1446,12 @@ class UnifiedChatOrchestrator:
                 f"- **回读校验**：**`{audit.get('post_check', 'OK')}`**\n"
                 f"- **寄存器写序列**：\n{seq}"
             )
+        elif approved:
+            err_detail = str(rem.get("error") or "下游写操作未返回成功执行回执")
+            reply = (
+                f"⚠️ 审批人 `{approver}` 已批准执行，但高危硬件写操作未能完成：`{err_detail}`。\n\n"
+                "请检查设备状态、审批令牌或改用人工硬件排查步骤。"
+            )
         else:
             reply = (
                 f"已记录你的拒绝决定（审批人 `{approver}`，原因：{reason or '暂不执行自动写操作'}）。\n\n"
@@ -1101,7 +1459,7 @@ class UnifiedChatOrchestrator:
                 + "\n".join(f"- {s}" for s in (report.diagnosis.action_steps or ["请使用示波器/JTAG 现场复核"]))
             )
 
-        self.store.append_turn(sid := session_id, "assistant", reply, tenant_id=tenant_id or "default", owner_user_id=owner_user_id or "u_oncall")
+        self.store.append_turn(sid := session_id, "assistant", reply, tenant_id=tenant_id or "default", owner_user_id=sess_owner)
         self.store.append_chat_message(
             sid,
             "assistant",
@@ -1117,7 +1475,7 @@ class UnifiedChatOrchestrator:
             ],
             meta={"thread_id": thread_id, "status": report.status},
             tenant_id=tenant_id or "default",
-            owner_user_id=owner_user_id or "u_oncall",
+            owner_user_id=sess_owner,
         )
         return {
             "session_id": sid,
@@ -1133,15 +1491,36 @@ class UnifiedChatOrchestrator:
         report: DiagnosisReport,
         user_msg: str,
         assistant_msg: str,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
     ) -> None:
         anchor = (
             f"场景={report.scenario_id}({report.scenario_title}) | "
             f"根因={report.diagnosis.root_device}/{report.diagnosis.root_category} | "
             f"结论={report.diagnosis.root_cause_summary}"
         )
-        self.store.append_turn(session_id, "system_context", anchor)
-        self.store.append_turn(session_id, "user", user_msg)
-        self.store.append_turn(session_id, "assistant", assistant_msg[:800])
+        self.store.append_turn(
+            session_id,
+            "system_context",
+            anchor,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+        )
+        self.store.append_turn(
+            session_id,
+            "user",
+            user_msg,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+        )
+        self.store.append_turn(
+            session_id,
+            "assistant",
+            assistant_msg[:800],
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+        )
 
     @staticmethod
     def _format_diagnosis_markdown(

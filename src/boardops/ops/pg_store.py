@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,10 +31,13 @@ class PostgresTraceStore:
         from psycopg.rows import dict_row
         from psycopg_pool import ConnectionPool
 
-        self.dsn = dsn
+        from boardops.ops.net_guard import normalize_uri_password
+
+        norm_dsn = normalize_uri_password(dsn)
+        self.dsn = norm_dsn
         self._require_rls = require_rls
         self._pool = ConnectionPool(
-            conninfo=dsn,
+            conninfo=norm_dsn,
             min_size=1,
             max_size=max_pool_size,
             kwargs={"autocommit": True, "row_factory": dict_row},
@@ -88,12 +92,15 @@ class PostgresTraceStore:
             """,
             """
             CREATE TABLE IF NOT EXISTS action_idempotency_keys (
-                idempotency_key TEXT PRIMARY KEY,
+                idempotency_key TEXT NOT NULL,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
                 action_name TEXT NOT NULL,
                 thread_id TEXT NOT NULL,
                 target_device TEXT NOT NULL,
                 result_json JSONB NOT NULL,
-                created_at TEXT NOT NULL
+                locked_until DOUBLE PRECISION NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, idempotency_key)
             )
             """,
             """
@@ -181,7 +188,7 @@ class PostgresTraceStore:
                 tenant_id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 quota_rpm INTEGER NOT NULL DEFAULT 120,
-                quota_daily_tokens INTEGER NOT NULL DEFAULT 500000,
+                quota_daily_tokens BIGINT NOT NULL DEFAULT 500000,
                 allowed_models_json JSONB NOT NULL DEFAULT '["*"]'::jsonb,
                 created_at TEXT NOT NULL
             )
@@ -196,7 +203,7 @@ class PostgresTraceStore:
                 role TEXT NOT NULL DEFAULT 'viewer',
                 dept TEXT NOT NULL DEFAULT 'general',
                 security_clearance INTEGER NOT NULL DEFAULT 0,
-                quota_daily_tokens INTEGER,
+                quota_daily_tokens BIGINT,
                 is_active BOOLEAN NOT NULL DEFAULT TRUE,
                 created_at TEXT NOT NULL,
                 last_login_at TEXT NOT NULL DEFAULT ''
@@ -299,23 +306,104 @@ class PostgresTraceStore:
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_pg_msg_feedback_created ON message_feedback(created_at DESC)",
+            """
+            CREATE TABLE IF NOT EXISTS revoked_jtis (
+                jti TEXT PRIMARY KEY,
+                expires_at DOUBLE PRECISION NOT NULL,
+                revoked_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_revoked_jtis_exp ON revoked_jtis(expires_at)",
+            """
+            CREATE TABLE IF NOT EXISTS kb_metadata (
+                meta_key TEXT PRIMARY KEY,
+                version BIGINT NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """,
         ]
+        self._can_set_role = True
         with self._pool.connection() as conn:
             for stmt in ddl_statements:
-                conn.execute(stmt)
-            # 历史表兼容迁移：补齐多租户隔离列
+                try:
+                    conn.execute(stmt)
+                except Exception as ddl_exc:  # noqa: BLE001
+                    # 兼容最小权限非建表角色（已由迁移脚本预建表时忽略权限告警，由下方 RLS 校验兜底）
+                    logger.debug("PG DDL statement skipped under restricted role: %s", ddl_exc)
+            # 历史表兼容迁移：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列
             for tbl, col, col_def in (
                 ("request_traces", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+                ("request_traces", "owner_user_id", "TEXT NOT NULL DEFAULT 'u_oncall'"),
                 ("conversation_turns", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
                 ("conversation_turns", "owner_user_id", "TEXT NOT NULL DEFAULT 'u_oncall'"),
                 ("approval_tickets", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+                ("approval_tickets", "session_id", "TEXT NOT NULL DEFAULT ''"),
+                ("action_idempotency_keys", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+                ("action_idempotency_keys", "locked_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
                 ("incident_records", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+                ("ingest_jobs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+                ("ingest_jobs", "lease_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
+                ("chat_sessions", "tainted", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("outbox_events", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+                ("outbox_events", "locked_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
+                ("outbox_events", "attempts", "INTEGER NOT NULL DEFAULT 0"),
             ):
-                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def}")
+                try:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def}")
+                except Exception as mig_exc:  # noqa: BLE001
+                    logger.debug("PG migration column %s.%s skipped: %s", tbl, col, mig_exc)
+            # 历史单列主键 action_idempotency_keys(idempotency_key) 升级为多租户复合主键 (tenant_id, idempotency_key)
+            try:
+                conn.execute(
+                    """
+                    DO $$
+                    DECLARE pk_cols text[];
+                    BEGIN
+                        SELECT array_agg(a.attname::text ORDER BY u.ord) INTO pk_cols
+                        FROM pg_index i
+                        JOIN unnest(i.indkey) WITH ORDINALITY AS u(attnum, ord) ON true
+                        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = u.attnum
+                        WHERE i.indrelid = 'action_idempotency_keys'::regclass AND i.indisprimary;
+                        IF pk_cols = ARRAY['idempotency_key'] THEN
+                            ALTER TABLE action_idempotency_keys DROP CONSTRAINT action_idempotency_keys_pkey;
+                            ALTER TABLE action_idempotency_keys ADD PRIMARY KEY (tenant_id, idempotency_key);
+                        END IF;
+                    END $$;
+                    """
+                )
+            except Exception as pk_exc:  # noqa: BLE001
+                logger.debug("PG action_idempotency_keys composite PK migration skipped: %s", pk_exc)
+            # 拓宽日配额列为 BIGINT，防止 32 位 INTEGER 溢出
+            for alter_sql in (
+                "ALTER TABLE tenants ALTER COLUMN quota_daily_tokens TYPE BIGINT",
+                "ALTER TABLE users ALTER COLUMN quota_daily_tokens TYPE BIGINT",
+            ):
+                try:
+                    conn.execute(alter_sql)
+                except Exception as wide_exc:  # noqa: BLE001
+                    logger.debug("PG BIGINT quota column migration skipped: %s", wide_exc)
         self._init_rls_policies()
 
     def _init_rls_policies(self) -> None:
-        """为多用户租户表启用 PostgreSQL 16 原生 Row-Level Security (RLS) 内核级兜底隔离。"""
+        """为全部 16 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
+        all_rls_tables = (
+            "chat_sessions",
+            "chat_messages",
+            "user_memories",
+            "tool_approval_checkpoints",
+            "api_keys",
+            "message_feedback",
+            "runtime_mcp_servers",
+            "request_traces",
+            "conversation_turns",
+            "approval_tickets",
+            "ingest_jobs",
+            "incident_records",
+            "users",
+            "iam_audit_logs",
+            "action_idempotency_keys",
+            "outbox_events",
+        )
         rls_stmts = [
             """
             DO $$
@@ -330,14 +418,15 @@ class PostgresTraceStore:
             "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO boardops_app",
         ]
         owner_tables = (
-            ("chat_sessions", "owner_user_id"),
-            ("chat_messages", "owner_user_id"),
-            ("user_memories", "owner_user_id"),
-            ("tool_approval_checkpoints", "owner_user_id"),
-            ("api_keys", "user_id"),
-            ("message_feedback", "user_id"),
+            ("chat_sessions", "owner_user_id", "('platform_admin')"),
+            ("chat_messages", "owner_user_id", "('platform_admin')"),
+            ("conversation_turns", "owner_user_id", "('platform_admin')"),
+            ("user_memories", "owner_user_id", "('platform_admin')"),
+            ("tool_approval_checkpoints", "owner_user_id", "('platform_admin', 'oncall_admin')"),
+            ("api_keys", "user_id", "('platform_admin')"),
+            ("message_feedback", "user_id", "('platform_admin', 'oncall_admin')"),
         )
-        for tbl, col in owner_tables:
+        for tbl, col, admin_roles_sql in owner_tables:
             rls_stmts.extend(
                 [
                     f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY",
@@ -346,17 +435,23 @@ class PostgresTraceStore:
                     f"""
                     CREATE POLICY tenant_user_isolation ON {tbl}
                     USING (
-                        tenant_id = current_setting('app.tenant_id', true)
-                        AND (
-                            {col} = current_setting('app.user_id', true)
-                            OR current_setting('app.role', true) = 'platform_admin'
+                        current_setting('app.system_lookup', true) = '1'
+                        OR (
+                            tenant_id = current_setting('app.tenant_id', true)
+                            AND (
+                                {col} = current_setting('app.user_id', true)
+                                OR current_setting('app.role', true) IN {admin_roles_sql}
+                            )
                         )
                     )
                     WITH CHECK (
-                        tenant_id = current_setting('app.tenant_id', true)
-                        AND (
-                            {col} = current_setting('app.user_id', true)
-                            OR current_setting('app.role', true) = 'platform_admin'
+                        current_setting('app.system_lookup', true) = '1'
+                        OR (
+                            tenant_id = current_setting('app.tenant_id', true)
+                            AND (
+                                {col} = current_setting('app.user_id', true)
+                                OR current_setting('app.role', true) IN {admin_roles_sql}
+                            )
                         )
                     )
                     """,
@@ -370,30 +465,136 @@ class PostgresTraceStore:
                 """
                 CREATE POLICY tenant_user_isolation ON runtime_mcp_servers
                 USING (
-                    tenant_id = current_setting('app.tenant_id', true)
-                    AND (
-                        owner_scope = 'tenant'
-                        OR owner_user_id = current_setting('app.user_id', true)
-                        OR current_setting('app.role', true) = 'platform_admin'
+                    current_setting('app.system_lookup', true) = '1'
+                    OR (
+                        tenant_id = current_setting('app.tenant_id', true)
+                        AND (
+                            owner_scope = 'tenant'
+                            OR owner_user_id = current_setting('app.user_id', true)
+                            OR current_setting('app.role', true) = 'platform_admin'
+                        )
                     )
                 )
                 WITH CHECK (
-                    tenant_id = current_setting('app.tenant_id', true)
-                    AND (
-                        owner_user_id = current_setting('app.user_id', true)
-                        OR current_setting('app.role', true) = 'platform_admin'
+                    current_setting('app.system_lookup', true) = '1'
+                    OR (
+                        tenant_id = current_setting('app.tenant_id', true)
+                        AND (
+                            owner_user_id = current_setting('app.user_id', true)
+                            OR current_setting('app.role', true) = 'platform_admin'
+                        )
                     )
                 )
                 """,
             ]
         )
+        tenant_only_tables = (
+            "request_traces",
+            "approval_tickets",
+            "ingest_jobs",
+            "incident_records",
+            "users",
+            "iam_audit_logs",
+            "action_idempotency_keys",
+            "outbox_events",
+        )
+        for tbl in tenant_only_tables:
+            rls_stmts.extend(
+                [
+                    f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY",
+                    f"ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY",
+                    f"DROP POLICY IF EXISTS tenant_isolation ON {tbl}",
+                    f"""
+                    CREATE POLICY tenant_isolation ON {tbl}
+                    USING (
+                        current_setting('app.system_lookup', true) = '1'
+                        OR tenant_id = current_setting('app.tenant_id', true)
+                    )
+                    WITH CHECK (
+                        current_setting('app.system_lookup', true) = '1'
+                        OR tenant_id = current_setting('app.tenant_id', true)
+                    )
+                    """,
+                ]
+            )
         self.rls_enabled = False
         try:
-            with self._pool.connection() as conn:
+            # 事务 + 事务级咨询锁原子执行全部 RLS DDL，彻底消除多副本滚动发布期间 DROP+CREATE POLICY 断流窗口与 DuplicateObject 竞争
+            with self._pool.connection() as conn, conn.transaction():
+                conn.execute("SELECT pg_advisory_xact_lock(74829104)")
                 for stmt in rls_stmts:
                     conn.execute(stmt)
+                # 实测 SET LOCAL ROLE boardops_app（兼容 PG 16 非超级用户建表但无 SET 权限场景）
+                can_set = False
+                try:
+                    conn.execute("SAVEPOINT sp_probe_role")
+                    conn.execute("SET LOCAL ROLE boardops_app")
+                    can_set = True
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_probe_role")
+                except Exception:  # noqa: BLE001
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_probe_role")
+                    role_info = conn.execute(
+                        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+                    ).fetchone()
+                    if role_info is None or bool(role_info["rolsuper"]) or bool(role_info["rolbypassrls"]):
+                        raise RuntimeError("Current superuser/BYPASSRLS role cannot SET LOCAL ROLE boardops_app") from None
             self.rls_enabled = True
+            self._can_set_role = can_set
         except Exception as exc:
+            # 兜底探测（如 RDS/Cloud SQL 最小权限运行账号）：必须同时验证全部 16 表 FORCE RLS、存在活跃策略、且当前连接角色无 SUPERUSER/BYPASSRLS 绕过权
+            try:
+                with self._pool.connection() as conn:
+                    rows = conn.execute(
+                        """
+                        SELECT relname, relrowsecurity, relforcerowsecurity
+                        FROM pg_class
+                        WHERE relnamespace = current_schema()::regnamespace
+                          AND relname = ANY(%s)
+                        """,
+                        (list(all_rls_tables),),
+                    ).fetchall()
+                    rls_map = {r["relname"]: (bool(r["relrowsecurity"]), bool(r["relforcerowsecurity"])) for r in rows}
+                    pol_rows = conn.execute(
+                        """
+                        SELECT DISTINCT tablename
+                        FROM pg_policies
+                        WHERE schemaname = current_schema()
+                          AND tablename = ANY(%s)
+                        """,
+                        (list(all_rls_tables),),
+                    ).fetchall()
+                    pol_tables = {str(r["tablename"]) for r in pol_rows}
+                    role_info = conn.execute(
+                        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+                    ).fetchone()
+                    can_set_role = False
+                    try:
+                        with conn.transaction():
+                            conn.execute("SET LOCAL ROLE boardops_app")
+                            can_set_role = True
+                    except Exception:  # noqa: BLE001
+                        can_set_role = False
+                    role_is_restricted = bool(
+                        role_info is not None
+                        and not bool(role_info["rolsuper"])
+                        and not bool(role_info["rolbypassrls"])
+                    )
+                    if (
+                        all(rls_map.get(t) == (True, True) for t in all_rls_tables)
+                        and all(t in pol_tables for t in all_rls_tables)
+                        and (can_set_role or role_is_restricted)
+                    ):
+                        self.rls_enabled = True
+                        self._can_set_role = can_set_role
+                        logger.info(
+                            "PostgreSQL FORCE RLS verified on all %d tables (can_set_role=%s, restricted_user=%s).",
+                            len(all_rls_tables),
+                            can_set_role,
+                            role_is_restricted,
+                        )
+                        return
+            except Exception as probe_exc:  # noqa: BLE001
+                logger.debug("PG RLS catalog probe failed: %s", probe_exc)
             self.rls_enabled = False
             logger.error("PostgreSQL RLS policy initialization failed: %s", exc)
             if self._require_rls:
@@ -406,14 +607,47 @@ class PostgresTraceStore:
         user_id: str,
         role: str = "viewer",
     ) -> Iterator[Any]:
-        """开启事务并切换至受限非超级用户角色 `boardops_app`，触发 PostgreSQL 内核级 RLS 隔离。"""
+        """开启事务并切换至受限非超级用户角色（若支持），强制触发 PostgreSQL 内核级 FORCE RLS 隔离。"""
         with self._pool.connection() as conn, conn.transaction():
             if self.rls_enabled:
-                conn.execute("SET LOCAL ROLE boardops_app")
+                if self._can_set_role:
+                    conn.execute("SET LOCAL ROLE boardops_app")
+                conn.execute("SELECT set_config('app.system_lookup', '', true)")
                 conn.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
                 conn.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
                 conn.execute("SELECT set_config('app.role', %s, true)", (role,))
             yield conn
+
+    @contextmanager
+    def _system_lookup_connection(self) -> Iterator[Any]:
+        """仅供预鉴权查找（API Key/登录用户）与系统后台 Worker 使用的事务级受限系统上下文，事务结束自动归零。"""
+        with self._pool.connection() as conn, conn.transaction():
+            if self.rls_enabled:
+                if self._can_set_role:
+                    conn.execute("SET LOCAL ROLE boardops_app")
+                conn.execute("SELECT set_config('app.system_lookup', '1', true)")
+            yield conn
+
+    def get_kb_version(self) -> int:
+        with self._pool.connection() as conn:
+            row = conn.execute("SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'").fetchone()
+            return int(row["version"]) if row else 1
+
+    def bump_kb_version(self) -> int:
+        now = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO kb_metadata (meta_key, version, updated_at)
+                VALUES ('global_kb_version', 2, %s)
+                ON CONFLICT(meta_key) DO UPDATE SET
+                    version = kb_metadata.version + 1,
+                    updated_at = EXCLUDED.updated_at
+                RETURNING version
+                """,
+                (now,),
+            ).fetchone()
+            return int(row["version"]) if row else 2
 
     def close(self) -> None:
         self._pool.close()
@@ -435,21 +669,23 @@ class PostgresTraceStore:
         retry_count: int = 0,
         detail: dict[str, Any] | None = None,
         tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
     ) -> str:
         trace_id = f"tr_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
             conn.execute(
                 """
                 INSERT INTO request_traces (
-                    trace_id, tenant_id, created_at, endpoint, provider, model, cache_hit,
+                    trace_id, tenant_id, owner_user_id, created_at, endpoint, provider, model, cache_hit,
                     verified, retry_count, latency_ms, total_tokens,
                     input_summary, output_summary, detail_json
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
                 """,
                 (
                     trace_id,
                     tenant_id,
+                    owner_user_id,
                     now,
                     endpoint,
                     provider,
@@ -467,7 +703,12 @@ class PostgresTraceStore:
         return trace_id
 
     def list_recent_traces(self, limit: int = 20, *, tenant_id: str | None = None) -> list[TraceRecord]:
-        with self._pool.connection() as conn:
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
             if tenant_id is not None:
                 rows = conn.execute(
                     "SELECT * FROM request_traces WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
@@ -481,7 +722,12 @@ class PostgresTraceStore:
         return [self._row_to_trace(r, include_detail=False) for r in rows]
 
     def get_trace(self, trace_id: str, *, tenant_id: str | None = None) -> TraceRecord | None:
-        with self._pool.connection() as conn:
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
             if tenant_id is not None:
                 row = conn.execute(
                     "SELECT * FROM request_traces WHERE trace_id = %s AND tenant_id = %s",
@@ -527,11 +773,21 @@ class PostgresTraceStore:
         owner_user_id: str = "u_oncall",
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
             conn.execute(
                 "INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
                 (session_id, tenant_id, owner_user_id, role, content, now),
             )
+
+    def get_turn_owner(self, session_id: str) -> dict[str, str] | None:
+        with self._system_lookup_connection() as conn:
+            row = conn.execute(
+                "SELECT tenant_id, owner_user_id FROM conversation_turns WHERE session_id = %s ORDER BY id ASC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {"tenant_id": str(row["tenant_id"]), "owner_user_id": str(row["owner_user_id"])}
 
     def get_trimmed_history(
         self,
@@ -540,26 +796,32 @@ class PostgresTraceStore:
         max_chars: int = 3200,
         max_recent_turns: int = 8,
         tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
     ) -> list[MemoryTurn]:
-        with self._pool.connection() as conn:
-            if tenant_id is not None:
-                anchor_rows = conn.execute(
-                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = %s AND tenant_id = %s AND role = 'system_context' ORDER BY id DESC LIMIT 1",
-                    (session_id, tenant_id),
-                ).fetchall()
-                recent_rows = conn.execute(
-                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = %s AND tenant_id = %s AND role != 'system_context' ORDER BY id DESC LIMIT %s",
-                    (session_id, tenant_id, max(1, max_recent_turns)),
-                ).fetchall()
-            else:
-                anchor_rows = conn.execute(
-                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = %s AND role = 'system_context' ORDER BY id DESC LIMIT 1",
-                    (session_id,),
-                ).fetchall()
-                recent_rows = conn.execute(
-                    "SELECT role, content, created_at FROM conversation_turns WHERE session_id = %s AND role != 'system_context' ORDER BY id DESC LIMIT %s",
-                    (session_id, max(1, max_recent_turns)),
-                ).fetchall()
+        where_parts = ["session_id = %s"]
+        params: list[Any] = [session_id]
+        if tenant_id is not None:
+            where_parts.append("tenant_id = %s")
+            params.append(tenant_id)
+        if owner_user_id is not None and role != "platform_admin":
+            where_parts.append("owner_user_id = %s")
+            params.append(owner_user_id)
+        where_sql = " AND ".join(where_parts)
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, owner_user_id or "", role or "viewer")
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
+            anchor_rows = conn.execute(
+                f"SELECT role, content, created_at FROM conversation_turns WHERE {where_sql} AND role = 'system_context' ORDER BY id DESC LIMIT 1",
+                tuple(params),
+            ).fetchall()
+            recent_rows = conn.execute(
+                f"SELECT role, content, created_at FROM conversation_turns WHERE {where_sql} AND role != 'system_context' ORDER BY id DESC LIMIT %s",
+                (*params, max(1, max_recent_turns)),
+            ).fetchall()
 
         anchors = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in anchor_rows]
         dialog = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in reversed(recent_rows)]
@@ -593,23 +855,26 @@ class PostgresTraceStore:
         tenant_id: str = "default",
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
             conn.execute(
                 """
                 INSERT INTO approval_tickets (
-                    thread_id, tenant_id, scenario_id, action_name, target_device, status,
+                    thread_id, tenant_id, session_id, scenario_id, action_name, target_device, status,
                     approver, approval_token, payload_json, result_json, created_at, updated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
                 ON CONFLICT(thread_id) DO UPDATE SET
+                    session_id = CASE WHEN approval_tickets.session_id = '' THEN EXCLUDED.session_id ELSE approval_tickets.session_id END,
                     status = EXCLUDED.status,
                     approver = COALESCE(EXCLUDED.approver, approval_tickets.approver),
                     approval_token = COALESCE(EXCLUDED.approval_token, approval_tickets.approval_token),
                     result_json = COALESCE(EXCLUDED.result_json, approval_tickets.result_json),
                     updated_at = EXCLUDED.updated_at
+                WHERE approval_tickets.tenant_id = EXCLUDED.tenant_id
                 """,
                 (
                     thread_id,
                     tenant_id,
+                    str(payload.get("session_id") or ""),
                     scenario_id,
                     action_name,
                     target_device,
@@ -623,14 +888,39 @@ class PostgresTraceStore:
                 ),
             )
 
+    def claim_approval_ticket(
+        self,
+        thread_id: str,
+        *,
+        tenant_id: str = "default",
+        new_status: str = "EXECUTING",
+        approver: str | None = None,
+    ) -> bool:
+        """原子状态跃迁（PENDING -> EXECUTING/REJECTED），杜绝并发审批绕过幂等双重执行硬件写。"""
+        now = datetime.now(UTC).isoformat()
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
+            row = conn.execute(
+                """
+                UPDATE approval_tickets
+                SET status = %s,
+                    approver = COALESCE(%s, approver),
+                    updated_at = %s
+                WHERE thread_id = %s AND tenant_id = %s AND status = 'PENDING'
+                RETURNING thread_id
+                """,
+                (new_status, approver, now, thread_id, tenant_id),
+            ).fetchone()
+        return row is not None
+
     def get_approval_ticket(self, thread_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
-            if tenant_id is not None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 row = conn.execute(
                     "SELECT * FROM approval_tickets WHERE thread_id = %s AND tenant_id = %s",
                     (thread_id, tenant_id),
                 ).fetchone()
-            else:
+        else:
+            with self._system_lookup_connection() as conn:
                 row = conn.execute(
                     "SELECT * FROM approval_tickets WHERE thread_id = %s",
                     (thread_id,),
@@ -640,13 +930,14 @@ class PostgresTraceStore:
         return self._decode_ticket_row(row)
 
     def list_approval_tickets(self, limit: int = 30, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            if tenant_id is not None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
                     "SELECT * FROM approval_tickets WHERE tenant_id = %s ORDER BY updated_at DESC LIMIT %s",
                     (tenant_id, limit),
                 ).fetchall()
-            else:
+        else:
+            with self._system_lookup_connection() as conn:
                 rows = conn.execute(
                     "SELECT * FROM approval_tickets ORDER BY updated_at DESC LIMIT %s",
                     (limit,),
@@ -660,6 +951,7 @@ class PostgresTraceStore:
         return {
             "thread_id": row["thread_id"],
             "tenant_id": row.get("tenant_id", "default"),
+            "session_id": row.get("session_id", ""),
             "scenario_id": row["scenario_id"],
             "action_name": row["action_name"],
             "target_device": row["target_device"],
@@ -680,29 +972,61 @@ class PostgresTraceStore:
         action_name: str,
         thread_id: str,
         target_device: str,
+        tenant_id: str = "default",
+        lease_sec: float = 120.0,
     ) -> bool:
-        """原子占位认领幂等键（多副本并发执行写工具前必须先抢占，避免竞态双重执行）。"""
+        """原子占位认领幂等键（支持租户隔离与崩溃租约过期回收，防死锁与跨租户碰撞）。"""
         now = datetime.now(UTC).isoformat()
-        placeholder = json.dumps({"__in_progress__": True, "action_name": action_name, "target_device": target_device})
-        with self._pool.connection() as conn:
+        now_ts = time.time()
+        lease_until = now_ts + max(10.0, float(lease_sec))
+        placeholder = json.dumps(
+            {
+                "__in_progress__": True,
+                "action_name": action_name,
+                "target_device": target_device,
+                "tenant_id": tenant_id,
+            }
+        )
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
             row = conn.execute(
                 """
                 INSERT INTO action_idempotency_keys (
-                    idempotency_key, action_name, thread_id, target_device, result_json, created_at
-                ) VALUES (%s, %s, %s, %s, %s::jsonb, %s)
-                ON CONFLICT(idempotency_key) DO NOTHING
+                    idempotency_key, tenant_id, action_name, thread_id, target_device, result_json, locked_until, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                ON CONFLICT(tenant_id, idempotency_key) DO UPDATE SET
+                    action_name = EXCLUDED.action_name,
+                    thread_id = EXCLUDED.thread_id,
+                    target_device = EXCLUDED.target_device,
+                    result_json = EXCLUDED.result_json,
+                    locked_until = EXCLUDED.locked_until,
+                    created_at = EXCLUDED.created_at
+                WHERE COALESCE((action_idempotency_keys.result_json->>'__in_progress__')::boolean, false) = true
+                  AND COALESCE(action_idempotency_keys.locked_until, 0) > 0
+                  AND COALESCE(action_idempotency_keys.locked_until, 0) <= %s
                 RETURNING idempotency_key
                 """,
-                (idempotency_key, action_name, thread_id, target_device, placeholder, now),
+                (idempotency_key, tenant_id, action_name, thread_id, target_device, placeholder, lease_until, now, now_ts),
             ).fetchone()
         return row is not None
 
-    def get_idempotency_result(self, idempotency_key: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                "SELECT result_json FROM action_idempotency_keys WHERE idempotency_key = %s",
-                (idempotency_key,),
-            ).fetchone()
+    def get_idempotency_result(
+        self,
+        idempotency_key: str,
+        *,
+        tenant_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
+                row = conn.execute(
+                    "SELECT result_json FROM action_idempotency_keys WHERE idempotency_key = %s AND tenant_id = %s",
+                    (idempotency_key, tenant_id),
+                ).fetchone()
+        else:
+            with self._system_lookup_connection() as conn:
+                row = conn.execute(
+                    "SELECT result_json FROM action_idempotency_keys WHERE idempotency_key = %s",
+                    (idempotency_key,),
+                ).fetchone()
         if not row:
             return None
         val = row["result_json"]
@@ -719,20 +1043,23 @@ class PostgresTraceStore:
         thread_id: str,
         target_device: str,
         result: dict[str, Any],
+        tenant_id: str = "default",
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
             conn.execute(
                 """
                 INSERT INTO action_idempotency_keys (
-                    idempotency_key, action_name, thread_id, target_device, result_json, created_at
-                ) VALUES (%s, %s, %s, %s, %s::jsonb, %s)
-                ON CONFLICT(idempotency_key) DO UPDATE SET
-                    result_json = EXCLUDED.result_json
+                    idempotency_key, tenant_id, action_name, thread_id, target_device, result_json, locked_until, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s::jsonb, 0, %s)
+                ON CONFLICT(tenant_id, idempotency_key) DO UPDATE SET
+                    result_json = EXCLUDED.result_json,
+                    locked_until = 0
                 WHERE COALESCE((action_idempotency_keys.result_json->>'__in_progress__')::boolean, false) = true
                 """,
                 (
                     idempotency_key,
+                    tenant_id,
                     action_name,
                     thread_id,
                     target_device,
@@ -751,6 +1078,7 @@ class PostgresTraceStore:
         doc_type: str,
         security_level: int,
         allowed_depts: list[str],
+        tenant_id: str = "default",
         topic: str = "rag.ingest.tasks",
     ) -> dict[str, Any]:
         """在同一个 PostgreSQL ACID 事务中原子写入 ingest_jobs 与 outbox_events，彻底消除双写丢消息。"""
@@ -760,6 +1088,7 @@ class PostgresTraceStore:
         event_payload = {
             "event_id": event_id,
             "job_id": job_id,
+            "tenant_id": tenant_id,
             "filename": filename,
             "file_path": file_path,
             "doc_type": doc_type,
@@ -767,17 +1096,18 @@ class PostgresTraceStore:
             "allowed_depts": allowed_depts,
             "created_at": now,
         }
-        with self._pool.connection() as conn, conn.transaction():
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
             conn.execute(
                 """
                 INSERT INTO ingest_jobs (
-                    job_id, filename, file_path, doc_type, security_level,
+                    job_id, tenant_id, filename, file_path, doc_type, security_level,
                     allowed_depts_json, status, retry_count, chunk_count,
-                    error_message, created_at, updated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s::jsonb, 'QUEUED', 0, 0, NULL, %s, %s)
+                    error_message, lease_until, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, 'QUEUED', 0, 0, NULL, 0, %s, %s)
                 """,
                 (
                     job_id,
+                    tenant_id,
                     filename,
                     file_path,
                     doc_type,
@@ -790,18 +1120,40 @@ class PostgresTraceStore:
             conn.execute(
                 """
                 INSERT INTO outbox_events (
-                    event_id, topic, partition_key, payload_json, published, created_at
-                ) VALUES (%s, %s, %s, %s::jsonb, FALSE, %s)
+                    event_id, tenant_id, topic, partition_key, payload_json, published, locked_until, attempts, created_at
+                ) VALUES (%s, %s, %s, %s, %s::jsonb, FALSE, 0, 0, %s)
                 """,
                 (
                     event_id,
+                    tenant_id,
                     topic,
                     filename,
                     json.dumps(event_payload, ensure_ascii=False),
                     now,
                 ),
             )
-        return {"job_id": job_id, "event_id": event_id, "status": "QUEUED", "filename": filename}
+        return {"job_id": job_id, "event_id": event_id, "tenant_id": tenant_id, "status": "QUEUED", "filename": filename}
+
+    def claim_ingest_job(self, job_id: str, *, lease_sec: float = 180.0) -> bool:
+        """原子认领入库任务（QUEUED/RETRYING 或 PROCESSING 租约过期 -> PROCESSING），防重复并发且支持崩溃自愈。"""
+        now = datetime.now(UTC).isoformat()
+        now_ts = time.time()
+        lease_until = now_ts + max(30.0, float(lease_sec))
+        with self._system_lookup_connection() as conn:
+            row = conn.execute(
+                """
+                UPDATE ingest_jobs
+                SET status = 'PROCESSING', lease_until = %s, updated_at = %s
+                WHERE job_id = %s
+                  AND (
+                      status IN ('QUEUED', 'RETRYING')
+                      OR (status = 'PROCESSING' AND COALESCE(lease_until, 0) > 0 AND COALESCE(lease_until, 0) <= %s)
+                  )
+                RETURNING job_id
+                """,
+                (lease_until, now, job_id, now_ts),
+            ).fetchone()
+        return row is not None
 
     def update_ingest_job(
         self,
@@ -813,7 +1165,8 @@ class PostgresTraceStore:
         error_message: str | None = None,
     ) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        clear_lease = 0.0 if status in ("COMPLETED", "DLQ_FAILED", "RETRYING") else None
+        with self._system_lookup_connection() as conn:
             conn.execute(
                 """
                 UPDATE ingest_jobs
@@ -821,23 +1174,33 @@ class PostgresTraceStore:
                     retry_count = COALESCE(%s, retry_count),
                     chunk_count = COALESCE(%s, chunk_count),
                     error_message = COALESCE(%s, error_message),
+                    lease_until = COALESCE(%s, lease_until),
                     updated_at = %s
                 WHERE job_id = %s
+                  AND (status != 'COMPLETED' OR %s = 'COMPLETED')
                 """,
-                (status, retry_count, chunk_count, error_message, now, job_id),
+                (status, retry_count, chunk_count, error_message, clear_lease, now, job_id, status),
             )
 
-    def get_ingest_job(self, job_id: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM ingest_jobs WHERE job_id = %s",
-                (job_id,),
-            ).fetchone()
+    def get_ingest_job(self, job_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
+                row = conn.execute(
+                    "SELECT * FROM ingest_jobs WHERE job_id = %s AND tenant_id = %s",
+                    (job_id, tenant_id),
+                ).fetchone()
+        else:
+            with self._system_lookup_connection() as conn:
+                row = conn.execute(
+                    "SELECT * FROM ingest_jobs WHERE job_id = %s",
+                    (job_id,),
+                ).fetchone()
         if not row:
             return None
         depts = row["allowed_depts_json"]
         return {
             "job_id": row["job_id"],
+            "tenant_id": row.get("tenant_id", "default"),
             "filename": row["filename"],
             "file_path": row["file_path"],
             "doc_type": row["doc_type"],
@@ -851,12 +1214,34 @@ class PostgresTraceStore:
             "updated_at": row["updated_at"],
         }
 
-    def fetch_unpublished_outbox(self, limit: int = 20) -> list[dict[str, Any]]:
-        """使用 FOR UPDATE SKIP LOCKED 并发安全拉取未发布 Outbox 事件，防止多副本 Worker 重复投递。"""
-        with self._pool.connection() as conn, conn.transaction():
+    def fetch_unpublished_outbox(
+        self,
+        limit: int = 20,
+        *,
+        lock_ttl_sec: float = 60.0,
+        max_attempts: int = 5,
+    ) -> list[dict[str, Any]]:
+        """真正原子租约认领未发布 Outbox 事件（FOR UPDATE SKIP LOCKED + UPDATE RETURNING），防多副本重复发布与队头阻塞。"""
+        now_ts = time.time()
+        lease_until = now_ts + max(5.0, float(lock_ttl_sec))
+        with self._system_lookup_connection() as conn:
             rows = conn.execute(
-                "SELECT * FROM outbox_events WHERE published = FALSE ORDER BY id ASC LIMIT %s FOR UPDATE SKIP LOCKED",
-                (limit,),
+                """
+                UPDATE outbox_events
+                SET locked_until = %s,
+                    attempts = COALESCE(attempts, 0) + 1
+                WHERE id IN (
+                    SELECT id FROM outbox_events
+                    WHERE published = FALSE
+                      AND COALESCE(locked_until, 0) <= %s
+                      AND COALESCE(attempts, 0) < %s
+                    ORDER BY id ASC
+                    LIMIT %s
+                    FOR UPDATE SKIP LOCKED
+                )
+                RETURNING *
+                """,
+                (lease_until, now_ts, max_attempts, limit),
             ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -868,16 +1253,24 @@ class PostgresTraceStore:
                     "topic": r["topic"],
                     "partition_key": r["partition_key"],
                     "payload": json.loads(pl) if isinstance(pl, str) else dict(pl),
+                    "attempts": int(r.get("attempts") or 1),
                 }
             )
         return out
 
     def mark_outbox_published(self, event_id: str) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             conn.execute(
-                "UPDATE outbox_events SET published = TRUE, published_at = %s WHERE event_id = %s",
+                "UPDATE outbox_events SET published = TRUE, published_at = %s, locked_until = 0 WHERE event_id = %s",
                 (now, event_id),
+            )
+
+    def release_outbox_lock(self, event_id: str, *, backoff_sec: float = 5.0) -> None:
+        with self._system_lookup_connection() as conn:
+            conn.execute(
+                "UPDATE outbox_events SET locked_until = %s WHERE event_id = %s AND published = FALSE",
+                (time.time() + max(0.0, backoff_sec), event_id),
             )
 
     # ==================== 实时告警风暴事故表 ====================
@@ -894,20 +1287,22 @@ class PostgresTraceStore:
         noise_reduction_pct: float,
         status: str,
         diagnosis: dict[str, Any],
+        tenant_id: str = "default",
     ) -> bool:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
             cur = conn.execute(
                 """
                 INSERT INTO incident_records (
-                    incident_id, board_id, primary_device, primary_alarm_code,
+                    incident_id, tenant_id, board_id, primary_device, primary_alarm_code,
                     raw_event_count, unique_cluster_count, noise_reduction_pct,
                     status, diagnosis_json, created_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
                 ON CONFLICT(incident_id) DO NOTHING
                 """,
                 (
                     incident_id,
+                    tenant_id,
                     board_id,
                     primary_device,
                     primary_alarm_code,
@@ -921,18 +1316,30 @@ class PostgresTraceStore:
             )
             return bool(cur.rowcount and cur.rowcount > 0)
 
-    def list_incidents(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM incident_records ORDER BY created_at DESC LIMIT %s",
-                (limit,),
-            ).fetchall()
+    def list_incidents(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
+            if tenant_id is not None:
+                rows = conn.execute(
+                    "SELECT * FROM incident_records WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM incident_records ORDER BY created_at DESC LIMIT %s",
+                    (limit,),
+                ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
             diag = r["diagnosis_json"]
             out.append(
                 {
                     "incident_id": r["incident_id"],
+                    "tenant_id": r.get("tenant_id", "default"),
                     "board_id": r["board_id"],
                     "primary_device": r["primary_device"],
                     "primary_alarm_code": r["primary_alarm_code"],
@@ -946,18 +1353,30 @@ class PostgresTraceStore:
             )
         return out
 
-    def list_ingest_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM ingest_jobs ORDER BY updated_at DESC LIMIT %s",
-                (limit,),
-            ).fetchall()
+    def list_ingest_jobs(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
+            if tenant_id is not None:
+                rows = conn.execute(
+                    "SELECT * FROM ingest_jobs WHERE tenant_id = %s ORDER BY updated_at DESC LIMIT %s",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM ingest_jobs ORDER BY updated_at DESC LIMIT %s",
+                    (limit,),
+                ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
             depts = r["allowed_depts_json"]
             out.append(
                 {
                     "job_id": r["job_id"],
+                    "tenant_id": r.get("tenant_id", "default"),
                     "filename": r["filename"],
                     "doc_type": r["doc_type"],
                     "security_level": int(r["security_level"]),
@@ -986,9 +1405,10 @@ class PostgresTraceStore:
         summary_text: str | None = None,
         tenant_id: str = "default",
         owner_user_id: str = "u_oncall",
+        role: str = "viewer",
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role) as conn:
             conn.execute(
                 """
                 INSERT INTO chat_sessions (
@@ -1005,7 +1425,7 @@ class PostgresTraceStore:
                     summary_text = COALESCE(%s, chat_sessions.summary_text),
                     updated_at = EXCLUDED.updated_at
                 WHERE chat_sessions.tenant_id = EXCLUDED.tenant_id
-                  AND chat_sessions.owner_user_id = EXCLUDED.owner_user_id
+                  AND (chat_sessions.owner_user_id = EXCLUDED.owner_user_id OR %s = 'platform_admin')
                 """,
                 (
                     session_id,
@@ -1020,9 +1440,13 @@ class PostgresTraceStore:
                     now,
                     now,
                     summary_text,
+                    role,
                 ),
             )
-        return self.get_chat_session(session_id) or {"session_id": session_id, "title": title}
+        return (
+            self.get_chat_session(session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role)
+            or {"session_id": session_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id, "title": title}
+        )
 
     @staticmethod
     def _decode_session_row(r: dict[str, Any]) -> dict[str, Any]:
@@ -1039,9 +1463,27 @@ class PostgresTraceStore:
             "acl": json.loads(acl) if isinstance(acl, str) else dict(acl),
             "summary_text": r["summary_text"],
             "message_count": int(r["message_count"]),
+            "tainted": bool(r.get("tainted", False)),
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
         }
+
+    def set_chat_session_tainted(
+        self,
+        session_id: str,
+        *,
+        tainted: bool = True,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str = "viewer",
+    ) -> None:
+        """持久化会话级外部污点标记，防止跨轮次污点蒸发绕过间接注入防线。"""
+        now = datetime.now(UTC).isoformat()
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role) as conn:
+            conn.execute(
+                "UPDATE chat_sessions SET tainted = %s, updated_at = %s WHERE session_id = %s AND tenant_id = %s",
+                (bool(tainted), now, session_id, tenant_id),
+            )
 
     def get_chat_session(
         self,
@@ -1065,7 +1507,7 @@ class PostgresTraceStore:
                         (session_id, tenant_id, owner_user_id),
                     ).fetchone()
             return self._decode_session_row(r) if r else None
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             r = conn.execute(
                 "SELECT * FROM chat_sessions WHERE session_id = %s",
                 (session_id,),
@@ -1093,12 +1535,45 @@ class PostgresTraceStore:
                         (tenant_id, owner_user_id, limit),
                     ).fetchall()
             return [self._decode_session_row(r) for r in rows]
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT %s",
                 (limit,),
             ).fetchall()
         return [self._decode_session_row(r) for r in rows]
+
+    def rename_chat_session(
+        self,
+        session_id: str,
+        title: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, Any] | None:
+        existing = self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if existing is None:
+            return None
+        eff_tid = tenant_id or existing["tenant_id"]
+        eff_uid = owner_user_id or existing["owner_user_id"]
+        clean_title = title.strip()[:80]
+        now = datetime.now(UTC).isoformat()
+        with self.tenant_scoped_connection(eff_tid, eff_uid, role or "viewer") as conn:
+            conn.execute(
+                "UPDATE chat_sessions SET title = %s, updated_at = %s WHERE session_id = %s AND tenant_id = %s",
+                (clean_title, now, session_id, eff_tid),
+            )
+        return self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
 
     def delete_chat_session(
         self,
@@ -1116,10 +1591,12 @@ class PostgresTraceStore:
         )
         if existing is None:
             return False
-        with self._pool.connection() as conn, conn.transaction():
-            cur = conn.execute("DELETE FROM chat_sessions WHERE session_id = %s", (session_id,))
-            conn.execute("DELETE FROM chat_messages WHERE session_id = %s", (session_id,))
-            conn.execute("DELETE FROM conversation_turns WHERE session_id = %s", (session_id,))
+        eff_tid = tenant_id or existing["tenant_id"]
+        eff_uid = owner_user_id or existing["owner_user_id"]
+        with self.tenant_scoped_connection(eff_tid, eff_uid, role or "viewer") as conn:
+            cur = conn.execute("DELETE FROM chat_sessions WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
+            conn.execute("DELETE FROM chat_messages WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
+            conn.execute("DELETE FROM conversation_turns WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
             return bool(cur.rowcount and cur.rowcount > 0)
 
     def append_chat_message(
@@ -1134,7 +1611,7 @@ class PostgresTraceStore:
         owner_user_id: str = "u_oncall",
     ) -> int:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
             row = conn.execute(
                 """
                 INSERT INTO chat_messages (
@@ -1155,17 +1632,38 @@ class PostgresTraceStore:
                 ),
             ).fetchone()
             conn.execute(
-                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = %s WHERE session_id = %s",
-                (now, session_id),
+                "UPDATE chat_sessions SET message_count = message_count + 1, updated_at = %s WHERE session_id = %s AND tenant_id = %s",
+                (now, session_id, tenant_id),
             )
             return int(row["id"]) if row else 0
 
-    def list_chat_messages(self, session_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM chat_messages WHERE session_id = %s ORDER BY id ASC LIMIT %s",
-                (session_id, limit),
-            ).fetchall()
+    def list_chat_messages(
+        self,
+        session_id: str,
+        limit: int = 100,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if tenant_id is not None and owner_user_id is not None:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "viewer") as conn:
+                if role == "platform_admin":
+                    rows = conn.execute(
+                        "SELECT * FROM chat_messages WHERE session_id = %s AND tenant_id = %s ORDER BY id ASC LIMIT %s",
+                        (session_id, tenant_id, limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT * FROM chat_messages WHERE session_id = %s AND tenant_id = %s AND owner_user_id = %s ORDER BY id ASC LIMIT %s",
+                        (session_id, tenant_id, owner_user_id, limit),
+                    ).fetchall()
+        else:
+            with self._system_lookup_connection() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM chat_messages WHERE session_id = %s ORDER BY id ASC LIMIT %s",
+                    (session_id, limit),
+                ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
             bl = r["blocks_json"]
@@ -1183,20 +1681,30 @@ class PostgresTraceStore:
             )
         return out
 
-    def compact_chat_session(self, session_id: str, summary_text: str) -> dict[str, Any]:
+    def compact_chat_session(
+        self,
+        session_id: str,
+        summary_text: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+    ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn, conn.transaction():
+        sess = self.get_chat_session(session_id)
+        eff_tid = tenant_id or (sess["tenant_id"] if sess else "default")
+        eff_uid = owner_user_id or (sess["owner_user_id"] if sess else "u_oncall")
+        with self.tenant_scoped_connection(eff_tid, eff_uid, "platform_admin") as conn:
             cur = conn.execute(
-                "DELETE FROM conversation_turns WHERE session_id = %s",
-                (session_id,),
+                "DELETE FROM conversation_turns WHERE session_id = %s AND tenant_id = %s",
+                (session_id, eff_tid),
             )
             conn.execute(
-                "INSERT INTO conversation_turns (session_id, role, content, created_at) VALUES (%s, 'system_context', %s, %s)",
-                (session_id, summary_text, now),
+                "INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at) VALUES (%s, %s, %s, 'system_context', %s, %s)",
+                (session_id, eff_tid, eff_uid, summary_text, now),
             )
             conn.execute(
-                "UPDATE chat_sessions SET summary_text = %s, updated_at = %s WHERE session_id = %s",
-                (summary_text, now, session_id),
+                "UPDATE chat_sessions SET summary_text = %s, updated_at = %s WHERE session_id = %s AND tenant_id = %s",
+                (summary_text, now, session_id, eff_tid),
             )
             return {
                 "session_id": session_id,
@@ -1205,7 +1713,73 @@ class PostgresTraceStore:
                 "summary_text": summary_text,
             }
 
-    # ==================== v4.0 IAM / 多租户 / API Key / 审计 ====================
+    # ==================== v4.0 IAM / 多租户 / API Key / 审计 / JWT 吊销 ====================
+
+    def revoke_jti(self, jti: str, *, expires_at: float) -> None:
+        now_ts = time.time()
+        now_iso = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn:
+            conn.execute("DELETE FROM revoked_jtis WHERE expires_at <= %s", (now_ts,))
+            conn.execute(
+                """
+                INSERT INTO revoked_jtis (jti, expires_at, revoked_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT(jti) DO UPDATE SET expires_at = EXCLUDED.expires_at, revoked_at = EXCLUDED.revoked_at
+                """,
+                (jti, float(expires_at), now_iso),
+            )
+
+    def consume_jti_once(self, jti: str, *, expires_at: float) -> bool:
+        """原子一次性消费防重放键（并发安全：仅首次写入返回 True，重复或未过期冲突返回 False）。"""
+        now_ts = time.time()
+        now_iso = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn, conn.transaction():
+            conn.execute("DELETE FROM revoked_jtis WHERE expires_at <= %s", (now_ts,))
+            row = conn.execute(
+                """
+                INSERT INTO revoked_jtis (jti, expires_at, revoked_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT(jti) DO NOTHING
+                RETURNING jti
+                """,
+                (jti, float(expires_at), now_iso),
+            ).fetchone()
+            return row is not None
+
+    def is_jti_revoked(self, jti: str) -> bool:
+        now_ts = time.time()
+        with self._pool.connection() as conn:
+            row = conn.execute("SELECT expires_at FROM revoked_jtis WHERE jti = %s", (jti,)).fetchone()
+        return bool(row and float(row["expires_at"]) > now_ts)
+
+    def ensure_tenant_exists(
+        self,
+        *,
+        tenant_id: str,
+        name: str,
+        quota_rpm: int = 120,
+        quota_daily_tokens: int = 500_000,
+        allowed_models: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """仅在租户不存在时插入默认配置（ON CONFLICT DO NOTHING），严禁覆盖已有租户配额与白名单。"""
+        now = datetime.now(UTC).isoformat()
+        with self._pool.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO tenants (tenant_id, name, quota_rpm, quota_daily_tokens, allowed_models_json, created_at)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s)
+                ON CONFLICT(tenant_id) DO NOTHING
+                """,
+                (
+                    tenant_id,
+                    name,
+                    quota_rpm,
+                    quota_daily_tokens,
+                    json.dumps(["*"] if allowed_models is None else allowed_models, ensure_ascii=False),
+                    now,
+                ),
+            )
+        return self.get_tenant(tenant_id) or {"tenant_id": tenant_id, "name": name}
 
     def upsert_tenant(
         self,
@@ -1233,7 +1807,7 @@ class PostgresTraceStore:
                     name,
                     quota_rpm,
                     quota_daily_tokens,
-                    json.dumps(allowed_models or ["*"], ensure_ascii=False),
+                    json.dumps(["*"] if allowed_models is None else allowed_models, ensure_ascii=False),
                     now,
                 ),
             )
@@ -1268,7 +1842,7 @@ class PostgresTraceStore:
         quota_daily_tokens: int | None = None,
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, user_id, "platform_admin") as conn:
             conn.execute(
                 """
                 INSERT INTO users (
@@ -1313,17 +1887,17 @@ class PostgresTraceStore:
         return d
 
     def get_user_by_username(self, username: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             r = conn.execute("SELECT * FROM users WHERE username = %s", (username,)).fetchone()
         return self._decode_user_row(r, include_hash=True) if r else None
 
     def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             r = conn.execute("SELECT * FROM users WHERE user_id = %s", (user_id,)).fetchone()
         return self._decode_user_row(r, include_hash=True) if r else None
 
     def list_users(self, tenant_id: str = "default") -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
             rows = conn.execute(
                 "SELECT * FROM users WHERE tenant_id = %s ORDER BY created_at ASC",
                 (tenant_id,),
@@ -1340,6 +1914,7 @@ class PostgresTraceStore:
         security_clearance: int | None = None,
         quota_daily_tokens: int | None = None,
         is_active: bool | None = None,
+        password_hash: str | None = None,
     ) -> dict[str, Any] | None:
         sets: list[str] = []
         vals: list[Any] = []
@@ -1358,13 +1933,17 @@ class PostgresTraceStore:
         if is_active is not None:
             sets.append("is_active = %s")
             vals.append(bool(is_active))
+        if password_hash is not None:
+            sets.append("password_hash = %s")
+            vals.append(password_hash)
         if not sets:
             u = self.get_user_by_id(user_id)
-            if u:
-                u.pop("password_hash", None)
+            if not u or u.get("tenant_id") != tenant_id:
+                return None
+            u.pop("password_hash", None)
             return u
         vals.extend([user_id, tenant_id])
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
             cur = conn.execute(
                 f"UPDATE users SET {', '.join(sets)} WHERE user_id = %s AND tenant_id = %s",
                 tuple(vals),
@@ -1378,7 +1957,7 @@ class PostgresTraceStore:
 
     def touch_user_login(self, user_id: str) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             conn.execute("UPDATE users SET last_login_at = %s WHERE user_id = %s", (now, user_id))
 
     def create_api_key(
@@ -1394,7 +1973,7 @@ class PostgresTraceStore:
         expires_at: str = "",
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, user_id, "viewer") as conn:
             conn.execute(
                 """
                 INSERT INTO api_keys (
@@ -1428,7 +2007,7 @@ class PostgresTraceStore:
         }
 
     def get_api_key_by_hash(self, key_hash: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             r = conn.execute("SELECT * FROM api_keys WHERE key_hash = %s", (key_hash,)).fetchone()
         if not r:
             return None
@@ -1447,13 +2026,14 @@ class PostgresTraceStore:
         }
 
     def list_api_keys(self, *, tenant_id: str = "default", user_id: str | None = None) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            if user_id is not None:
+        if user_id is not None:
+            with self.tenant_scoped_connection(tenant_id, user_id, "viewer") as conn:
                 rows = conn.execute(
                     "SELECT * FROM api_keys WHERE tenant_id = %s AND user_id = %s ORDER BY created_at DESC",
                     (tenant_id, user_id),
                 ).fetchall()
-            else:
+        else:
+            with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
                 rows = conn.execute(
                     "SELECT * FROM api_keys WHERE tenant_id = %s ORDER BY created_at DESC",
                     (tenant_id,),
@@ -1485,22 +2065,23 @@ class PostgresTraceStore:
         owner_user_id: str | None = None,
     ) -> bool:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
-            if owner_user_id is not None:
+        if owner_user_id is not None:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
                 cur = conn.execute(
                     "UPDATE api_keys SET revoked_at = %s WHERE key_id = %s AND tenant_id = %s AND user_id = %s",
                     (now, key_id, tenant_id, owner_user_id),
                 )
-            else:
-                cur = conn.execute(
-                    "UPDATE api_keys SET revoked_at = %s WHERE key_id = %s AND tenant_id = %s",
-                    (now, key_id, tenant_id),
-                )
+                return bool(cur.rowcount and cur.rowcount > 0)
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            cur = conn.execute(
+                "UPDATE api_keys SET revoked_at = %s WHERE key_id = %s AND tenant_id = %s",
+                (now, key_id, tenant_id),
+            )
             return bool(cur.rowcount and cur.rowcount > 0)
 
     def touch_api_key_used(self, key_id: str) -> None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self._system_lookup_connection() as conn:
             conn.execute("UPDATE api_keys SET last_used_at = %s WHERE key_id = %s", (now, key_id))
 
     def record_iam_audit(
@@ -1514,7 +2095,7 @@ class PostgresTraceStore:
     ) -> str:
         aid = f"iam_{uuid.uuid4().hex[:12]}"
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, actor_user_id, "platform_admin") as conn:
             conn.execute(
                 """
                 INSERT INTO iam_audit_logs (audit_id, actor_user_id, tenant_id, action, target_id, detail_json, created_at)
@@ -1525,7 +2106,7 @@ class PostgresTraceStore:
         return aid
 
     def list_iam_audit_logs(self, *, tenant_id: str = "default", limit: int = 50) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
             rows = conn.execute(
                 "SELECT * FROM iam_audit_logs WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
                 (tenant_id, limit),
@@ -1559,7 +2140,7 @@ class PostgresTraceStore:
     ) -> dict[str, Any]:
         mid = f"mem_{uuid.uuid4().hex[:10]}"
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
             conn.execute(
                 """
                 INSERT INTO user_memories (memory_id, tenant_id, owner_user_id, content, tags_json, source_session_id, created_at)
@@ -1637,7 +2218,7 @@ class PostgresTraceStore:
         acl: dict[str, Any],
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
             conn.execute(
                 """
                 INSERT INTO tool_approval_checkpoints (
@@ -1664,7 +2245,10 @@ class PostgresTraceStore:
                     now,
                 ),
             )
-        return self.get_tool_checkpoint(checkpoint_id) or {"checkpoint_id": checkpoint_id}
+        return (
+            self.get_tool_checkpoint(checkpoint_id, tenant_id=tenant_id, owner_user_id=owner_user_id)
+            or {"checkpoint_id": checkpoint_id}
+        )
 
     @staticmethod
     def _decode_checkpoint_row(r: dict[str, Any]) -> dict[str, Any]:
@@ -1703,11 +2287,18 @@ class PostgresTraceStore:
         owner_user_id: str | None = None,
         role: str | None = None,
     ) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
-            r = conn.execute(
-                "SELECT * FROM tool_approval_checkpoints WHERE checkpoint_id = %s",
-                (checkpoint_id,),
-            ).fetchone()
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id or "", role or "viewer") as conn:
+                r = conn.execute(
+                    "SELECT * FROM tool_approval_checkpoints WHERE checkpoint_id = %s AND tenant_id = %s",
+                    (checkpoint_id, tenant_id),
+                ).fetchone()
+        else:
+            with self._system_lookup_connection() as conn:
+                r = conn.execute(
+                    "SELECT * FROM tool_approval_checkpoints WHERE checkpoint_id = %s",
+                    (checkpoint_id,),
+                ).fetchone()
         if not r:
             return None
         if tenant_id is not None and r["tenant_id"] != tenant_id:
@@ -1724,30 +2315,60 @@ class PostgresTraceStore:
         reviewer: str | None = None,
         decision_comment: str | None = None,
         result: dict[str, Any] | None = None,
+        tenant_id: str | None = None,
+        role: str = "platform_admin",
     ) -> bool:
-        """原子状态认领（pending -> executing/rejected），杜绝双击或跨副本并发双重执行写操作。"""
+        """原子状态认领（pending -> executing/rejected），强制附带 tenant_id 条件纵深防跨租户更新。"""
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                """
-                UPDATE tool_approval_checkpoints
-                SET status = %s,
-                    reviewer = COALESCE(%s, reviewer),
-                    decision_comment = COALESCE(%s, decision_comment),
-                    result_json = COALESCE(%s::jsonb, result_json),
-                    updated_at = %s
-                WHERE checkpoint_id = %s AND status = 'pending'
-                RETURNING checkpoint_id
-                """,
-                (
-                    new_status,
-                    reviewer,
-                    decision_comment,
-                    json.dumps(result, ensure_ascii=False) if result is not None else None,
-                    now,
-                    checkpoint_id,
-                ),
-            ).fetchone()
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, reviewer or "", role)
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
+            if tenant_id is not None:
+                row = conn.execute(
+                    """
+                    UPDATE tool_approval_checkpoints
+                    SET status = %s,
+                        reviewer = COALESCE(%s, reviewer),
+                        decision_comment = COALESCE(%s, decision_comment),
+                        result_json = COALESCE(%s::jsonb, result_json),
+                        updated_at = %s
+                    WHERE checkpoint_id = %s AND tenant_id = %s AND status = 'pending'
+                    RETURNING checkpoint_id
+                    """,
+                    (
+                        new_status,
+                        reviewer,
+                        decision_comment,
+                        json.dumps(result, ensure_ascii=False) if result is not None else None,
+                        now,
+                        checkpoint_id,
+                        tenant_id,
+                    ),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    UPDATE tool_approval_checkpoints
+                    SET status = %s,
+                        reviewer = COALESCE(%s, reviewer),
+                        decision_comment = COALESCE(%s, decision_comment),
+                        result_json = COALESCE(%s::jsonb, result_json),
+                        updated_at = %s
+                    WHERE checkpoint_id = %s AND status = 'pending'
+                    RETURNING checkpoint_id
+                    """,
+                    (
+                        new_status,
+                        reviewer,
+                        decision_comment,
+                        json.dumps(result, ensure_ascii=False) if result is not None else None,
+                        now,
+                        checkpoint_id,
+                    ),
+                ).fetchone()
         return row is not None
 
     def update_tool_checkpoint(
@@ -1758,38 +2379,68 @@ class PostgresTraceStore:
         reviewer: str | None = None,
         decision_comment: str | None = None,
         result: dict[str, Any] | None = None,
+        tenant_id: str | None = None,
+        role: str = "platform_admin",
     ) -> dict[str, Any] | None:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
-            conn.execute(
-                """
-                UPDATE tool_approval_checkpoints
-                SET status = %s,
-                    reviewer = COALESCE(%s, reviewer),
-                    decision_comment = COALESCE(%s, decision_comment),
-                    result_json = COALESCE(%s::jsonb, result_json),
-                    updated_at = %s
-                WHERE checkpoint_id = %s
-                """,
-                (
-                    status,
-                    reviewer,
-                    decision_comment,
-                    json.dumps(result, ensure_ascii=False) if result is not None else None,
-                    now,
-                    checkpoint_id,
-                ),
-            )
-        return self.get_tool_checkpoint(checkpoint_id)
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, reviewer or "", role)
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
+            if tenant_id is not None:
+                conn.execute(
+                    """
+                    UPDATE tool_approval_checkpoints
+                    SET status = %s,
+                        reviewer = COALESCE(%s, reviewer),
+                        decision_comment = COALESCE(%s, decision_comment),
+                        result_json = COALESCE(%s::jsonb, result_json),
+                        updated_at = %s
+                    WHERE checkpoint_id = %s AND tenant_id = %s
+                    """,
+                    (
+                        status,
+                        reviewer,
+                        decision_comment,
+                        json.dumps(result, ensure_ascii=False) if result is not None else None,
+                        now,
+                        checkpoint_id,
+                        tenant_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE tool_approval_checkpoints
+                    SET status = %s,
+                        reviewer = COALESCE(%s, reviewer),
+                        decision_comment = COALESCE(%s, decision_comment),
+                        result_json = COALESCE(%s::jsonb, result_json),
+                        updated_at = %s
+                    WHERE checkpoint_id = %s
+                    """,
+                    (
+                        status,
+                        reviewer,
+                        decision_comment,
+                        json.dumps(result, ensure_ascii=False) if result is not None else None,
+                        now,
+                        checkpoint_id,
+                    ),
+                )
+        return self.get_tool_checkpoint(checkpoint_id, tenant_id=tenant_id, owner_user_id=reviewer, role=role)
 
     def list_tool_checkpoints(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            if tenant_id is not None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
                     "SELECT * FROM tool_approval_checkpoints WHERE tenant_id = %s ORDER BY updated_at DESC LIMIT %s",
                     (tenant_id, limit),
                 ).fetchall()
-            else:
+        else:
+            with self._system_lookup_connection() as conn:
                 rows = conn.execute(
                     "SELECT * FROM tool_approval_checkpoints ORDER BY updated_at DESC LIMIT %s",
                     (limit,),
@@ -1816,7 +2467,7 @@ class PostgresTraceStore:
         enabled: bool = True,
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
             conn.execute(
                 """
                 INSERT INTO runtime_mcp_servers (
@@ -1831,6 +2482,8 @@ class PostgresTraceStore:
                                              THEN EXCLUDED.encrypted_headers ELSE runtime_mcp_servers.encrypted_headers END,
                     enabled = EXCLUDED.enabled,
                     updated_at = EXCLUDED.updated_at
+                WHERE runtime_mcp_servers.tenant_id = EXCLUDED.tenant_id
+                  AND runtime_mcp_servers.owner_user_id = EXCLUDED.owner_user_id
                 """,
                 (
                     server_id,
@@ -1847,16 +2500,39 @@ class PostgresTraceStore:
                     now,
                 ),
             )
-        row = self.get_runtime_mcp_server(server_id) or {}
+        row = self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
         row.pop("encrypted_headers", None)
         return row
 
-    def get_runtime_mcp_server(self, server_id: str) -> dict[str, Any] | None:
-        with self._pool.connection() as conn:
-            r = conn.execute(
-                "SELECT * FROM runtime_mcp_servers WHERE server_id = %s",
-                (server_id,),
-            ).fetchone()
+    def get_runtime_mcp_server(
+        self,
+        server_id: str,
+        *,
+        tenant_id: str | None = None,
+        user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, user_id or "", "platform_admin" if user_id is None else "viewer") as conn:
+                if user_id is not None:
+                    r = conn.execute(
+                        """
+                        SELECT * FROM runtime_mcp_servers
+                        WHERE server_id = %s AND tenant_id = %s
+                          AND (owner_scope = 'tenant' OR owner_user_id = %s)
+                        """,
+                        (server_id, tenant_id, user_id),
+                    ).fetchone()
+                else:
+                    r = conn.execute(
+                        "SELECT * FROM runtime_mcp_servers WHERE server_id = %s AND tenant_id = %s",
+                        (server_id, tenant_id),
+                    ).fetchone()
+        else:
+            with self._system_lookup_connection() as conn:
+                r = conn.execute(
+                    "SELECT * FROM runtime_mcp_servers WHERE server_id = %s",
+                    (server_id,),
+                ).fetchone()
         if not r:
             return None
         return {
@@ -1889,7 +2565,7 @@ class PostgresTraceStore:
                     (tenant_id, user_id),
                 ).fetchall()
         else:
-            with self._pool.connection() as conn:
+            with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
                 rows = conn.execute(
                     "SELECT * FROM runtime_mcp_servers WHERE tenant_id = %s ORDER BY created_at DESC",
                     (tenant_id,),
@@ -1920,7 +2596,7 @@ class PostgresTraceStore:
         owner_user_id: str | None = None,
         is_admin: bool = False,
     ) -> bool:
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id or "", "platform_admin" if is_admin else "viewer") as conn:
             if is_admin:
                 cur = conn.execute(
                     "DELETE FROM runtime_mcp_servers WHERE server_id = %s AND tenant_id = %s",
@@ -1948,7 +2624,7 @@ class PostgresTraceStore:
         fid = f"fb_{uuid.uuid4().hex[:10]}"
         now = datetime.now(UTC).isoformat()
         clamped = 1 if rating >= 0 else -1
-        with self._pool.connection() as conn:
+        with self.tenant_scoped_connection(tenant_id, user_id, "viewer") as conn:
             conn.execute(
                 """
                 INSERT INTO message_feedback (
@@ -1972,13 +2648,14 @@ class PostgresTraceStore:
         return {"feedback_id": fid, "rating": clamped, "created_at": now}
 
     def get_feedback_summary(self, tenant_id: str | None = None) -> dict[str, Any]:
-        with self._pool.connection() as conn:
-            if tenant_id:
+        if tenant_id:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
                     "SELECT rating FROM message_feedback WHERE tenant_id = %s",
                     (tenant_id,),
                 ).fetchall()
-            else:
+        else:
+            with self._system_lookup_connection() as conn:
                 rows = conn.execute("SELECT rating FROM message_feedback").fetchall()
         pos = sum(1 for r in rows if int(r["rating"]) > 0)
         neg = sum(1 for r in rows if int(r["rating"]) < 0)
@@ -1991,13 +2668,14 @@ class PostgresTraceStore:
         }
 
     def list_message_feedback(self, *, limit: int = 200, tenant_id: str | None = None) -> list[dict[str, Any]]:
-        with self._pool.connection() as conn:
-            if tenant_id:
+        if tenant_id:
+            with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
                     "SELECT * FROM message_feedback WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
                     (tenant_id, limit),
                 ).fetchall()
-            else:
+        else:
+            with self._system_lookup_connection() as conn:
                 rows = conn.execute(
                     "SELECT * FROM message_feedback ORDER BY created_at DESC LIMIT %s",
                     (limit,),
@@ -2021,7 +2699,12 @@ class PostgresTraceStore:
         ]
 
     def get_ops_overview_stats(self, *, tenant_id: str | None = None) -> dict[str, Any]:
-        with self._pool.connection() as conn:
+        ctx_cm = (
+            self.tenant_scoped_connection(tenant_id, "", "platform_admin")
+            if tenant_id is not None
+            else self._system_lookup_connection()
+        )
+        with ctx_cm as conn:
             if tenant_id is not None:
                 tr_agg = conn.execute(
                     """
@@ -2081,12 +2764,22 @@ class PostgresTraceStore:
                 sess_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM chat_sessions").fetchone()
                 users_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM users WHERE is_active = TRUE").fetchone()
                 mcp_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = TRUE").fetchone()
-            incidents = conn.execute(
-                "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records"
-            ).fetchone()
-            ingests = conn.execute(
-                "SELECT status, COUNT(*) AS cnt FROM ingest_jobs GROUP BY status"
-            ).fetchall()
+            if tenant_id is not None:
+                incidents = conn.execute(
+                    "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records WHERE tenant_id = %s",
+                    (tenant_id,),
+                ).fetchone()
+                ingests = conn.execute(
+                    "SELECT status, COUNT(*) AS cnt FROM ingest_jobs WHERE tenant_id = %s GROUP BY status",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                incidents = conn.execute(
+                    "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records"
+                ).fetchone()
+                ingests = conn.execute(
+                    "SELECT status, COUNT(*) AS cnt FROM ingest_jobs GROUP BY status"
+                ).fetchall()
 
         total_req = int(tr_agg["total_req"] or 0) if tr_agg else 0
         cache_hits = int(tr_agg["cache_hits"] or 0) if tr_agg else 0
@@ -2145,8 +2838,10 @@ def create_langgraph_checkpointer(settings: Settings | None = None) -> tuple[Any
     from psycopg.rows import dict_row
     from psycopg_pool import ConnectionPool
 
+    from boardops.ops.net_guard import normalize_uri_password
+
     pool = ConnectionPool(
-        conninfo=cfg.pg_dsn.strip(),
+        conninfo=normalize_uri_password(cfg.pg_dsn.strip()),
         min_size=1,
         max_size=10,
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},

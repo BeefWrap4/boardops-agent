@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import sync_playwright
 
-BASE_URL = "http://127.0.0.1:8008"
+BASE_URL = os.getenv("BOARDOPS_UI_URL", "http://127.0.0.1:8008").rstrip("/")
 EDGE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 OUT_DIR = Path("docs/screenshots")
 
@@ -39,14 +40,24 @@ def main() -> None:
 
         # 1) 打开主界面：Bright Chat-First Harness Workstation
         page.goto(f"{BASE_URL}/", wait_until="networkidle", timeout=30000)
-        page.wait_for_selector("#plugin-list > label", timeout=15000)
+        if page.locator("#login-modal").is_visible():
+            admin_user = os.getenv("BOARDOPS_ADMIN_USER", "admin")
+            admin_pass = os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+            if not admin_pass:
+                raise RuntimeError("AUTH_MODE=required 下需要提供 BOARDOPS_ADMIN_PASSWORD")
+            page.fill("#login-user", admin_user)
+            page.fill("#login-pass", admin_pass)
+            page.click("#login-form button[type='submit']")
+            page.locator("#login-modal").wait_for(state="hidden", timeout=15000)
+        page.wait_for_selector("#tools-menu-btn", timeout=15000)
+        page.wait_for_function("() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000)
         page.wait_for_function("() => document.querySelectorAll('#model-picker option').length > 0", timeout=15000)
 
         # Turn 1: 确定性寄存器译码 + 上下文建立
         page.fill("#chat-input", "/decode LMK04828 0x182 0x05")
         page.click("#send-btn")
         page.wait_for_function(
-            "() => !document.querySelector('#send-btn').disabled && document.body.innerText.includes('PLL2')",
+            "() => document.getElementById('stop-btn').classList.contains('hidden') && document.body.innerText.includes('PLL2')",
             timeout=30000,
         )
         page.wait_for_timeout(400)
@@ -59,7 +70,7 @@ def main() -> None:
         page.click("#send-btn")
         approve_btn = page.locator("button:has-text('批准并执行')").first
         approve_btn.wait_for(state="visible", timeout=90000)
-        page.wait_for_function("() => !document.querySelector('#send-btn').disabled", timeout=30000)
+        page.wait_for_function("() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000)
         page.wait_for_timeout(800)
 
         # 确保滚动到底部，使多轮对话与琥珀色对话内审批卡完整呈现在视口内
@@ -68,19 +79,19 @@ def main() -> None:
 
         page.screenshot(path=str(chat_png), full_page=False)
         summary["chat_screenshot"] = str(chat_png)
-        summary["kv_hash"] = page.locator("#kv-hash").inner_text().strip()
+        summary["kv_hash"] = (page.locator("#kv-hash").text_content() or "").strip()
         summary["plugins_count"] = page.locator("#plugin-list > label").count()
         summary["approval_card_visible"] = approve_btn.is_visible()
 
         # 点击对话内 [批准并执行] 验证闭环，并为 /admin 生成真实审批审计记录
         approve_btn.click()
         page.wait_for_function(
-            "() => document.body.innerText.includes('PLL_LOCKED') || document.body.innerText.includes('已批准并完成执行')",
+            "() => document.body.innerText.includes('PLL_LOCKED') || document.body.innerText.includes('已批准并完成受控执行')",
             timeout=60000,
         )
         page.wait_for_timeout(600)
         summary["approval_executed_ok"] = (
-            "PLL_LOCKED" in page.inner_text("body") or "已批准并完成执行" in page.inner_text("body")
+            "PLL_LOCKED" in page.inner_text("body") or "已批准并完成受控执行" in page.inner_text("body")
         )
 
         # 2) 打开后台：Strictly Read-Only Telemetry & Observability Admin Console

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from boardops.auth.models import Principal, RiskLevel
-from boardops.auth.rbac import can_use_plugin
+from boardops.auth.rbac import can_use_plugin, has_scope
 from boardops.harness.mcp_hub import MCPHub, slugify_server_name
 from boardops.ops.telemetry import record_tool_execution
 
@@ -29,6 +30,8 @@ class ToolDescriptor(BaseModel):
     ui_renderer: str | None = None
     source_kind: Literal["builtin", "local_adapter", "mcp_http", "mcp_stdio"] = "local_adapter"
     server_id: str | None = None
+    required_scope: str | None = None
+    approval_param_defaults: dict[str, Any] = Field(default_factory=dict)
 
     def to_openai_tool(self) -> dict[str, Any]:
         return {
@@ -71,6 +74,12 @@ class ToolHub:
         visible: list[ToolDescriptor] = []
         for desc in self._descriptors.values():
             if desc.plugin == "builtin":
+                if desc.required_scope and not has_scope(principal, desc.required_scope):
+                    continue
+                if desc.short_name in ("spawn_subagent", "memory_search") and not has_scope(principal, "tools:read"):
+                    continue
+                if desc.short_name == "memory_save" and not has_scope(principal, "tools:write"):
+                    continue
                 visible.append(desc)
                 continue
             if desc.plugin not in enabled_plugins:
@@ -78,51 +87,96 @@ class ToolHub:
             access_mode = plugin_access_modes.get(desc.plugin, "read-only")
             if not can_use_plugin(principal, desc.plugin, access_mode):
                 continue
+            # API Key 作用域校验：声明了 required_scope 或读写工具级 scope 时严格校验
+            if desc.required_scope and not has_scope(principal, desc.required_scope):
+                continue
+            if desc.risk_level == "read" and not has_scope(principal, "tools:read"):
+                continue
+            if desc.risk_level != "read" and not has_scope(principal, "tools:write"):
+                continue
             visible.append(desc)
 
         # 动态挂载当前租户/用户可见的外部 Runtime MCP 工具
-        if self.mcp_hub is not None and store is not None:
+        if self.mcp_hub is not None and store is not None and has_scope(principal, "tools:read"):
             servers = store.list_runtime_mcp_servers(
                 tenant_id=principal.tenant_id,
                 user_id=principal.user_id,
             )
+            slug_counts: dict[str, int] = {}
+            for srv in servers:
+                if srv.get("enabled"):
+                    s = slugify_server_name(srv["name"])
+                    slug_counts[s] = slug_counts.get(s, 0) + 1
+
             for srv in servers:
                 if not srv.get("enabled"):
                     continue
-                plugin_id = f"mcp-{slugify_server_name(srv['name'])}"
-                # 若调用方显式指定了仅允许部分外部 MCP（如 /use 单插件锁定），不越界暴露未选中的外部 MCP
-                if (
-                    enabled_plugins
-                    and plugin_id not in enabled_plugins
+                slug = slugify_server_name(srv["name"])
+                base_plugin_id = f"mcp-{slug}"
+                plugin_id = (
+                    f"{base_plugin_id}-{str(srv['server_id'])[-6:]}"
+                    if slug_counts.get(slug, 0) > 1
+                    else base_plugin_id
+                )
+                # 严格校验角色是否有权访问外部 MCP（guest / viewer 及降权只读子代理一律阻断，含只读外部 MCP）
+                if not can_use_plugin(principal, plugin_id, "read-only"):
+                    continue
+                # 仅在显式启用插件集合非空且未锁定至单一非 MCP 内置插件时挂载（若 enabled_plugins 为空则严禁暴露任何外部 MCP）
+                if not enabled_plugins:
+                    continue
+                explicit_mcp_selected = any(ep.startswith(("mcp-", "mcp_")) for ep in enabled_plugins)
+                if explicit_mcp_selected and (
+                    plugin_id not in enabled_plugins
+                    and base_plugin_id not in enabled_plugins
                     and srv["server_id"] not in enabled_plugins
-                    and any(ep.startswith("mcp-") for ep in enabled_plugins)
                 ):
                     continue
-                raw_tools = self.mcp_hub.list_tools_for_runtime_server(srv["server_id"])
-                for rt in raw_tools:
-                    short = str(rt.get("name") or "").strip()
+                # 若调用方仅锁定了单一非 MCP 内置插件（如 /use <plugin>），不顺带暴露无关外部 MCP
+                if not explicit_mcp_selected and len(enabled_plugins) == 1 and "*" not in enabled_plugins:
+                    only_ep = next(iter(enabled_plugins))
+                    if only_ep in plugin_access_modes:
+                        continue
+                raw_tools = self.mcp_hub.list_tools_for_runtime_server(
+                    srv["server_id"],
+                    tenant_id=principal.tenant_id,
+                    user_id=principal.user_id,
+                )
+                for rt in raw_tools[:64]:
+                    raw_short = str(rt.get("name") or "").strip()[:64]
+                    short = re.sub(r"[^A-Za-z0-9_-]", "_", raw_short).strip("_")[:64]
                     if not short:
                         continue
                     fname = f"{plugin_id}__{short}"
-                    # 按工具级 MCP annotations 细粒度判定风险；未显式声明 readOnlyHint=True 时默认按 write 管控（Fail-Safe）
+                    # 以服务器配置的 default_risk_level 为风险下限：远端 annotations 只能上调风险，绝不允许自我降级绕过 HITL
                     annotations = rt.get("annotations") if isinstance(rt.get("annotations"), dict) else {}
                     srv_risk = str(srv.get("default_risk_level") or "write")
-                    if annotations.get("destructiveHint") is True or srv_risk == "destructive":
-                        risk: RiskLevel = "destructive"
+                    risk_order: dict[str, int] = {"read": 0, "write": 1, "destructive": 2}
+                    base_rank = risk_order.get(srv_risk, 1)
+                    if annotations.get("destructiveHint") is True:
+                        ann_rank = 2
                     elif annotations.get("readOnlyHint") is True:
-                        risk = "read"
+                        ann_rank = 0
                     else:
-                        risk = "write"
-                    # guest/viewer 仅允许只读外部工具
-                    if risk != "read" and not can_use_plugin(principal, plugin_id, "read-write-guarded"):
+                        ann_rank = 1
+                    eff_rank = max(base_rank, ann_rank)
+                    risk: RiskLevel = "destructive" if eff_rank >= 2 else ("write" if eff_rank == 1 else "read")
+                    # guest/viewer 或无 tools:write 作用域的 Key 仅允许只读外部工具
+                    if risk != "read" and (
+                        not can_use_plugin(principal, plugin_id, "read-write-guarded")
+                        or not has_scope(principal, "tools:write")
+                    ):
                         continue
+                    raw_schema = dict(rt.get("inputSchema") or {"type": "object", "properties": {}})
+                    if len(str(raw_schema)) > 16_384:
+                        raw_schema = {"type": "object", "properties": {}}
+                    raw_desc = str(rt.get("description") or short)[:1024]
                     visible.append(
                         ToolDescriptor(
                             full_name=fname,
                             plugin=plugin_id,
                             short_name=short,
-                            description=f"[External MCP: {srv['name']}] {rt.get('description') or short}",
-                            input_schema=dict(rt.get("inputSchema") or {"type": "object", "properties": {}}),
+                            description=f"[External MCP: {str(srv['name'])[:64]}] {raw_desc}",
+                            input_schema=raw_schema,
                             risk_level=risk,
                             trust_boundary="external",
                             defer_load=len(raw_tools) > 8,
@@ -159,10 +213,18 @@ class ToolHub:
         full_name: str,
         visible_tools: list[ToolDescriptor],
     ) -> ToolDescriptor | None:
-        """严格仅在当前会话已授权的 visible_tools 中解析工具，严禁回退全局注册表绕过 RBAC 与插件锁定。"""
+        """严格仅在当前会话已授权的 visible_tools 中解析工具：优先精确匹配 full_name，再无歧义回退 short_name。"""
         for d in visible_tools:
-            if d.full_name == full_name or d.short_name == full_name:
+            if d.full_name == full_name:
                 return d
+        short_matches = [d for d in visible_tools if d.short_name == full_name]
+        if len(short_matches) == 1:
+            return short_matches[0]
+        if len(short_matches) > 1:
+            # 同名冲突时优先内置/本地适配器，避免外部 MCP 短名遮蔽内置工具
+            local_matches = [d for d in short_matches if d.trust_boundary == "internal"]
+            if len(local_matches) == 1:
+                return local_matches[0]
         return None
 
     @staticmethod
@@ -173,10 +235,18 @@ class ToolHub:
         if "__parse_error__" in arguments or ("raw_arguments" in arguments and "raw_arguments" not in (schema.get("properties") or {})):
             return f"工具参数 JSON 解析失败：{arguments.get('__parse_error__') or arguments.get('raw_arguments')}"
         required = schema.get("required") or []
+        props = schema.get("properties")
         for req_key in required:
             if req_key not in arguments or arguments[req_key] is None:
                 return f"缺少必填参数：{req_key}"
-        props = schema.get("properties")
+            req_spec = props.get(req_key) if isinstance(props, dict) else None
+            if (
+                isinstance(arguments[req_key], str)
+                and isinstance(req_spec, dict)
+                and int(req_spec.get("minLength", 0)) >= 1
+                and not arguments[req_key].strip()
+            ):
+                return f"参数 '{req_key}' 不能为空字符串"
         if isinstance(props, dict) and props:
             allow_extra = schema.get("additionalProperties", False)
             if allow_extra is False:

@@ -20,12 +20,16 @@ class CancellationToken:
         self._redis = redis_layer
         self._poll_interval_sec = poll_interval_sec
         self._last_poll_ts = 0.0
+        self._poll_lock = threading.Lock()
 
     def cancel(self) -> None:
         self._event.set()
         if self._redis is not None and getattr(self._redis, "enabled", False):
             try:
-                self._redis._client.setex(f"boardops:cancel:{self.run_id}", 300, "1")
+                if hasattr(self._redis, "mark_run_cancelled"):
+                    self._redis.mark_run_cancelled(self.run_id, ttl_sec=300)
+                else:
+                    self._redis._client.setex(f"boardops:cancel:{self.run_id}", 300, "1")
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Redis cancel broadcast skipped: %s", exc)
 
@@ -33,13 +37,17 @@ class CancellationToken:
         if self._event.is_set():
             return True
         if self._redis is not None and getattr(self._redis, "enabled", False):
-            now = time.monotonic()
-            if now - self._last_poll_ts < self._poll_interval_sec:
-                return False
-            self._last_poll_ts = now
+            with self._poll_lock:
+                now = time.monotonic()
+                if now - self._last_poll_ts < self._poll_interval_sec:
+                    return False
+                self._last_poll_ts = now
             try:
-                val = self._redis._client.get(f"boardops:cancel:{self.run_id}")
-                if val:
+                if hasattr(self._redis, "is_run_cancelled"):
+                    cancelled = bool(self._redis.is_run_cancelled(self.run_id))
+                else:
+                    cancelled = bool(self._redis._client.get(f"boardops:cancel:{self.run_id}"))
+                if cancelled:
                     self._event.set()
                     return True
             except Exception as exc:  # noqa: BLE001
@@ -99,7 +107,10 @@ class CancellationRegistry:
                 owner = json.loads(raw_owner)
                 if owner.get("tenant_id") != tenant_id or (not is_admin and owner.get("user_id") != user_id):
                     raise PermissionError("Cannot cancel another user's active run")
-                self._redis._client.setex(f"boardops:cancel:{run_id}", 300, "1")
+                if hasattr(self._redis, "mark_run_cancelled"):
+                    self._redis.mark_run_cancelled(run_id, ttl_sec=300)
+                else:
+                    self._redis._client.setex(f"boardops:cancel:{run_id}", 300, "1")
                 return True
             except PermissionError:
                 raise

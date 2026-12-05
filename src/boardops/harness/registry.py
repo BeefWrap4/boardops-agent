@@ -103,8 +103,9 @@ class PluginRegistry:
         self.reload()
 
     def reload(self) -> None:
-        self._plugins = {}
+        new_plugins: dict[str, PluginSpec] = {}
         if not self.plugins_dir.exists():
+            self._plugins = new_plugins
             return
         for manifest_path in sorted(self.plugins_dir.glob("*/plugin.json")):
             plugin_root = manifest_path.parent
@@ -164,7 +165,7 @@ class PluginRegistry:
                 mdata = json.loads((plugin_root / mcp_rel).read_text(encoding="utf-8"))
                 mcp_servers = dict(mdata.get("mcpServers") or {})
 
-            self._plugins[name] = PluginSpec(
+            new_plugins[name] = PluginSpec(
                 name=name,
                 display_name=str(raw_manifest.get("displayName", name)),
                 version=str(raw_manifest.get("version", "1.0.0")),
@@ -182,6 +183,7 @@ class PluginRegistry:
                 hooks=hooks,
                 mcp_servers=mcp_servers,
             )
+        self._plugins = new_plugins
 
     def default_enabled_plugins(self) -> list[str]:
         return sorted(self._plugins.keys())
@@ -201,11 +203,17 @@ class PluginRegistry:
     def find_hook_owner(self, event: str, tool_or_target: str, enabled_plugins: list[str] | None) -> HookSpec | None:
         from fnmatch import fnmatch
 
+        mode_priority = {"block": 3, "interrupt": 2, "allow": 1}
+        matched: list[tuple[int, int, HookSpec]] = []
         for p in self.resolve_enabled(enabled_plugins):
             for h in p.hooks:
                 if h.event == event and (h.matcher == "*" or fnmatch(tool_or_target, h.matcher)):
-                    return h
-        return None
+                    specificity = 0 if h.matcher == "*" else 1
+                    matched.append((mode_priority.get(h.mode, 0), specificity, h))
+        if not matched:
+            return None
+        matched.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return matched[0][2]
 
     def match_slash_command(
         self,
@@ -218,12 +226,14 @@ class PluginRegistry:
             return None, None, stripped
         parts = stripped.split(None, 2)
         head = parts[0].lower()
+        active_specs = self.resolve_enabled(enabled_plugins)
+        allowed_names = {p.name for p in active_specs}
         if head in ("/use", "/plugin") and len(parts) >= 2:
             target_plugin = parts[1].strip()
             rest = parts[2].strip() if len(parts) >= 3 else ""
-            if target_plugin in self._plugins:
+            if target_plugin in allowed_names:
                 return target_plugin, head, rest
-        for p in self.resolve_enabled(enabled_plugins):
+        for p in active_specs:
             for sc in p.slash_commands:
                 cmd = str(sc.get("command") or "").strip().lower()
                 if cmd and (stripped.lower() == cmd or stripped.lower().startswith(cmd + " ")):

@@ -28,7 +28,7 @@ BOILERPLATE_PATTERNS = (
 # 匹配表格窄列中被 <br> 拆断的大写寄存器/位域标识符，例如 RAMP<br>_EN、RESE<br>T、VCO_<br>PHAS<br>E
 BROKEN_REG_TOKEN_RE = re.compile(r"([A-Z0-9_]{2,})<br>([A-Z0-9_]{1,})")
 HEX_ADDR_RE = re.compile(r"\b0x[0-9A-Fa-f]{2,4}\b")
-HEX_SUFFIX_RE = re.compile(r"\b([0-9A-Fa-f]{2,4})h\b")
+HEX_SUFFIX_RE = re.compile(r"\b(?=[0-9A-Fa-f]*\d)([0-9A-Fa-f]{2,4})h\b")
 REG_INDEX_RE = re.compile(r"\bR\d{1,3}(?:\[\d+(?::\d+)?\])?\b")
 UNDERSCORE_SYM_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b")
 HEADING_RE = re.compile(r"^#{1,4}\s+(.+)$")
@@ -136,12 +136,18 @@ def _extract_primary_heading(md_text: str) -> str:
     return ""
 
 
-def parse_pdf_structured(pdf_path: Path, *, max_pages: int = 1000) -> list[ParsedPage]:
+def parse_pdf_structured(
+    pdf_path: Path,
+    *,
+    max_pages: int = 1000,
+    logical_source_file: str | None = None,
+) -> list[ParsedPage]:
     """使用 pymupdf4llm 按页解析芯片手册为结构化 Markdown（保留表格与章节标题）。"""
+    eff_source = (logical_source_file or pdf_path.name).strip() or pdf_path.name
     with pymupdf.open(pdf_path) as doc:
         if len(doc) > max_pages:
             raise ValueError(
-                f"PDF 文档 '{pdf_path.name}' 页数超过上限（{len(doc)} > {max_pages}），已拒绝解析"
+                f"PDF 文档 '{eff_source}' 页数超过上限（{len(doc)} > {max_pages}），已拒绝解析"
             )
     page_docs = pymupdf4llm.to_markdown(
         str(pdf_path),
@@ -162,7 +168,7 @@ def parse_pdf_structured(pdf_path: Path, *, max_pages: int = 1000) -> list[Parse
         entities = extract_hardware_entities(cleaned)
         pages.append(
             ParsedPage(
-                source_file=pdf_path.name,
+                source_file=eff_source,
                 page=idx,
                 section_title=heading,
                 registers=entities,

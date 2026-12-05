@@ -53,7 +53,7 @@ class DiagnosisReport(BaseModel):
     trace: list[TraceStep]
     total_latency_ms: float
     thread_id: str | None = None
-    status: Literal["completed", "pending_approval", "rejected"] = "completed"
+    status: Literal["completed", "pending_approval", "rejected", "failed"] = "completed"
     pending_approval: dict[str, Any] | None = None
     remediation_result: dict[str, Any] | None = None
 
@@ -65,6 +65,7 @@ class DiagnosisState(TypedDict, total=False):
     scenario_id: str
     scenario_title: str
     thread_id: str
+    session_id: str
     provider: str | None
     model: str | None
     max_retries: int

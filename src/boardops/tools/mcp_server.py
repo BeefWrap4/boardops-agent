@@ -35,8 +35,8 @@ from starlette.responses import JSONResponse
 
 from boardops.config import get_settings
 from boardops.ops.pg_store import PostgresTraceStore, create_trace_store
-from boardops.ops.security import ACLContext, verify_approval_token
-from boardops.ops.telemetry import init_telemetry, trace_span
+from boardops.ops.security import ACLContext, verify_acl_token, verify_approval_token
+from boardops.ops.telemetry import init_telemetry, start_internal_metrics_server, trace_span
 from boardops.ops.trace_store import TraceAndMemoryStore
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.simulator.board_sim import aggregate_alarm_storm, build_builtin_scenarios
@@ -60,6 +60,7 @@ PRIVILEGED_WRITE_TOOLS = (
 _SCENARIOS = build_builtin_scenarios()
 _RAG_V2: HybridRAGv2 | None = None
 _AUDIT_STORE: TraceAndMemoryStore | PostgresTraceStore | None = None
+_SINGLETON_LOCK = threading.Lock()
 _WRITE_EXEC_LOCK = threading.Lock()
 _WRITE_EXEC_COUNTS: dict[str, int] = {}
 
@@ -67,27 +68,34 @@ _WRITE_EXEC_COUNTS: dict[str, int] = {}
 def set_audit_store(store: TraceAndMemoryStore | PostgresTraceStore | None) -> None:
     """允许测试或 API 进程注入共享审计/幂等存储实例。"""
     global _AUDIT_STORE
-    _AUDIT_STORE = store
+    with _SINGLETON_LOCK:
+        _AUDIT_STORE = store
 
 
 def _get_audit_store() -> TraceAndMemoryStore | PostgresTraceStore:
     global _AUDIT_STORE
-    if _AUDIT_STORE is None:
-        _AUDIT_STORE = create_trace_store(get_settings())
-    return _AUDIT_STORE
+    with _SINGLETON_LOCK:
+        if _AUDIT_STORE is None:
+            _AUDIT_STORE = create_trace_store(get_settings())
+        return _AUDIT_STORE
 
 
 def _get_rag_v2() -> HybridRAGv2:
     global _RAG_V2
-    if _RAG_V2 is None:
-        _RAG_V2 = HybridRAGv2()
-    return _RAG_V2
+    with _SINGLETON_LOCK:
+        if _RAG_V2 is None:
+            _RAG_V2 = HybridRAGv2()
+        return _RAG_V2
 
 
-def get_write_execution_count(action_key: str) -> int:
+def get_write_execution_count(action_key: str, *, tenant_id: str | None = None) -> int:
     """返回指定动作键在当前进程内的真实执行次数（用于单元测试与幂等核验）。"""
     with _WRITE_EXEC_LOCK:
-        return _WRITE_EXEC_COUNTS.get(action_key, 0)
+        if tenant_id is not None:
+            return _WRITE_EXEC_COUNTS.get(f"{tenant_id}:{action_key}", 0)
+        if action_key in _WRITE_EXEC_COUNTS:
+            return _WRITE_EXEC_COUNTS[action_key]
+        return _WRITE_EXEC_COUNTS.get(f"default:{action_key}", 0)
 
 
 # ==================== 只读工具（Read-Only） ====================
@@ -149,16 +157,34 @@ def search_hardware_datasheet(
     tenant_id: str = "default",
     user_dept: str = "guest",
     security_clearance: int = 0,
+    acl_token: str = "",
 ) -> list[dict[str, Any]]:
-    """调用 V2/V3 混合 RAG（含 Chunk 级 ACL 前置过滤，默认最小权限 guest/L0）。"""
+    """调用 V2/V3 混合 RAG（含 Chunk 级 ACL 前置过滤，默认最小权限 guest/L0；提权检索需携带签名 acl_token）。"""
+    eff_tenant = tenant_id
+    eff_dept = user_dept
+    eff_clr = int(security_clearance)
+    needs_signed_acl = eff_tenant != "default" or eff_dept.strip().lower() != "guest" or eff_clr > 0
+    if needs_signed_acl:
+        cfg = get_settings()
+        if not verify_acl_token(
+            cfg.mcp_approval_secret,
+            acl_token,
+            tenant_id=eff_tenant,
+            user_dept=eff_dept,
+            security_clearance=eff_clr,
+        ):
+            # 未持合法服务端签名 ACL 信封时强制降级至最小权限 guest/L0（防独立 MCP 调用方伪造跨租户/L2 提权）
+            eff_tenant = "default"
+            eff_dept = "guest"
+            eff_clr = 0
     with trace_span(
         "mcp.tool.search_hardware_datasheet",
-        {"user_dept": user_dept, "security_clearance": security_clearance},
+        {"user_dept": eff_dept, "security_clearance": eff_clr},
     ):
         acl = ACLContext(
-            tenant_id=tenant_id,
-            user_dept=user_dept,
-            security_clearance=security_clearance,
+            tenant_id=eff_tenant,
+            user_dept=eff_dept,
+            security_clearance=eff_clr,
         )
         hits = _get_rag_v2().retrieve(
             query,
@@ -195,13 +221,16 @@ def _execute_privileged_write(
     idempotency_key: str,
     role: str,
     audit_detail: dict[str, Any],
+    tenant_id: str = "default",
+    extra_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """统一的高危硬件写工具鉴权、HMAC 审批核验与 PostgreSQL 强幂等执行入口。"""
+    """统一的高危硬件写工具鉴权、全参数 HMAC 审批核验与租户隔离强幂等执行入口。"""
     with trace_span(
         f"mcp.write.{action_name}",
         {
             "target_device": target_device,
             "thread_id": thread_id,
+            "tenant_id": tenant_id,
             "role": role,
             "idempotency_key": idempotency_key,
         },
@@ -222,7 +251,7 @@ def _execute_privileged_write(
             }
 
         settings = get_settings()
-        # 1. 先验签+过期+上下文/幂等键绑定（不消耗单次 nonce），防止未认证探测幂等缓存
+        # 1. 先验签+过期+租户/上下文/具体硬件参数/幂等键绑定（不消耗单次 nonce），防止未认证探测幂等缓存
         valid, approver_or_err = verify_approval_token(
             settings.mcp_approval_secret,
             approval_token,
@@ -230,6 +259,8 @@ def _execute_privileged_write(
             action_name=action_name,
             target_device=target_device,
             idempotency_key=idempotency_key,
+            tenant_id=tenant_id,
+            extra_params=extra_params,
             consume_once=False,
         )
         if not valid:
@@ -241,54 +272,62 @@ def _execute_privileged_write(
             }
 
         store = _get_audit_store()
+
+        def _validate_cached_match(cached_obj: dict[str, Any]) -> dict[str, Any] | None:
+            if (
+                (cached_obj.get("action_name") and cached_obj.get("action_name") != action_name)
+                or (cached_obj.get("target_device") and cached_obj.get("target_device") != target_device)
+                or (cached_obj.get("thread_id") and cached_obj.get("thread_id") != thread_id)
+                or (cached_obj.get("tenant_id") and cached_obj.get("tenant_id") != tenant_id)
+            ):
+                return {
+                    "authorized": False,
+                    "http_status": 409,
+                    "executed": False,
+                    "error": "幂等键冲突：该 idempotency_key 已绑定至其他租户、会话、动作或目标器件",
+                }
+            return None
+
         with _WRITE_EXEC_LOCK:
-            # 2. 命中同一 idempotency_key 的合法网络重试 -> 直接返回幂等缓存（校验 action/target 一致性）
-            cached = store.get_idempotency_result(idempotency_key)
+            # 2. 命中同一租户+idempotency_key 的合法网络重试 -> 直接返回幂等缓存（全字段一致性校验）
+            try:
+                cached = store.get_idempotency_result(idempotency_key, tenant_id=tenant_id)
+            except TypeError:
+                cached = store.get_idempotency_result(idempotency_key)
             if cached is not None:
-                if (
-                    cached.get("action_name")
-                    and cached.get("action_name") != action_name
-                ) or (
-                    cached.get("target_device")
-                    and cached.get("target_device") != target_device
-                ):
-                    return {
-                        "authorized": False,
-                        "http_status": 409,
-                        "executed": False,
-                        "error": "幂等键冲突：该 idempotency_key 已绑定至其他动作或目标器件",
-                    }
+                conflict = _validate_cached_match(cached)
+                if conflict is not None:
+                    return conflict
                 return {
                     **cached,
                     "idempotent_replay": True,
                 }
-            # 3. 首次新执行：原子消费令牌防重放 nonce 并认领幂等键
-            valid_once, once_err = verify_approval_token(
-                settings.mcp_approval_secret,
-                approval_token,
-                thread_id=thread_id,
-                action_name=action_name,
-                target_device=target_device,
-                idempotency_key=idempotency_key,
-                consume_once=True,
-            )
-            if not valid_once:
-                return {
-                    "authorized": False,
-                    "http_status": 403,
-                    "executed": False,
-                    "error": f"审批令牌重放拦截：{once_err}",
-                }
+            # 3. 先原子认领幂等键（并发重放返回 409 / 命中缓存返回 replay），再原子消费单次 nonce（防提前烧毁 nonce 阻塞崩溃恢复）
             if hasattr(store, "claim_idempotency_key"):
-                claimed = store.claim_idempotency_key(
-                    idempotency_key=idempotency_key,
-                    action_name=action_name,
-                    thread_id=thread_id,
-                    target_device=target_device,
-                )
+                try:
+                    claimed = store.claim_idempotency_key(
+                        idempotency_key=idempotency_key,
+                        action_name=action_name,
+                        thread_id=thread_id,
+                        target_device=target_device,
+                        tenant_id=tenant_id,
+                    )
+                except TypeError:
+                    claimed = store.claim_idempotency_key(
+                        idempotency_key=idempotency_key,
+                        action_name=action_name,
+                        thread_id=thread_id,
+                        target_device=target_device,
+                    )
                 if not claimed:
-                    cached_after = store.get_idempotency_result(idempotency_key)
+                    try:
+                        cached_after = store.get_idempotency_result(idempotency_key, tenant_id=tenant_id)
+                    except TypeError:
+                        cached_after = store.get_idempotency_result(idempotency_key)
                     if cached_after is not None:
+                        conflict = _validate_cached_match(cached_after)
+                        if conflict is not None:
+                            return conflict
                         return {**cached_after, "idempotent_replay": True}
                     return {
                         "authorized": False,
@@ -297,7 +336,29 @@ def _execute_privileged_write(
                         "error": "相同 idempotency_key 正在执行中，请勿并发重放",
                     }
 
-            counter_key = f"{action_name}:{idempotency_key}"
+            valid_once, once_err = verify_approval_token(
+                settings.mcp_approval_secret,
+                approval_token,
+                thread_id=thread_id,
+                action_name=action_name,
+                target_device=target_device,
+                idempotency_key=idempotency_key,
+                tenant_id=tenant_id,
+                extra_params=extra_params,
+                consume_once=True,
+                nonce_store=store,
+            )
+            if not valid_once:
+                return {
+                    "authorized": False,
+                    "http_status": 403,
+                    "executed": False,
+                    "error": f"审批令牌重放拦截：{once_err}",
+                }
+
+            counter_key = f"{tenant_id}:{action_name}:{idempotency_key}"
+            if len(_WRITE_EXEC_COUNTS) >= 4096 and counter_key not in _WRITE_EXEC_COUNTS:
+                _WRITE_EXEC_COUNTS.pop(next(iter(_WRITE_EXEC_COUNTS)))
             _WRITE_EXEC_COUNTS[counter_key] = _WRITE_EXEC_COUNTS.get(counter_key, 0) + 1
             exec_seq = _WRITE_EXEC_COUNTS[counter_key]
 
@@ -311,18 +372,29 @@ def _execute_privileged_write(
                 "action_name": action_name,
                 "target_device": target_device,
                 "thread_id": thread_id,
+                "tenant_id": tenant_id,
                 "approver": approver_or_err,
                 "idempotency_key": idempotency_key,
                 "executed_at": datetime.now(UTC).isoformat(),
                 "hardware_audit": audit_detail,
             }
-            store.save_idempotency_result(
-                idempotency_key=idempotency_key,
-                action_name=action_name,
-                thread_id=thread_id,
-                target_device=target_device,
-                result=result,
-            )
+            try:
+                store.save_idempotency_result(
+                    idempotency_key=idempotency_key,
+                    action_name=action_name,
+                    thread_id=thread_id,
+                    target_device=target_device,
+                    result=result,
+                    tenant_id=tenant_id,
+                )
+            except TypeError:
+                store.save_idempotency_result(
+                    idempotency_key=idempotency_key,
+                    action_name=action_name,
+                    thread_id=thread_id,
+                    target_device=target_device,
+                    result=result,
+                )
             return result
 
 
@@ -334,8 +406,10 @@ def sim_unlock_spi_lock(
     idempotency_key: str,
     role: str = "viewer",
     register_addr: str = "0x143",
+    tenant_id: str = "default",
 ) -> dict[str, Any]:
     """[高危写操作] 解除时钟芯片 SPI 写保护锁寄存器并触发 PLL 重锁（强制要求审批令牌与幂等键）。"""
+    extra = {"register_addr": register_addr} if register_addr != "0x143" else None
     return _execute_privileged_write(
         action_name="sim_unlock_spi_lock",
         target_device=target_device,
@@ -343,6 +417,8 @@ def sim_unlock_spi_lock(
         approval_token=approval_token,
         idempotency_key=idempotency_key,
         role=role,
+        tenant_id=tenant_id,
+        extra_params=extra,
         audit_detail={
             "operation": "SPI_WRITE_UNLOCK_AND_PLL_RELOCK",
             "register_addr": register_addr,
@@ -364,8 +440,10 @@ def sim_reset_power_rail(
     idempotency_key: str,
     role: str = "viewer",
     rail_name: str = "VCC_CORE_0V85",
+    tenant_id: str = "default",
 ) -> dict[str, Any]:
     """[高危写操作] 清除 PMBus 过流锁存 / 解除 I2C 死锁并对指定电源轨执行受控软复位。"""
+    extra = {"rail_name": rail_name} if rail_name != "VCC_CORE_0V85" else None
     return _execute_privileged_write(
         action_name="sim_reset_power_rail",
         target_device=target_device,
@@ -373,6 +451,8 @@ def sim_reset_power_rail(
         approval_token=approval_token,
         idempotency_key=idempotency_key,
         role=role,
+        tenant_id=tenant_id,
+        extra_params=extra,
         audit_detail={
             "operation": "PMBUS_CLEAR_FAULTS_AND_RAIL_SOFT_RESET",
             "rail_name": rail_name,
@@ -394,8 +474,10 @@ def sim_retimer_cdr_retrain(
     idempotency_key: str,
     role: str = "viewer",
     channel_id: int = 0,
+    tenant_id: str = "default",
 ) -> dict[str, Any]:
     """[高危写操作] 重载 DS125DF1610 高速 Retimer CTLE/DFE 均衡参数并触发 CDR 重训练。"""
+    extra = {"channel_id": int(channel_id)} if int(channel_id) != 0 else None
     return _execute_privileged_write(
         action_name="sim_retimer_cdr_retrain",
         target_device=target_device,
@@ -403,6 +485,8 @@ def sim_retimer_cdr_retrain(
         approval_token=approval_token,
         idempotency_key=idempotency_key,
         role=role,
+        tenant_id=tenant_id,
+        extra_params=extra,
         audit_detail={
             "operation": "RETIMER_CTLE_DFE_RETRAIN",
             "channel_id": channel_id,
@@ -431,30 +515,39 @@ async def _mcp_health(request: Request) -> JSONResponse:
 
 
 class _MCPBearerAuthMiddleware(BaseHTTPMiddleware):
-    """内部硬件 MCP Server 传输层服务间 Bearer 鉴权中间件（恒定时间验签）。"""
+    """内部硬件 MCP Server 传输层服务间 Bearer 鉴权中间件（Fail-Closed + 恒定时间验签）。"""
 
     async def dispatch(self, request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
-        expected = get_settings().mcp_auth_token.strip()
-        if expected:
-            provided = (request.headers.get("authorization") or "").strip()
-            if not hmac.compare_digest(provided, f"Bearer {expected}"):
-                return JSONResponse(
-                    {"error": "Unauthorized: missing or invalid MCP service Bearer token"},
-                    status_code=401,
-                )
+        cfg = get_settings()
+        expected = cfg.mcp_auth_token.strip()
+        if not expected or (not cfg.allow_dev_defaults and len(expected) < 32):
+            if cfg.allow_dev_defaults and not expected:
+                return await call_next(request)
+            return JSONResponse(
+                {"error": "Service misconfigured: MCP_AUTH_TOKEN (>=32 chars) is required (Fail-Closed)"},
+                status_code=503,
+            )
+        provided = (request.headers.get("authorization") or "").strip()
+        if not hmac.compare_digest(provided, f"Bearer {expected}"):
+            return JSONResponse(
+                {"error": "Unauthorized: missing or invalid MCP service Bearer token"},
+                status_code=401,
+            )
         return await call_next(request)
 
 
 def build_mcp_http_app():
-    """构建无状态 JSON Streamable HTTP ASGI 应用（供独立容器 uvicorn 托管或单测接入）。"""
+    """构建无状态 JSON Streamable HTTP ASGI 应用（未配置服务间 Token 时自动启用 DNS Rebinding 防护）。"""
+    cfg = get_settings()
+    enable_rebinding_guard = not bool(cfg.mcp_auth_token.strip())
     app = mcp.streamable_http_app(
         streamable_http_path="/mcp",
         json_response=True,
         stateless_http=True,
         host="0.0.0.0",
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=enable_rebinding_guard),
     )
     app.add_middleware(_MCPBearerAuthMiddleware)
     init_telemetry(app, service_name="boardops-mcp-hw-tools")
@@ -476,6 +569,13 @@ def main() -> None:
     if args.transport == "streamable-http":
         import uvicorn
 
+        cfg = get_settings()
+        if not cfg.allow_dev_defaults and len(cfg.mcp_auth_token.strip()) < 32:
+            raise RuntimeError(
+                "安全配置拦截：启动远程硬件 MCP Server 必须配置至少 32 字符的 MCP_AUTH_TOKEN（本地开发可设 ALLOW_DEV_DEFAULTS=true）。"
+            )
+        if cfg.metrics_port > 0:
+            start_internal_metrics_server(cfg.metrics_port)
         uvicorn.run(build_mcp_http_app(), host=args.host, port=args.port)
     else:
         mcp.run(transport="stdio")

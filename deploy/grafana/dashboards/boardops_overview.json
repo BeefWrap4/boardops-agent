@@ -1,7 +1,7 @@
 {
   "uid": "boardops-v3-sre",
-  "title": "BoardOps-Agent v3.0 — Distributed Cloud-Native SRE & LLM Overview",
-  "tags": ["boardops", "v3.0", "distributed", "sre"],
+  "title": "BoardOps-Agent v4.3 — Distributed Cloud-Native SRE, FinOps & Security Overview",
+  "tags": ["boardops", "v4.3", "distributed", "sre", "finops"],
   "timezone": "browser",
   "schemaVersion": 39,
   "version": 1,
@@ -126,6 +126,50 @@
         {
           "expr": "sum by (outcome) (boardops_verifier_retries_total)",
           "legendFormat": "verifier {{outcome}}",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "FinOps Token Consumption & KV Prefix Cache Savings",
+      "gridPos": { "x": 0, "y": 21, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        {
+          "expr": "sum by (tenant_id, model) (boardops_finops_tokens_total)",
+          "legendFormat": "finops {{tenant_id}} / {{model}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (kind) (boardops_kv_cache_tokens_total)",
+          "legendFormat": "kv_cache {{kind}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "Enterprise Security & Microkernel Resilience (Injection, Fallbacks, Tools)",
+      "gridPos": { "x": 12, "y": 21, "w": 12, "h": 8 },
+      "options": { "orientation": "horizontal", "displayMode": "gradient", "valueMode": "color", "showUnfilled": true },
+      "datasource": { "type": "prometheus", "uid": "boardops-prom" },
+      "targets": [
+        {
+          "expr": "sum by (source) (boardops_prompt_injection_warnings_total) or vector(0)",
+          "legendFormat": "prompt_injection {{source}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (from_model, to_model) (boardops_llm_fallback_total)",
+          "legendFormat": "fallback {{from_model}} -> {{to_model}}",
+          "refId": "B"
+        },
+        {
+          "expr": "sum by (plugin, tool, status) (boardops_tool_executions_total)",
+          "legendFormat": "tool {{plugin}}/{{tool}}:{{status}}",
           "refId": "C"
         }
       ]

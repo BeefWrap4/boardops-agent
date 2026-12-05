@@ -2,26 +2,46 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import re
-import socket
+import threading
 import time
 import uuid
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 
 from boardops.auth.crypto import decrypt_secret_json, encrypt_secret_json
 from boardops.config import Settings, get_settings
+from boardops.ops.net_guard import (
+    build_pinned_httpx_client,
+    sanitize_url_for_log,
+    validate_and_resolve_url,
+)
 from boardops.ops.telemetry import record_mcp_tool_call, trace_span
 
 logger = logging.getLogger(__name__)
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
-_METADATA_IPS = frozenset({"169.254.169.254", "100.100.100.200", "fd00:ec2::254"})
+_FORBIDDEN_OVERRIDE_HEADERS = frozenset({"host", "content-length", "transfer-encoding", "connection", "content-type"})
+_MAX_MCP_RESPONSE_BYTES = 4 * 1024 * 1024
+_MAX_SCHEMA_CACHE_ENTRIES = 256
+_NEGATIVE_CACHE_TTL_SEC = 30.0
+
+
+class _NegativeCacheHitError(RuntimeError):
+    """外部 MCP 命中负缓存冷却期，上层严禁因此刷新负缓存时间戳。"""
+
+
+def _sanitize_custom_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    if not headers:
+        return {}
+    return {
+        str(k): str(v)
+        for k, v in headers.items()
+        if str(k).strip().lower() not in _FORBIDDEN_OVERRIDE_HEADERS
+    }
 
 
 def slugify_server_name(name: str) -> str:
@@ -35,45 +55,13 @@ def validate_external_url(
     allow_private: bool = False,
     allowed_private_hosts: set[str] | frozenset[str] | None = None,
 ) -> tuple[bool, str]:
-    """校验外部 URL / MCP Endpoint 防止 SSRF 攻击（始终拦截云元数据，按白名单精确放行受信任内网主机）。"""
-    try:
-        parsed = urlparse(url.strip())
-    except Exception as exc:  # noqa: BLE001
-        return False, f"非法 URL 格式：{exc}"
-
-    if parsed.scheme not in ("http", "https"):
-        return False, f"仅允许 http/https 协议，拒绝：{parsed.scheme}"
-    host = (parsed.hostname or "").strip().lower()
-    if not host:
-        return False, "URL 缺少主机名"
-    if host in ("metadata.google.internal", "metadata") or host in _METADATA_IPS:
-        return False, "禁止访问云厂商元数据服务"
-
-    explicitly_allowed = bool(allowed_private_hosts and host in {h.strip().lower() for h in allowed_private_hosts if h.strip()})
-    if allow_private or explicitly_allowed:
-        return True, "ok"
-
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
-        return False, "公网/受限模式下禁止访问本机回环地址"
-
-    try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
-    except OSError as exc:
-        return False, f"域名解析失败：{exc}"
-
-    for info in infos:
-        ip_str = str(info[4][0])
-        if ip_str in _METADATA_IPS:
-            return False, f"禁止访问云元数据地址 {ip_str}"
-        ip_obj = ipaddress.ip_address(ip_str)
-        # 还原 IPv4-mapped IPv6（如 ::ffff:127.0.0.1），并统一使用 is_global 阻断 CGNAT 100.64.0.0/10 等全部非公网段
-        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-            ip_obj = ip_obj.ipv4_mapped
-        if str(ip_obj) in _METADATA_IPS:
-            return False, f"禁止访问云元数据地址 {ip_obj}"
-        if not ip_obj.is_global or ip_obj.is_multicast or ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
-            return False, f"SSRF 拦截：目标主机解析到受限非公网地址 {ip_obj}"
-    return True, "ok"
+    """校验外部 URL / MCP Endpoint 防止 SSRF、NAT64 与云元数据探测。"""
+    ok, reason, _pinned_ip = validate_and_resolve_url(
+        url,
+        allow_private=allow_private,
+        allowed_private_hosts=allowed_private_hosts,
+    )
+    return ok, reason
 
 
 class MCPHub:
@@ -91,18 +79,74 @@ class MCPHub:
         self.settings = settings or get_settings()
         self.schema_ttl_sec = schema_ttl_sec
         self.timeout_sec = timeout_sec
+        self._cache_lock = threading.Lock()
         self._schema_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._negative_cache: dict[str, float] = {}
 
-    def _parse_rpc_response(self, resp: httpx.Response) -> dict[str, Any]:
+    def _parse_rpc_response(
+        self,
+        resp: httpx.Response,
+        *,
+        expected_id: str | None = None,
+        deadline_mono: float | None = None,
+    ) -> dict[str, Any]:
         ctype = (resp.headers.get("content-type") or "").lower()
+        deadline = deadline_mono if deadline_mono is not None else (time.monotonic() + max(5.0, float(self.timeout_sec)))
         if "text/event-stream" in ctype:
-            for line in resp.text.splitlines():
-                if line.startswith("data:"):
-                    raw = line[5:].strip()
-                    if raw:
-                        return dict(json.loads(raw))
-            return {}
-        return dict(resp.json())
+            last_obj: dict[str, Any] = {}
+            data_lines: list[str] = []
+            buf = ""
+            total_bytes = 0
+            encoding = resp.encoding or "utf-8"
+            for chunk in resp.iter_bytes(chunk_size=16384):
+                if time.monotonic() > deadline:
+                    raise TimeoutError("MCP SSE response exceeded total wall-clock deadline")
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_MCP_RESPONSE_BYTES:
+                    raise ValueError(f"MCP response exceeds {_MAX_MCP_RESPONSE_BYTES} bytes safety cap")
+                buf += chunk.decode(encoding, errors="replace")
+                while "\n" in buf:
+                    raw_line, buf = buf.split("\n", 1)
+                    line = raw_line.rstrip("\r")
+                    if line.startswith("data:"):
+                        data_lines.append(line[5:].lstrip())
+                    elif not line and data_lines:
+                        payload_str = "\n".join(data_lines).strip()
+                        data_lines.clear()
+                        if not payload_str or payload_str == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(payload_str)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(obj, dict):
+                            last_obj = obj
+                            if expected_id and str(obj.get("id") or "") == expected_id:
+                                return obj
+                            if "result" in obj or "error" in obj:
+                                return obj
+            if buf.strip().startswith("data:"):
+                data_lines.append(buf.strip()[5:].lstrip())
+            if data_lines:
+                payload_str = "\n".join(data_lines).strip()
+                if payload_str and payload_str != "[DONE]":
+                    try:
+                        obj = json.loads(payload_str)
+                        if isinstance(obj, dict):
+                            return obj
+                    except json.JSONDecodeError:
+                        pass
+            return last_obj
+
+        raw_bytes = bytearray()
+        for chunk in resp.iter_bytes(chunk_size=16384):
+            if time.monotonic() > deadline:
+                raise TimeoutError("MCP response exceeded total wall-clock deadline")
+            raw_bytes.extend(chunk)
+            if len(raw_bytes) > _MAX_MCP_RESPONSE_BYTES:
+                raise ValueError(f"MCP response exceeds {_MAX_MCP_RESPONSE_BYTES} bytes safety cap")
+        text = raw_bytes.decode(resp.encoding or "utf-8", errors="replace")
+        return dict(json.loads(text))
 
     def _allowed_private_hosts(self) -> set[str]:
         return {
@@ -111,15 +155,24 @@ class MCPHub:
             if h.strip()
         }
 
-    def _revalidate_url(self, url: str, *, allow_private: bool = False) -> None:
-        """每次出网请求前强制复验 URL 与最新 DNS 解析 IP，阻断 DNS Rebinding 与存储后重指向 SSRF。"""
-        ok, reason = validate_external_url(
+    def _revalidate_url(self, url: str, *, allow_private: bool = False) -> str | None:
+        """每次出网请求前强制复验 URL 并返回已校验的 pinned_ip，彻底阻断 DNS Rebinding。"""
+        ok, reason, pinned_ip = validate_and_resolve_url(
             url,
             allow_private=allow_private,
             allowed_private_hosts=self._allowed_private_hosts() or None,
         )
         if not ok:
             raise ValueError(reason)
+        return pinned_ip
+
+    def _set_schema_cache(self, cache_key: str, ts: float, tools: list[dict[str, Any]]) -> None:
+        with self._cache_lock:
+            if len(self._schema_cache) >= _MAX_SCHEMA_CACHE_ENTRIES and cache_key not in self._schema_cache:
+                oldest = min(self._schema_cache.items(), key=lambda kv: kv[1][0])[0]
+                self._schema_cache.pop(oldest, None)
+            self._schema_cache[cache_key] = (ts, tools)
+            self._negative_cache.pop(cache_key, None)
 
     def probe_and_list_tools(
         self,
@@ -130,34 +183,44 @@ class MCPHub:
         force_refresh: bool = False,
         allow_private: bool = False,
     ) -> list[dict[str, Any]]:
-        """向标准 Streamable HTTP MCP Server 发起 `tools/list`，返回工具 Schema 列表（每次复验 SSRF 且禁自动重定向）。"""
+        """向标准 Streamable HTTP MCP Server 发起 `tools/list`，DNS 钉扎直连并禁自动重定向。"""
         now = time.monotonic()
-        if cache_key and not force_refresh and cache_key in self._schema_cache:
-            ts, cached = self._schema_cache[cache_key]
-            if now - ts < self.schema_ttl_sec:
-                return list(cached)
+        if cache_key and not force_refresh:
+            with self._cache_lock:
+                hit = self._schema_cache.get(cache_key)
+                neg_ts = self._negative_cache.get(cache_key)
+            if hit is not None and now - hit[0] < self.schema_ttl_sec:
+                return list(hit[1])
+            if neg_ts is not None and now - neg_ts < _NEGATIVE_CACHE_TTL_SEC:
+                raise _NegativeCacheHitError("MCP server recently failed probe (negative cache cooldown)")
 
-        self._revalidate_url(url, allow_private=allow_private)
+        pinned_ip = self._revalidate_url(url, allow_private=allow_private)
         req_headers = {
+            **_sanitize_custom_headers(headers),
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-            **(headers or {}),
         }
+        rpc_id = f"list_{uuid.uuid4().hex[:8]}"
         payload = {
             "jsonrpc": "2.0",
-            "id": f"list_{uuid.uuid4().hex[:8]}",
+            "id": rpc_id,
             "method": "tools/list",
             "params": {},
         }
-        with trace_span("mcp_hub.list_tools", {"mcp.url": url}), httpx.Client(timeout=self.timeout_sec, follow_redirects=False) as client:
-            resp = client.post(url, json=payload, headers=req_headers)
+        safe_url = sanitize_url_for_log(url)
+        deadline_mono = time.monotonic() + max(5.0, float(self.timeout_sec))
+        with (
+            trace_span("mcp_hub.list_tools", {"mcp.url": safe_url}),
+            build_pinned_httpx_client(url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+            client.stream("POST", url, json=payload, headers=req_headers) as resp,
+        ):
             resp.raise_for_status()
-            body = self._parse_rpc_response(resp)
+            body = self._parse_rpc_response(resp, expected_id=rpc_id, deadline_mono=deadline_mono)
         if "error" in body:
             raise RuntimeError(f"MCP tools/list error: {body['error']}")
         tools = list((body.get("result") or {}).get("tools") or [])
         if cache_key:
-            self._schema_cache[cache_key] = (now, tools)
+            self._set_schema_cache(cache_key, now, tools)
         return tools
 
     def call_remote_tool(
@@ -169,33 +232,42 @@ class MCPHub:
         headers: dict[str, str] | None = None,
         allow_private: bool = False,
     ) -> Any:
-        """调用指定远程 MCP Server 的目标工具，统一复验 SSRF、禁自动重定向并提取结构化返回。"""
-        self._revalidate_url(url, allow_private=allow_private)
+        """调用指定远程 MCP Server 的目标工具，统一复验 SSRF、DNS 钉扎直连、禁自动重定向并提取结构化返回。"""
+        pinned_ip = self._revalidate_url(url, allow_private=allow_private)
         req_headers = {
+            **_sanitize_custom_headers(headers),
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-            **(headers or {}),
         }
+        rpc_id = f"call_{uuid.uuid4().hex[:10]}"
         payload = {
             "jsonrpc": "2.0",
-            "id": f"call_{uuid.uuid4().hex[:10]}",
+            "id": rpc_id,
             "method": "tools/call",
             "params": {"name": tool_name, "arguments": arguments},
         }
-        with trace_span("mcp_hub.call_tool", {"mcp.url": url, "mcp.tool": tool_name}):
+        safe_url = sanitize_url_for_log(url)
+        metric_recorded = False
+        with trace_span("mcp_hub.call_tool", {"mcp.url": safe_url, "mcp.tool": tool_name}):
             try:
-                with httpx.Client(timeout=self.timeout_sec, follow_redirects=False) as client:
-                    resp = client.post(url, json=payload, headers=req_headers)
+                deadline_mono = time.monotonic() + max(5.0, float(self.timeout_sec))
+                with (
+                    build_pinned_httpx_client(url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+                    client.stream("POST", url, json=payload, headers=req_headers) as resp,
+                ):
                     resp.raise_for_status()
-                    body = self._parse_rpc_response(resp)
+                    body = self._parse_rpc_response(resp, expected_id=rpc_id, deadline_mono=deadline_mono)
                 if "error" in body:
                     record_mcp_tool_call(tool_name, "mcp_hub", "rpc_error")
+                    metric_recorded = True
                     raise RuntimeError(f"MCP RPC error ({tool_name}): {body['error']}")
                 res_obj = body.get("result") or {}
                 if res_obj.get("isError"):
                     record_mcp_tool_call(tool_name, "mcp_hub", "tool_error")
+                    metric_recorded = True
                     raise RuntimeError(f"MCP tool error ({tool_name}): {res_obj}")
                 record_mcp_tool_call(tool_name, "mcp_hub", "ok")
+                metric_recorded = True
                 structured = res_obj.get("structuredContent")
                 if structured is not None:
                     return structured["result"] if isinstance(structured, dict) and list(structured.keys()) == ["result"] else structured
@@ -209,7 +281,8 @@ class MCPHub:
                 except json.JSONDecodeError:
                     return {"text": joined}
             except Exception:
-                record_mcp_tool_call(tool_name, "mcp_hub", "error")
+                if not metric_recorded:
+                    record_mcp_tool_call(tool_name, "mcp_hub", "error")
                 raise
 
     def connect_runtime_server(
@@ -264,26 +337,50 @@ class MCPHub:
                 "enabled": True,
             }
         )
-        self._schema_cache[server_id] = (time.monotonic(), discovered_tools)
+        self._set_schema_cache(server_id, time.monotonic(), discovered_tools)
         return {
             **rec,
             "discovered_tools": [str(t.get("name", "")) for t in discovered_tools],
             "tool_count": len(discovered_tools),
         }
 
-    def list_tools_for_runtime_server(self, server_id: str) -> list[dict[str, Any]]:
-        """Fail-Open 获取指定已注册外部 MCP Server 的工具 Schema（单点故障返回空列表不拖垮主循环）。"""
+    def list_tools_for_runtime_server(
+        self,
+        server_id: str,
+        *,
+        tenant_id: str | None = None,
+        user_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fail-Open 获取指定已注册外部 MCP Server 的工具 Schema（带 30s 死节点负缓存，防止每轮卡死 15s）。"""
         if self.store is None:
             return []
-        rec = self.store.get_runtime_mcp_server(server_id)
+        try:
+            rec = self.store.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=user_id)
+        except TypeError:
+            rec = self.store.get_runtime_mcp_server(server_id)
         if not rec or not rec.get("enabled"):
             return []
+        if tenant_id is not None and rec.get("tenant_id") and rec["tenant_id"] != tenant_id:
+            return []
+        if user_id is not None and rec.get("owner_scope") == "user" and rec.get("owner_user_id") != user_id:
+            return []
         aad = f"{rec.get('tenant_id', 'default')}:{server_id}"
-        headers = self._decrypt_headers(rec.get("encrypted_headers") or "", aad=aad)
         try:
+            headers = self._decrypt_headers(rec.get("encrypted_headers") or "", aad=aad)
             return self.probe_and_list_tools(rec["url"], headers=headers, cache_key=server_id)
+        except _NegativeCacheHitError:
+            return []
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Runtime MCP server %s (%s) unavailable (Fail-Open): %s", server_id, rec["url"], exc)
+            with self._cache_lock:
+                if len(self._negative_cache) >= _MAX_SCHEMA_CACHE_ENTRIES:
+                    self._negative_cache.pop(next(iter(self._negative_cache)))
+                self._negative_cache[server_id] = time.monotonic()
+            logger.warning(
+                "Runtime MCP server %s (%s) unavailable (Fail-Open): %s",
+                server_id,
+                sanitize_url_for_log(str(rec.get("url") or "")),
+                exc,
+            )
             return []
 
     def invoke_runtime_server_tool(
@@ -298,9 +395,12 @@ class MCPHub:
         """按租户与用户归属校验权限后，仅在服务端内存解密凭据并复验 SSRF 后调用外部 MCP 工具。"""
         if self.store is None:
             raise RuntimeError("MCPHub has no store configured")
-        rec = self.store.get_runtime_mcp_server(server_id)
+        try:
+            rec = self.store.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=user_id)
+        except TypeError:
+            rec = self.store.get_runtime_mcp_server(server_id)
         if not rec or not rec.get("enabled"):
-            raise ValueError(f"Runtime MCP server '{server_id}' not found or disabled")
+            raise PermissionError(f"Runtime MCP server '{server_id}' not found, disabled, or forbidden")
         if rec["tenant_id"] != tenant_id:
             raise PermissionError("Cross-tenant runtime MCP access denied")
         if rec["owner_scope"] == "user" and rec["owner_user_id"] != user_id:
@@ -315,6 +415,6 @@ class MCPHub:
         try:
             raw = decrypt_secret_json(encrypted_blob, self.settings.secret_encryption_key, aad=aad)
             return {str(k): str(v) for k, v in raw.items()}
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to decrypt runtime MCP auth headers: %s", exc)
-            return {}
+        except Exception as exc:
+            logger.error("Failed to decrypt runtime MCP auth headers (Fail-Closed): %s", exc)
+            raise RuntimeError("外部 MCP 认证凭据解密失败（密钥不匹配或密文损坏），已 Fail-Closed 拦截") from exc

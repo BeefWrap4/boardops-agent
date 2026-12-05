@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -140,20 +141,23 @@ class OllamaEmbedder:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self._client_lock = threading.Lock()
         self._client: httpx.Client | None = None
 
     def _get_client(self) -> httpx.Client:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.Client(
-                timeout=self.timeout,
-                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
-            )
-        return self._client
+        with self._client_lock:
+            if self._client is None or self._client.is_closed:
+                self._client = httpx.Client(
+                    timeout=self.timeout,
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                )
+            return self._client
 
     def close(self) -> None:
-        if self._client is not None and not self._client.is_closed:
-            self._client.close()
-            self._client = None
+        with self._client_lock:
+            if self._client is not None and not self._client.is_closed:
+                self._client.close()
+                self._client = None
 
     def embed_batch(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
         """分批调用 Ollama 生成稠密向量，复用持久 HTTP 连接避免高频建连开销。"""

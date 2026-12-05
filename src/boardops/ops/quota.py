@@ -38,6 +38,7 @@ class FinOpsQuotaManager:
         self.settings = settings or get_settings()
         self._lock = threading.Lock()
         self._local_usage: dict[str, int] = {}
+        self._inflight_usage: dict[str, int] = {}
 
     @staticmethod
     def _day_bucket() -> str:
@@ -47,58 +48,133 @@ class FinOpsQuotaManager:
         if len(self._local_usage) > 1024:
             suffix = f":{current_day}"
             self._local_usage = {k: v for k, v in self._local_usage.items() if k.endswith(suffix)}
+            while len(self._local_usage) > 1024:
+                self._local_usage.pop(next(iter(self._local_usage)), None)
 
     def _get_count(self, key: str) -> int:
+        redis_val: int | None = None
         if self.redis is not None and getattr(self.redis, "enabled", False):
             if hasattr(self.redis, "get_int"):
-                val = self.redis.get_int(key)
-                if val is not None:
-                    return val
+                redis_val = self.redis.get_int(key)
             else:
                 try:
                     raw = self.redis._client.get(key)
                     if raw is not None:
-                        return int(raw)
+                        redis_val = int(raw)
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Redis quota read fail-open: %s", exc)
         with self._lock:
-            return int(self._local_usage.get(key, 0))
+            local_val = int(self._local_usage.get(key, 0))
+        return max(redis_val if redis_val is not None else 0, local_val)
+
+    def reserve_inflight(self, principal: Principal, est_tokens: int) -> None:
+        """请求入站并发预占位，缓解高并发接近预算边缘时的超额竞态。"""
+        if est_tokens <= 0:
+            return
+        day = self._day_bucket()
+        t_key = f"boardops:quota:tenant:{principal.tenant_id}:{day}"
+        u_key = f"boardops:quota:user:{principal.tenant_id}:{principal.user_id}:{day}"
+        with self._lock:
+            self._inflight_usage[t_key] = self._inflight_usage.get(t_key, 0) + est_tokens
+            self._inflight_usage[u_key] = self._inflight_usage.get(u_key, 0) + est_tokens
+
+    def release_inflight(self, principal: Principal, est_tokens: int) -> None:
+        if est_tokens <= 0:
+            return
+        day = self._day_bucket()
+        t_key = f"boardops:quota:tenant:{principal.tenant_id}:{day}"
+        u_key = f"boardops:quota:user:{principal.tenant_id}:{principal.user_id}:{day}"
+        with self._lock:
+            for k in (t_key, u_key):
+                rem = self._inflight_usage.get(k, 0) - est_tokens
+                if rem <= 0:
+                    self._inflight_usage.pop(k, None)
+                else:
+                    self._inflight_usage[k] = rem
 
     def _incr_count(self, key: str, delta: int) -> int:
         if delta <= 0:
             return self._get_count(key)
+        redis_val: int | None = None
         if self.redis is not None and getattr(self.redis, "enabled", False):
             if hasattr(self.redis, "incr_with_ttl"):
-                res_val = self.redis.incr_with_ttl(key, int(delta), ttl_sec=90_000)
-                if res_val is not None:
-                    return res_val
+                redis_val = self.redis.incr_with_ttl(key, int(delta), ttl_sec=90_000)
             else:
                 try:
                     pipe = self.redis._client.pipeline()
                     pipe.incrby(key, int(delta))
                     pipe.expire(key, 90_000)
                     res = pipe.execute()
-                    return int(res[0])
+                    redis_val = int(res[0])
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Redis quota incr fail-open: %s", exc)
+        # 始终镜像更新本地近似计数，避免 Redis 瞬断时额度瞬间归零绕过预算上限
         with self._lock:
             self._prune_stale_local_buckets(self._day_bucket())
-            new_val = int(self._local_usage.get(key, 0)) + int(delta)
-            self._local_usage[key] = new_val
-            return new_val
+            local_next = max(int(self._local_usage.get(key, 0)) + int(delta), int(redis_val or 0))
+            self._local_usage[key] = local_next
+            return redis_val if redis_val is not None else local_next
 
     def get_limits(self, principal: Principal) -> tuple[int, int]:
         tenant_limit = self.settings.default_tenant_daily_tokens
         if self.store is not None:
             t_row = self.store.get_tenant(principal.tenant_id)
-            if t_row and t_row.get("quota_daily_tokens"):
-                tenant_limit = int(t_row["quota_daily_tokens"])
+            if t_row and t_row.get("quota_daily_tokens") is not None:
+                tenant_limit = max(0, int(t_row["quota_daily_tokens"]))
         user_limit = (
-            int(principal.quota_daily_tokens)
+            max(0, int(principal.quota_daily_tokens))
             if principal.quota_daily_tokens is not None
             else self.settings.default_user_daily_tokens
         )
         return tenant_limit, user_limit
+
+    def get_tenant_policy(self, tenant_id: str) -> dict[str, Any]:
+        """读取租户级 RPM 限额、日 Token 预算及允许模型白名单（显式支持 0 停机配额）。"""
+        rpm = self.settings.distributed_rate_limit_per_min
+        daily_tokens = self.settings.default_tenant_daily_tokens
+        allowed_models = ["*"]
+        if self.store is not None:
+            t_row = self.store.get_tenant(tenant_id)
+            if t_row:
+                if t_row.get("quota_rpm") is not None:
+                    rpm = max(0, int(t_row["quota_rpm"]))
+                if t_row.get("quota_daily_tokens") is not None:
+                    daily_tokens = max(0, int(t_row["quota_daily_tokens"]))
+                raw_allowed = t_row.get("allowed_models")
+                if raw_allowed is not None:
+                    allowed_models = [str(m).strip() for m in raw_allowed if str(m).strip()]
+        return {
+            "quota_rpm": rpm,
+            "quota_daily_tokens": daily_tokens,
+            "allowed_models": allowed_models,
+        }
+
+    def is_model_allowed(self, principal: Principal, model: str | None) -> bool:
+        """校验目标模型是否在租户 allowed_models 白名单内（若租户限制白名单且 model 为空则 Fail-Closed 拒绝）。"""
+        allowed = self.get_tenant_policy(principal.tenant_id)["allowed_models"]
+        if "*" in allowed:
+            return True
+        if not model or not model.strip():
+            return False
+        target = model.strip()
+        return target in allowed
+
+    def get_principal_quota_snapshot(self, principal: Principal) -> dict[str, Any]:
+        """非抛异常读取当前主体配额快照（供 /auth/login、/auth/me 等页面状态展示，避免超额锁死登录）。"""
+        day = self._day_bucket()
+        tenant_limit, user_limit = self.get_limits(principal)
+        t_key = f"boardops:quota:tenant:{principal.tenant_id}:{day}"
+        u_key = f"boardops:quota:user:{principal.tenant_id}:{principal.user_id}:{day}"
+        t_used = self._get_count(t_key)
+        u_used = self._get_count(u_key)
+        return {
+            "day": day,
+            "tenant_used": t_used,
+            "tenant_limit": tenant_limit,
+            "user_used": u_used,
+            "user_limit": user_limit,
+            "quota_exceeded": bool(t_used >= tenant_limit or u_used >= user_limit),
+        }
 
     def check_pre_request(self, principal: Principal) -> dict[str, Any]:
         """请求前预检租户与用户当日 Token 预算；超额抛出 QuotaExceededError。"""
@@ -108,7 +184,10 @@ class FinOpsQuotaManager:
         u_key = f"boardops:quota:user:{principal.tenant_id}:{principal.user_id}:{day}"
         t_used = self._get_count(t_key)
         u_used = self._get_count(u_key)
-        if t_used >= tenant_limit:
+        with self._lock:
+            t_inflight = int(self._inflight_usage.get(t_key, 0))
+            u_inflight = int(self._inflight_usage.get(u_key, 0))
+        if t_used + t_inflight >= tenant_limit:
             from boardops.ops.audit_sink import get_audit_sink
 
             get_audit_sink().emit(
@@ -116,8 +195,8 @@ class FinOpsQuotaManager:
                 {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "tenant", "used": t_used, "limit": tenant_limit},
                 severity="high",
             )
-            raise QuotaExceededError(f"tenant:{principal.tenant_id}", t_used, tenant_limit)
-        if u_used >= user_limit:
+            raise QuotaExceededError(f"tenant:{principal.tenant_id}", t_used + t_inflight, tenant_limit)
+        if u_used + u_inflight >= user_limit:
             from boardops.ops.audit_sink import get_audit_sink
 
             get_audit_sink().emit(
@@ -125,7 +204,7 @@ class FinOpsQuotaManager:
                 {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "user", "used": u_used, "limit": user_limit},
                 severity="high",
             )
-            raise QuotaExceededError(f"user:{principal.username}", u_used, user_limit)
+            raise QuotaExceededError(f"user:{principal.username}", u_used + u_inflight, user_limit)
         return {
             "day": day,
             "tenant_used": t_used,
@@ -169,8 +248,8 @@ class FinOpsQuotaManager:
         users_usage: list[dict[str, Any]] = []
         if self.store is not None:
             t_row = self.store.get_tenant(tenant_id)
-            if t_row and t_row.get("quota_daily_tokens"):
-                tenant_limit = int(t_row["quota_daily_tokens"])
+            if t_row and t_row.get("quota_daily_tokens") is not None:
+                tenant_limit = max(0, int(t_row["quota_daily_tokens"]))
             for u in self.store.list_users(tenant_id):
                 ulim = (
                     int(u["quota_daily_tokens"])

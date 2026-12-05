@@ -495,9 +495,9 @@
 针对 `main` 分支（`2d846fb`）开展了覆盖认证鉴权、沙箱/Harness、MCP/SSRF、PG/SQLite/Redis/Kafka、RAG/LLM/Agent、FastAPI 网关、前端 UI 及 Docker/CI 编排的全仓深度代码审查，定位 **5 项 Critical、9 项 High、11 项 Medium** 隐患，并在本里程碑一次性完成全部修复、公网 Cloud Run 权限收口与密钥轮换。
 
 ### 1. 公网部署暂停与线上止血操作
-- **仓库部署门禁**：[`.github/workflows/deploy-cloudrun.yml`](../.github/workflows/deploy-cloudrun.yml) 移除 `v*` tag 自动部署，改为仅限 `workflow_dispatch` 且默认 `confirm_unpause=PAUSED`，默认参数切为 `--no-allow-unauthenticated`、`AUTH_MODE=required`、`DEMO_MODE=false`、`SANDBOX_BACKEND=docker` 及 Secret Manager 密钥注入；[`scripts/deploy_cloudrun.sh`](../scripts/deploy_cloudrun.sh) 新增 `ALLOW_CLOUDRUN_DEPLOY=true` 熔断保护并移除硬编码项目 ID 与 API Key 资源路径。
+- **仓库部署门禁**：[`.github/workflows/deploy-cloudrun.yml`](../.github/workflows/deploy-cloudrun.yml) 移除 `v*` tag 自动部署，改为仅限 `workflow_dispatch` 且默认 `confirm_unpause=PAUSED`，默认参数切为 `--no-allow-unauthenticated`、`AUTH_MODE=required`、`DEMO_MODE=false`、`SANDBOX_BACKEND=ast`（Cloud Run Serverless 无宿主机 Docker Daemon，采用并发受限的子进程 AST 沙箱）及 Secret Manager 密钥注入；[`scripts/deploy_cloudrun.sh`](../scripts/deploy_cloudrun.sh) 新增 `ALLOW_CLOUDRUN_DEPLOY=true` 熔断保护并移除硬编码项目 ID 与 API Key 资源路径。
 - **线上 Cloud Run 权限收口与密钥轮换（本机安装 `Google.CloudSDK` v594.0.1 实机执行）**：
-  - 对 `gen-lang-client-0079435329` / `us-central1` 下的 `boardops-agent` 移除 `allUsers` 的 `roles/run.invoker` IAM 绑定，复核 `get-iam-policy` 确认 `bindings: null`（公网匿名访问彻底关闭，服务缩容至 0 无闲置费用）；
+  - 对 `<redacted-gcp-project>` / `us-central1` 下的 `boardops-agent` 移除 `allUsers` 的 `roles/run.invoker` IAM 绑定，复核 `get-iam-policy` 确认 `bindings: null`（公网匿名访问彻底关闭，服务缩容至 0 无闲置费用）；
   - 签发限定 `generativelanguage.googleapis.com` 的新 Key（`boardops-gemini-key-rotated`）并删除旧 `Default Gemini API Key`，同步更新本机 `.env`（经 `git status` 确认严格忽略不入库）。
 
 ### 2. 六大安全与可靠性加固维度（60 文件修复）

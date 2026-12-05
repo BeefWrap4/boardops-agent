@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 import threading
 import time
@@ -97,15 +98,47 @@ def chunk_allowed_for_acl(payload: dict[str, Any], acl: ACLContext | None) -> bo
     chunk_level = 2 if raw_level is None else int(raw_level)
     if chunk_level > acl.security_clearance:
         return False
-    chunk_tenant = payload.get("tenant_id")
-    if chunk_tenant and str(chunk_tenant) != acl.tenant_id:
+    chunk_tenant = str(payload.get("tenant_id") or "").strip()
+    if chunk_tenant:
+        if chunk_tenant != "__shared__" and chunk_tenant != acl.tenant_id:
+            return False
+    elif acl.tenant_id != "default":
+        # 未标注 tenant_id 的历史切片仅默认归属 default 租户，对其余租户严格 Fail-Closed
         return False
     allowed_depts = payload.get("allowed_depts")
     if acl.user_dept.lower() == "admin":
         return True
     if not allowed_depts:
         return False
-    return acl.user_dept.lower() in {str(d).lower() for d in allowed_depts}
+    allowed_set = {str(d).lower() for d in allowed_depts}
+    return acl.user_dept.lower() in allowed_set or "public" in allowed_set
+
+
+def _build_approval_canonical(
+    *,
+    thread_id: str,
+    action_name: str,
+    target_device: str,
+    approver: str,
+    idempotency_key: str,
+    nonce: str,
+    exp_ts: int,
+    tenant_id: str = "default",
+    extra_params: dict[str, Any] | None = None,
+) -> str:
+    """构造防分隔符注入的规范 JSON 签名载荷，严格绑定租户与具体硬件操作参数（寄存器/电源轨/通道）。"""
+    payload = [
+        thread_id,
+        action_name,
+        target_device,
+        approver,
+        idempotency_key,
+        tenant_id or "default",
+        extra_params or {},
+        nonce,
+        int(exp_ts),
+    ]
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def mint_approval_token(
@@ -116,13 +149,25 @@ def mint_approval_token(
     target_device: str,
     approver: str,
     idempotency_key: str = "",
+    tenant_id: str = "default",
+    extra_params: dict[str, Any] | None = None,
     ttl_sec: int = 900,
 ) -> str:
-    """签发带过期时间、随机 jti、幂等键与目标器件精确绑定的短效 HMAC-SHA256 审批令牌。"""
+    """签发带过期时间、随机 nonce、租户、幂等键与硬件目标参数精确绑定的短效 HMAC-SHA256 审批令牌。"""
     exp_ts = int(time.time()) + ttl_sec
     safe_approver = approver.replace(".", "_").replace("|", "_").strip() or "oncall_lead"
     nonce = secrets.token_hex(8)
-    canonical = f"{thread_id}|{action_name}|{target_device}|{safe_approver}|{idempotency_key}|{nonce}|{exp_ts}"
+    canonical = _build_approval_canonical(
+        thread_id=thread_id,
+        action_name=action_name,
+        target_device=target_device,
+        approver=safe_approver,
+        idempotency_key=idempotency_key,
+        nonce=nonce,
+        exp_ts=exp_ts,
+        tenant_id=tenant_id,
+        extra_params=extra_params,
+    )
     sig = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{exp_ts}.{safe_approver}.{nonce}.{sig}"
 
@@ -135,9 +180,12 @@ def verify_approval_token(
     action_name: str,
     target_device: str,
     idempotency_key: str = "",
+    tenant_id: str = "default",
+    extra_params: dict[str, Any] | None = None,
     consume_once: bool = False,
+    nonce_store: Any | None = None,
 ) -> tuple[bool, str]:
-    """校验高危写工具收到的审批令牌是否合法、未过期、与参数绑定且未被跨幂等键重放。"""
+    """校验高危写工具收到的审批令牌是否合法、未过期、与租户及全部硬件参数绑定且未被跨副本重放。"""
     if not token:
         return False, "审批令牌格式非法或缺失"
     parts = token.split(".")
@@ -151,7 +199,17 @@ def verify_approval_token(
     now = time.time()
     if now > exp_ts:
         return False, "审批令牌已过期"
-    canonical = f"{thread_id}|{action_name}|{target_device}|{approver}|{idempotency_key}|{nonce}|{exp_ts}"
+    canonical = _build_approval_canonical(
+        thread_id=thread_id,
+        action_name=action_name,
+        target_device=target_device,
+        approver=approver,
+        idempotency_key=idempotency_key,
+        nonce=nonce,
+        exp_ts=exp_ts,
+        tenant_id=tenant_id,
+        extra_params=extra_params,
+    )
     expected_sig = hmac.new(
         secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256
     ).hexdigest()
@@ -159,17 +217,89 @@ def verify_approval_token(
         return False, "审批令牌 HMAC 签名校验失败（疑似伪造或参数不匹配）"
     if consume_once:
         nonce_key = f"{nonce}:{idempotency_key}"
+        persisted_key = f"apv_nonce:{nonce}"
+        if nonce_store is not None and hasattr(nonce_store, "consume_jti_once"):
+            if not nonce_store.consume_jti_once(persisted_key, expires_at=float(exp_ts)):
+                return False, "审批令牌已被跨副本消费，禁止重复使用"
+        elif nonce_store is not None and hasattr(nonce_store, "is_jti_revoked") and nonce_store.is_jti_revoked(persisted_key):
+            return False, "审批令牌已被跨副本消费，禁止重复使用"
         with _APPROVAL_NONCE_LOCK:
             if len(_USED_APPROVAL_NONCES) > 4096:
                 for k, v in list(_USED_APPROVAL_NONCES.items()):
                     if v <= now:
                         _USED_APPROVAL_NONCES.pop(k, None)
-            # 同一 nonce 禁止换用不同 idempotency_key 重放；同 idempotency_key 重放由幂等缓存接管
+                while len(_USED_APPROVAL_NONCES) >= 4096:
+                    _USED_APPROVAL_NONCES.pop(next(iter(_USED_APPROVAL_NONCES)), None)
+            # 同一 nonce 严禁任何二次消费（同 idempotency_key 重试应由上层幂等缓存接管，不进入 consume_once）
             for used_k, used_exp in _USED_APPROVAL_NONCES.items():
-                if used_exp > now and used_k.startswith(f"{nonce}:") and used_k != nonce_key:
-                    return False, "审批令牌已被用于其他幂等键，禁止跨操作重放"
+                if used_exp > now and used_k.startswith(f"{nonce}:"):
+                    return False, "审批令牌已被消费，禁止重复使用"
             _USED_APPROVAL_NONCES[nonce_key] = float(exp_ts)
+        if (
+            nonce_store is not None
+            and not hasattr(nonce_store, "consume_jti_once")
+            and hasattr(nonce_store, "revoke_jti")
+        ):
+            nonce_store.revoke_jti(persisted_key, expires_at=float(exp_ts))
     return True, approver
+
+
+def mint_acl_token(
+    secret: str,
+    *,
+    tenant_id: str,
+    user_dept: str,
+    security_clearance: int,
+    ttl_seconds: int = 120,
+) -> str:
+    """签发短时 HMAC-SHA256 只读 ACL 信封，防止独立 MCP 检索工具被伪造提升权限。"""
+    exp_ts = int(time.time()) + max(10, int(ttl_seconds))
+    canonical = json.dumps(
+        {
+            "exp": exp_ts,
+            "tenant_id": tenant_id,
+            "user_dept": user_dept.strip().lower(),
+            "security_clearance": int(security_clearance),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    sig = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{exp_ts}.{sig}"
+
+
+def verify_acl_token(
+    secret: str,
+    token: str,
+    *,
+    tenant_id: str,
+    user_dept: str,
+    security_clearance: int,
+) -> bool:
+    """校验独立 MCP 只读检索工具携带的 ACL 信封签名与有效期。"""
+    if not secret or not token or "." not in token:
+        return False
+    exp_str, provided_sig = token.split(".", 1)
+    try:
+        exp_ts = int(exp_str)
+    except ValueError:
+        return False
+    if time.time() > exp_ts:
+        return False
+    canonical = json.dumps(
+        {
+            "exp": exp_ts,
+            "tenant_id": tenant_id,
+            "user_dept": user_dept.strip().lower(),
+            "security_clearance": int(security_clearance),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    expected_sig = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(provided_sig, expected_sig)
 
 
 def get_remediation_plan(root_category: str) -> dict[str, str] | None:

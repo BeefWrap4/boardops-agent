@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -14,8 +15,11 @@ from playwright.sync_api import sync_playwright
 
 EDGE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 OUT_DIR = Path(__file__).resolve().parents[1] / "docs" / "screenshots"
-GRAFANA_URL = "http://127.0.0.1:3000/d/boardops-v3-sre?orgId=1&from=now-30m&to=now&kiosk"
-JAEGER_API = "http://127.0.0.1:16686"
+GRAFANA_URL = os.getenv(
+    "GRAFANA_DASHBOARD_URL",
+    "http://127.0.0.1:3000/d/boardops-v3-sre?orgId=1&from=now-30m&to=now&kiosk",
+)
+JAEGER_API = os.getenv("JAEGER_API_URL", "http://127.0.0.1:16686").rstrip("/")
 
 
 def _pick_richest_trace_id() -> str | None:
@@ -58,8 +62,18 @@ def main() -> None:
         context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1.5)
         page = context.new_page()
 
-        # 1. Grafana SRE Dashboard
+        # 1. Grafana SRE Dashboard（自动兼容 GF_AUTH_ANONYMOUS_ENABLED=false 登录页）
         page.goto(GRAFANA_URL, wait_until="networkidle", timeout=45000)
+        if "/login" in page.url:
+            g_user = os.getenv("GRAFANA_ADMIN_USER", "admin")
+            g_pass = os.getenv("GRAFANA_ADMIN_PASSWORD", "")
+            if not g_pass:
+                raise RuntimeError("Grafana 已关闭匿名访问，请设置 GRAFANA_ADMIN_PASSWORD 环境变量")
+            page.fill("input[name='user']", g_user)
+            page.fill("input[name='password']", g_pass)
+            page.click("button[type='submit']")
+            page.wait_for_load_state("networkidle", timeout=30000)
+            page.goto(GRAFANA_URL, wait_until="networkidle", timeout=45000)
         time.sleep(4.0)
         grafana_out = OUT_DIR / "03_grafana_v3_sre_dashboard.png"
         page.screenshot(path=str(grafana_out), full_page=True)

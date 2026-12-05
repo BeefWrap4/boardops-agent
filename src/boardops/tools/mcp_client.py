@@ -9,6 +9,8 @@ from typing import Any
 import httpx
 
 from boardops.config import get_settings
+from boardops.ops.net_guard import build_pinned_httpx_client, validate_and_resolve_url
+from boardops.ops.security import mint_acl_token
 from boardops.ops.telemetry import record_mcp_tool_call, trace_span
 from boardops.tools import mcp_server as local_mcp
 
@@ -36,7 +38,29 @@ class MCPHardwareToolClient:
         self.timeout_sec = timeout_sec
         self._http: httpx.Client | None = None
         if self.base_url:
-            self._http = httpx.Client(timeout=timeout_sec)
+            self._http = self._build_pinned_client()
+
+    def _build_pinned_client(self) -> httpx.Client:
+        ok, reason, pinned_ip = validate_and_resolve_url(self.base_url, allow_private=True)
+        if not ok:
+            raise ValueError(f"Invalid MCP_TOOLS_URL blocked by SSRF policy: {reason}")
+        return build_pinned_httpx_client(
+            self.base_url,
+            pinned_ip=pinned_ip,
+            timeout=self.timeout_sec,
+            follow_redirects=False,
+        )
+
+    def _refresh_pinned_client(self) -> httpx.Client:
+        old = self._http
+        new_client = self._build_pinned_client()
+        self._http = new_client
+        if old is not None:
+            from contextlib import suppress
+
+            with suppress(Exception):
+                old.close()
+        return new_client
 
     @property
     def is_remote(self) -> bool:
@@ -60,14 +84,28 @@ class MCPHardwareToolClient:
             f"mcp.client.call.{tool_name}",
             {"mcp.mode": mode, "mcp.tool": tool_name},
         ):
+            call_args = dict(arguments)
+            if tool_name == "search_hardware_datasheet" and not call_args.get("acl_token"):
+                secret = get_settings().mcp_approval_secret.strip()
+                if secret:
+                    call_args["acl_token"] = mint_acl_token(
+                        secret,
+                        tenant_id=str(call_args.get("tenant_id") or "default"),
+                        user_dept=str(call_args.get("user_dept") or "guest"),
+                        security_clearance=int(call_args.get("security_clearance") or 0),
+                    )
             if not self.is_remote or self._http is None:
                 fn = _LOCAL_TOOL_REGISTRY.get(tool_name)
                 if fn is None:
                     record_mcp_tool_call(tool_name, mode, "error")
                     raise ValueError(f"Unknown MCP tool: {tool_name}")
-                res = fn(**arguments)
-                record_mcp_tool_call(tool_name, mode, "ok")
-                return res
+                try:
+                    res = fn(**call_args)
+                    record_mcp_tool_call(tool_name, mode, "ok")
+                    return res
+                except Exception:
+                    record_mcp_tool_call(tool_name, mode, "error")
+                    raise
 
             payload = {
                 "jsonrpc": "2.0",
@@ -75,9 +113,10 @@ class MCPHardwareToolClient:
                 "method": "tools/call",
                 "params": {
                     "name": tool_name,
-                    "arguments": arguments,
+                    "arguments": call_args,
                 },
             }
+            metric_recorded = False
             try:
                 req_headers = {
                     "Content-Type": "application/json",
@@ -86,27 +125,62 @@ class MCPHardwareToolClient:
                 mcp_tok = get_settings().mcp_auth_token.strip()
                 if mcp_tok:
                     req_headers["Authorization"] = f"Bearer {mcp_tok}"
-                resp = self._http.post(
-                    f"{self.base_url}/mcp",
-                    json=payload,
-                    headers=req_headers,
-                )
+                try:
+                    resp = self._http.post(
+                        f"{self.base_url}/mcp",
+                        json=payload,
+                        headers=req_headers,
+                    )
+                except (httpx.ConnectError, httpx.TimeoutException, OSError):
+                    # 远端容器重启换 IP 时自动重新解析并重建 DNS 钉扎客户端重试一次
+                    refreshed = self._refresh_pinned_client()
+                    resp = refreshed.post(
+                        f"{self.base_url}/mcp",
+                        json=payload,
+                        headers=req_headers,
+                    )
                 resp.raise_for_status()
-                body = resp.json()
+                body = self._parse_rpc_response(resp)
                 if "error" in body:
                     record_mcp_tool_call(tool_name, mode, "rpc_error")
+                    metric_recorded = True
                     raise RuntimeError(f"MCP RPC error ({tool_name}): {body['error']}")
                 result_obj = body.get("result") or {}
                 if result_obj.get("isError"):
                     record_mcp_tool_call(tool_name, mode, "tool_error")
+                    metric_recorded = True
                     raise RuntimeError(f"MCP tool error ({tool_name}): {result_obj}")
 
                 parsed = self._extract_mcp_result(result_obj)
                 record_mcp_tool_call(tool_name, mode, "ok")
+                metric_recorded = True
                 return parsed
             except Exception:
-                record_mcp_tool_call(tool_name, mode, "error")
+                if not metric_recorded:
+                    record_mcp_tool_call(tool_name, mode, "error")
                 raise
+
+    @staticmethod
+    def _parse_rpc_response(resp: httpx.Response) -> dict[str, Any]:
+        """兼容解析 application/json 与 Streamable HTTP text/event-stream JSON-RPC 响应。"""
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if "text/event-stream" in ctype:
+            last_obj: dict[str, Any] = {}
+            for line in resp.text.splitlines():
+                line = line.strip()
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if not raw or raw == "[DONE]":
+                    continue
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        last_obj = parsed
+                except json.JSONDecodeError:
+                    continue
+            return last_obj
+        return resp.json()
 
     @staticmethod
     def _extract_mcp_result(result_obj: dict[str, Any]) -> Any:

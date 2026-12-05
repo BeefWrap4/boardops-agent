@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from typing import Any
 
 from boardops.auth.models import Principal
 from boardops.auth.rbac import attenuate_principal_for_subagent, get_role_policy
+from boardops.harness.cancellation import CancellationToken
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.ops.telemetry import record_multi_agent_fanout
@@ -25,10 +28,12 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         sk = registry.get_skill(plugin, skill_name)
         if sk is None:
             return {"ok": False, "error": f"未找到技能 '{plugin}/{skill_name}'。"}
-        loaded = ctx.setdefault("loaded_skills", [])
+        state_lock = ctx.get("state_lock") or nullcontext()
         tag = f"{plugin}/{skill_name}"
-        if tag not in loaded:
-            loaded.append(tag)
+        with state_lock:
+            loaded = ctx.setdefault("loaded_skills", [])
+            if tag not in loaded:
+                loaded.append(tag)
         return {"ok": True, "plugin": plugin, "skill": skill_name, "instructions": sk.body}
 
     tool_hub.register(
@@ -56,20 +61,22 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         query = str(args.get("query") or "").strip().lower()
         tokens = [t for t in query.split() if t]
         deferred: list[ToolDescriptor] = list(ctx.get("deferred_tools") or [])
-        activated: set[str] = ctx.setdefault("activated_deferred", set())
+        state_lock = ctx.get("state_lock") or nullcontext()
         matched: list[dict[str, Any]] = []
-        for desc in deferred:
-            hay = f"{desc.full_name} {desc.plugin} {desc.description}".lower()
-            if not tokens or any(tok in hay for tok in tokens):
-                activated.add(desc.full_name)
-                matched.append(
-                    {
-                        "full_name": desc.full_name,
-                        "plugin": desc.plugin,
-                        "risk_level": desc.risk_level,
-                        "description": desc.description,
-                    }
-                )
+        with state_lock:
+            activated: set[str] = ctx.setdefault("activated_deferred", set())
+            for desc in deferred:
+                hay = f"{desc.full_name} {desc.plugin} {desc.description}".lower()
+                if not tokens or any(tok in hay for tok in tokens):
+                    activated.add(desc.full_name)
+                    matched.append(
+                        {
+                            "full_name": desc.full_name,
+                            "plugin": desc.plugin,
+                            "risk_level": desc.risk_level,
+                            "description": desc.description,
+                        }
+                    )
         return {"ok": True, "activated_count": len(matched), "tools": matched[:10]}
 
     tool_hub.register(
@@ -101,7 +108,7 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
             tenant_id=principal.tenant_id,
             owner_user_id=principal.user_id,
             query=str(args.get("query") or ""),
-            limit=min(int(args.get("limit") or 6), 12),
+            limit=max(1, min(int(args.get("limit") or 6), 12)),
         )
         return {"ok": True, "count": len(hits), "memories": hits}
 
@@ -126,6 +133,8 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
 
     def _handle_memory_save(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         store = ctx.get("store")
+        if store is None:
+            return {"ok": False, "error": "持久化记忆存储未初始化，无法保存长期记忆。"}
         principal: Principal = ctx["principal"]
         if not get_role_policy(principal.role).allow_memory_write:
             return {"ok": False, "error": f"当前角色 '{principal.role}' 仅限只读，不允许写入跨会话长期记忆。"}
@@ -179,7 +188,7 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         emit_event = ctx.get("emit_event")
         record_multi_agent_fanout(f"generic_subagent_{len(tasks)}")
 
-        def _exec_one(t_spec: dict[str, Any]) -> dict[str, Any]:
+        def _exec_one(t_spec: dict[str, Any], child_tok: CancellationToken) -> dict[str, Any]:
             role_label = str(t_spec.get("role") or "research-subagent")[:40]
             goal = str(t_spec.get("goal") or "").strip()
             # 安全铁律：子代理始终强制只读衰减，禁止通过 read_only=false 绕过主循环 HITL 写审批
@@ -201,12 +210,35 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
                         "summary": f"隔离上下文子代理启动（只读={read_only}）：{goal[:80]}",
                     }
                 )
-            res = sub_runner(
-                role=role_label,
-                goal=goal,
-                principal=child_principal,
-                enabled_plugins=eff_plugs,
-            )
+            try:
+                try:
+                    res = sub_runner(
+                        role=role_label,
+                        goal=goal,
+                        principal=child_principal,
+                        enabled_plugins=eff_plugs,
+                        child_cancel_token=child_tok,
+                    )
+                except TypeError:
+                    res = sub_runner(
+                        role=role_label,
+                        goal=goal,
+                        principal=child_principal,
+                        enabled_plugins=eff_plugs,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                res = {"role": role_label, "error": str(exc), "summary": f"子代理执行异常：{exc}", "latency_ms": 0.0, "tainted": False}
+                if emit_event:
+                    emit_event(
+                        {
+                            "event": "subagent_update",
+                            "subagent": role_label,
+                            "plugin": ",".join(eff_plugs) or "builtin",
+                            "status": "error",
+                            "summary": str(exc)[:160],
+                        }
+                    )
+                return res
             if emit_event:
                 emit_event(
                     {
@@ -220,9 +252,45 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
                 )
             return res
 
-        with ThreadPoolExecutor(max_workers=min(3, len(tasks))) as pool:
-            results = list(pool.map(_exec_one, tasks))
-        return {"ok": True, "subagent_results": results}
+        pool = ThreadPoolExecutor(max_workers=min(3, len(tasks)))
+        results: list[dict[str, Any]] = []
+        child_tokens = [CancellationToken(run_id=f"sub_{i}") for i in range(len(tasks))]
+        try:
+            futs = [(t_spec, tok, pool.submit(_exec_one, t_spec, tok)) for t_spec, tok in zip(tasks, child_tokens, strict=True)]
+            deadline = time.monotonic() + 25.0
+            for t_spec, tok, fut in futs:
+                remaining = max(0.05, deadline - time.monotonic())
+                role_label = str(t_spec.get("role") or "research-subagent")[:40]
+                try:
+                    results.append(fut.result(timeout=remaining))
+                except TimeoutError:
+                    tok.cancel()
+                    results.append(
+                        {
+                            "role": role_label,
+                            "error": "timeout",
+                            "summary": "子代理执行超过 25s 超时已终止",
+                            "latency_ms": 25000.0,
+                            "tainted": False,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    tok.cancel()
+                    results.append(
+                        {
+                            "role": role_label,
+                            "error": str(exc),
+                            "summary": f"子代理执行异常：{exc}",
+                            "latency_ms": 0.0,
+                            "tainted": False,
+                        }
+                    )
+        finally:
+            for tok in child_tokens:
+                tok.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+        any_tainted = any(isinstance(r, dict) and bool(r.get("tainted")) for r in results)
+        return {"ok": True, "tainted": any_tainted, "subagent_results": results}
 
     tool_hub.register(
         ToolDescriptor(

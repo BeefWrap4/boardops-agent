@@ -12,7 +12,10 @@ PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?GOOGLE_CLOUD_PROJECT must be set}"
 REGION="${CLOUDRUN_REGION:-us-central1}"
 SERVICE_NAME="${CLOUDRUN_SERVICE_NAME:-boardops-agent}"
 
-echo ">>> [1/2] Preparing Dockerfile.cloudrun..."
+echo ">>> [1/2] Preparing Dockerfile.cloudrun (with automatic restore on exit)..."
+BACKUP_DOCKERFILE="$(mktemp)"
+cp Dockerfile "${BACKUP_DOCKERFILE}"
+trap 'mv -f "${BACKUP_DOCKERFILE}" Dockerfile' EXIT
 cp Dockerfile.cloudrun Dockerfile
 
 echo ">>> [2/2] Deploying ${SERVICE_NAME} to Cloud Run (${REGION}, authenticated + Secret Manager)..."
@@ -24,9 +27,9 @@ gcloud run deploy "${SERVICE_NAME}" \
   --memory 1Gi \
   --cpu 1 \
   --min-instances 0 \
-  --max-instances 2 \
+  --max-instances 1 \
   --concurrency 20 \
   --timeout 120 \
-  --set-env-vars "DEMO_MODE=false,AUTH_MODE=required,SANDBOX_BACKEND=docker,DEFAULT_LLM_PROVIDER=gemini" \
-  --set-secrets "GEMINI_API_KEY=boardops-gemini-api-key:latest,JWT_SECRET=boardops-jwt-secret:latest,SECRET_ENCRYPTION_KEY=boardops-secret-enc-key:latest,MCP_APPROVAL_SECRET=boardops-mcp-approval-secret:latest" \
+  --set-env-vars "DEMO_MODE=false,AUTH_MODE=required,TRUST_MANAGED_PROXY=true,SANDBOX_BACKEND=ast,WORKSPACE_SANDBOX_DIR=/tmp/boardops_workspaces,DEFAULT_LLM_PROVIDER=gemini,BOOTSTRAP_ADMIN_USERNAME=admin" \
+  --set-secrets "GEMINI_API_KEY=boardops-gemini-api-key:latest,JWT_SECRET=boardops-jwt-secret:latest,SECRET_ENCRYPTION_KEY=boardops-secret-enc-key:latest,MCP_APPROVAL_SECRET=boardops-mcp-approval-secret:latest,BOOTSTRAP_ADMIN_PASSWORD=boardops-bootstrap-admin-password:latest" \
   --quiet

@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from boardops.config import Settings, get_settings
 from boardops.llm.client import ProviderName, extract_interaction_text
+from boardops.ops.guardrails import redact_sensitive_info
 
 MULTIMODAL_SYSTEM_PROMPT = """你是资深硬件与嵌入式系统工程师（擅长 FPGA、锁相环 PLL、SPI/I2C 时序、电源上电时序与示波器波形分析）。
 请仔细观察提供的硬件图表（芯片框图、时序图、寄存器位图、原理图或示波器波形截图），严格依据图像中可见内容作答：
@@ -116,6 +117,22 @@ def load_preset_png_bytes(
     return render_pdf_page_png_bytes(cfg.datasheets_dir / preset.pdf_file, preset.page, dpi=dpi)
 
 
+def validate_image_magic_bytes(data: bytes, mime_type: str) -> bool:
+    """校验图片字节魔数与声明的 MIME 类型匹配（阻断伪造 SVG/HTML/脚本载荷）。"""
+    if len(data) < 12:
+        return False
+    mt = (mime_type or "").split(";", 1)[0].strip().lower()
+    if mt == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mt in ("image/jpeg", "image/jpg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if mt == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if mt == "image/webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
+
+
 class MultimodalHardwareAnalyzer:
     """多模态硬件图表/波形分析器（同时支持 Gemini Interactions API 与本地 Ollama 视觉模型）。"""
 
@@ -132,58 +149,85 @@ class MultimodalHardwareAnalyzer:
         model: str | None = None,
         source_label: str = "uploaded_image",
     ) -> MultimodalAnalysisResult:
-        """分析硬件图表或示波器截图，输出结构化中文解读。"""
-        active_provider: ProviderName = provider or (
-            "gemini" if self.settings.gemini_api_key else "local"
-        )
+        """分析硬件图表或示波器截图，输出结构化中文解读（强制 10 MiB 上限、魔数校验并严守本地数据驻留策略）。"""
+        if len(image_bytes) > 10 * 1024 * 1024:
+            raise ValueError("上传图片大小超过 10 MiB 安全上限，已拒绝解析。")
+        validate_image_magic_bytes(image_bytes, mime_type)
+        if provider is not None:
+            active_provider: ProviderName = provider
+        elif self.settings.gemini_api_key and (
+            self.settings.demo_mode
+            or self.settings.default_llm_provider == "gemini"
+            or self.settings.allow_cloud_fallback_for_confidential
+        ):
+            active_provider = "gemini"
+        else:
+            active_provider = "local"
         b64_data = base64.b64encode(image_bytes).decode("ascii")
         t0 = time.perf_counter()
 
         if active_provider == "gemini":
+            if not (
+                self.settings.demo_mode
+                or self.settings.default_llm_provider == "gemini"
+                or self.settings.allow_cloud_fallback_for_confidential
+            ):
+                raise ValueError(
+                    "当前环境启用了本地数据驻留策略（allow_cloud_fallback_for_confidential=false），"
+                    "禁止将图像发送至云端 Gemini API，请改用本地视觉模型。"
+                )
             if not self.settings.gemini_api_key:
                 raise ValueError(
                     "未配置 GEMINI_API_KEY。请在 .env 中填入 Google AI Studio Key，"
                     "或将 provider 切换为 'local' 使用本机 Ollama 视觉模型（如 llava）。"
                 )
+            safe_question, redacted_tags = redact_sensitive_info(question)
             active_model = model or self.settings.gemini_model
+            timeout_ms = max(5_000, int(self.settings.llm_timeout_sec * 1000))
             client = genai.Client(
                 api_key=self.settings.gemini_api_key,
-                http_options={"timeout": 90_000},
+                http_options={"timeout": timeout_ms},
             )
             gen_cfg: dict[str, object] = {"temperature": 0.1, "max_output_tokens": 4096}
             if active_model.startswith("gemini-4"):
                 # 实测高密度时序图在 low 档偶发空输出，medium 档可稳定提取 ns 级建立/保持时间与相噪约束
                 gen_cfg["thinking_level"] = "medium"
             interaction = None
-            for attempt in range(3):
-                try:
-                    interaction = client.interactions.create(
-                        model=active_model,
-                        system_instruction=MULTIMODAL_SYSTEM_PROMPT,
-                        input=[
-                            {"type": "image", "data": b64_data, "mime_type": mime_type},
-                            {"type": "text", "text": question},
-                        ],
-                        store=False,
-                        generation_config=gen_cfg,
-                    )
-                    break
-                except _interactions_errors.APIStatusError as exc:
-                    if getattr(exc, "status_code", 0) in (429, 503) and attempt < 2:
-                        time.sleep(3.0 * (attempt + 1))
-                        continue
-                    raise
+            try:
+                for attempt in range(3):
+                    try:
+                        interaction = client.interactions.create(
+                            model=active_model,
+                            system_instruction=MULTIMODAL_SYSTEM_PROMPT,
+                            input=[
+                                {"type": "image", "data": b64_data, "mime_type": mime_type},
+                                {"type": "text", "text": safe_question},
+                            ],
+                            store=False,
+                            generation_config=gen_cfg,
+                        )
+                        break
+                    except _interactions_errors.APIStatusError as exc:
+                        if getattr(exc, "status_code", 0) in (429, 503) and attempt < 2:
+                            time.sleep(3.0 * (attempt + 1))
+                            continue
+                        raise
+            finally:
+                if hasattr(client, "close"):
+                    client.close()
             assert interaction is not None
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             usage = interaction.usage
+            warnings_out = [f"外发云端前已自动脱敏敏感字段：{', '.join(redacted_tags)}"] if redacted_tags else []
             return MultimodalAnalysisResult(
                 provider="gemini",
                 model=active_model,
-                question=question,
+                question=safe_question,
                 latency_ms=elapsed_ms,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
                 analysis_markdown=extract_interaction_text(interaction),
                 source_label=source_label,
+                warnings=warnings_out,
             )
 
         # 本地私有化视觉路径：通过 Ollama OpenAI 兼容多模态接口调用 llava（本机已安装）
@@ -191,25 +235,31 @@ class MultimodalHardwareAnalyzer:
         client = OpenAI(
             base_url=self.settings.local_llm_base_url,
             api_key=self.settings.local_llm_api_key,
+            timeout=self.settings.llm_timeout_sec,
         )
-        resp = client.chat.completions.create(
-            model=active_model,
-            messages=[
-                {"role": "system", "content": MULTIMODAL_SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": question},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
-                        },
-                    ],
-                },
-            ],
-            temperature=0.1,
-            max_tokens=1024,
-        )
+        try:
+            resp = client.chat.completions.create(
+                model=active_model,
+                messages=[
+                    {"role": "system", "content": MULTIMODAL_SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": question},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                            },
+                        ],
+                    },
+                ],
+                temperature=0.1,
+                max_tokens=1024,
+                timeout=self.settings.llm_timeout_sec,
+            )
+        finally:
+            if hasattr(client, "close"):
+                client.close()
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         usage = resp.usage
         return MultimodalAnalysisResult(

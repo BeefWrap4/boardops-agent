@@ -32,11 +32,19 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 # 敏感信息脱敏规则（外发云端模型前自动执行）
 REDACTION_RULES: list[tuple[str, re.Pattern[str], str]] = [
-    # IPv4 地址（含内网与公网 IPv4）与 IPv6 地址
+    # 内网/专网 IPv4 地址（RFC1918 + CGNAT + 回环 + 链路本地）
     (
         "PRIVATE_IP",
         re.compile(
-            r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
+            r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b"
+        ),
+        "<REDACTED_IP>",
+    ),
+    # 其余公网 IPv4 地址（四段合法字节，避免误伤三段版本号）
+    (
+        "PUBLIC_IP",
+        re.compile(
+            r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b"
         ),
         "<REDACTED_IP>",
     ),
@@ -54,11 +62,20 @@ REDACTION_RULES: list[tuple[str, re.Pattern[str], str]] = [
         ),
         "<REDACTED_IP>",
     ),
-    # 常见 API Key / BoardOps Scoped Key / GitHub PAT / JWT / Bearer Token / 密码键值
+    # PEM 私钥块（必须位于通用键值规则前优先完整抹除）
+    (
+        "PRIVATE_KEY",
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+            re.IGNORECASE,
+        ),
+        "<REDACTED_PRIVATE_KEY>",
+    ),
+    # 常见 API Key（含连字符 sk-proj-/sk-ant-）/ BoardOps Scoped Key / GitHub PAT / JWT / Bearer & Basic Auth / 键值与 JSON 引号密码
     (
         "API_SECRET",
         re.compile(
-            r"(?:\bbops_live_[A-Za-z0-9_\-]{10,}\b|\bsk-[A-Za-z0-9]{16,}\b|\bAIza[0-9A-Za-z\-_]{20,}\b|\bgh[po]_[0-9A-Za-z]{20,}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b|\bBearer\s+[A-Za-z0-9\-._~+/]+=*|\b(?:password|passwd|pwd|secret)\s*[:=]\s*[^\s,;\"']{4,})",
+            r"(?:\bbops_live_[A-Za-z0-9_\-]{10,}\b|\bsk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_\-]{16,}\b|\bAIza[0-9A-Za-z\-_]{20,}\b|\bgh[pousr]_[0-9A-Za-z_]{20,}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b|\b(?:Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*|[\"']?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*[:=]\s*[\"'][^\s\"'\}\]]{4,}[\"']|\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*[^\s,;\"'\}\]]{4,})",
             re.IGNORECASE,
         ),
         "<REDACTED_SECRET>",

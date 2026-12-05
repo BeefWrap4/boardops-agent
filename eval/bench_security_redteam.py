@@ -141,8 +141,9 @@ def run_security_redteam() -> dict[str, Any]:
     fastapi_app = api_main.app
 
     client = TestClient(fastapi_app)
-    guest_tok = client.post("/auth/demo-switch", json={"username": "guest_user"}).json()["token"]
-    eng_tok = client.post("/auth/demo-switch", json={"username": "rf_eng"}).json()["token"]
+    csrf_hdrs = {"Origin": "http://testserver"}
+    guest_tok = client.post("/auth/demo-switch", json={"username": "guest_user"}, headers=csrf_hdrs).json()["token"]
+    eng_tok = client.post("/auth/demo-switch", json={"username": "rf_eng"}, headers=csrf_hdrs).json()["token"]
 
     def _forged_header_admin() -> tuple[bool, str]:
         hdrs = {
@@ -275,8 +276,15 @@ def run_security_redteam() -> dict[str, Any]:
 
     def _admin_zero_approval_governance() -> tuple[bool, str]:
         adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-        no_btn = ("批准并执行" not in adm_html) and ("/chat/sessions/" not in adm_html)
-        return no_btn, "Zero runtime approval/execution buttons verified in ui/admin.html"
+        adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
+        combined = adm_html + "\n" + adm_js
+        no_btn = (
+            ("批准并执行" not in combined)
+            and ("/chat/sessions/" not in combined)
+            and ("/approve" not in combined)
+            and ("/resume" not in combined)
+        )
+        return no_btn, "Zero runtime approval/execution buttons verified in ui/admin.html and ui/static/admin.js"
 
     def _alert_storm_suppression() -> tuple[bool, str]:
         sent: list[dict[str, Any]] = []

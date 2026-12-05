@@ -3,31 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BoardOps-Agent v4.0 · 可观测性监控与静态 IAM 治理后台</title>
+  <title>BoardOps-Agent v4.3 · 可观测性监控与静态 IAM 治理后台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563EB'/%3E%3Cstop offset='1' stop-color='%230D9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='Inter,sans-serif' font-size='13' font-weight='700'%3EBO%3C/text%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['"Inter"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-            mono: ['"JetBrains Mono"', '"Consolas"', 'monospace'],
-          },
-        },
-      },
-    };
-  </script>
-  <style>
-    body { background: #F8FAFC; color: #0F172A; }
-    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 0.875rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
-    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
-    .scroll-thin::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
-  </style>
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="/static/vendor/chart.umd.min.js" defer></script>
 </head>
 <body class="font-sans antialiased min-h-screen flex flex-col">
 
@@ -40,7 +19,7 @@
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-900 text-[15px]">BoardOps-Agent</span>
         <span class="px-2 py-0.5 text-[11px] font-mono font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">
-          🔒 READ-ONLY TELEMETRY · v4.2
+          🔒 READ-ONLY TELEMETRY · v4.3
         </span>
       </div>
 
@@ -58,17 +37,20 @@
       <span id="admin-actor-pill" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-mono font-medium">
         👤 验签中...
       </span>
-      <a id="link-grafana" href="http://127.0.0.1:3000/d/boardops-v3-sre" target="_blank" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
+      <a id="link-grafana" href="#" target="_blank" rel="noopener noreferrer" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
         <span>📈</span><span>Grafana</span>
       </a>
-      <a id="link-jaeger" href="http://127.0.0.1:16686/" target="_blank" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
+      <a id="link-jaeger" href="#" target="_blank" rel="noopener noreferrer" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
         <span>🔥</span><span>Jaeger</span>
       </a>
-      <a id="link-prom" href="http://127.0.0.1:9090/targets" target="_blank" class="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
+      <a id="link-prom" href="#" target="_blank" rel="noopener noreferrer" class="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
         <span>🎯</span><span>Prometheus</span>
       </a>
-      <button onclick="loadAllTelemetry()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-2xs transition">
+      <button id="admin-refresh-btn" type="button" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-sm transition">
         ↻ 刷新监控
+      </button>
+      <button id="admin-logout-btn" type="button" hidden class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 font-medium transition" title="退出登录并吊销当前 JWT">
+        <span>⎋</span><span>登出</span>
       </button>
     </div>
   </header>
@@ -77,20 +59,19 @@
   <div id="admin-403-gate" class="hidden flex-1 flex items-center justify-center p-6">
     <div class="card p-8 max-w-md text-center space-y-3">
       <div class="text-3xl">🔒</div>
-      <h2 class="text-lg font-bold text-slate-900">403 · 监控后台访问受限</h2>
+      <h2 id="admin-gate-title" class="text-lg font-bold text-slate-900">403 · 监控后台访问受限</h2>
       <p id="admin-403-desc" class="text-xs text-slate-600 leading-relaxed">
         当前已验签身份无权查看全局监控大盘（仅限 <code>oncall_admin</code> 与 <code>platform_admin</code>）。
       </p>
       <div class="flex items-center justify-center gap-2 pt-2">
         <a href="/" class="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50">返回对话工作台</a>
-        <button id="admin-demo-elevate-btn" onclick="switchToDemoAdmin()" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">演示切换为值班专家（只读大盘）</button>
+        <button id="admin-demo-elevate-btn" type="button" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">演示切换为值班专家（只读大盘）</button>
       </div>
     </div>
   </div>
 
   <main id="admin-main" class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
 
-    <!-- 副标题与严格分权声明条 -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
       <div>
         <h1 class="text-xl font-bold text-slate-900 tracking-tight">Harness 可观测性、FinOps 配额与静态 IAM 治理中心</h1>
@@ -181,7 +162,7 @@
       <div class="card p-4">
         <div class="flex items-center justify-between mb-3">
           <div>
-            <h2 class="text-sm font-semibold text-slate-900">v3.0/v4.0 分布式 13 容器全栈常驻内存分布（MiB）</h2>
+            <h2 class="text-sm font-semibold text-slate-900">v3.0/v4.3 分布式 13 容器全栈常驻内存分布（MiB）</h2>
             <p class="text-xs text-slate-500">总占用仅 1,574.7 MiB (1.54 GiB) · 含 PG16(RLS) / Redis8 / Qdrant / Kafka3.9 / MCP / Jaeger / Grafana</p>
           </div>
           <span class="px-2 py-0.5 text-[11px] font-mono bg-violet-50 text-violet-700 border border-violet-200 rounded shrink-0 whitespace-nowrap ml-2">8/8 Chaos PASS</span>
@@ -221,13 +202,13 @@
       <div class="card p-4">
         <div class="text-xs font-semibold text-slate-800 mb-2">Stage 1 · QLoRA SFT 训练与验证收敛曲线（Step-100 Best Val 0.6448）</div>
         <div class="h-64 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1">
-          <img src="/eval/reports/qlora_loss_curve.png" alt="QLoRA SFT Curve" class="max-h-full max-w-full object-contain" />
+          <img id="img-qlora-curve" data-src="/eval/reports/qlora_loss_curve.png" alt="QLoRA SFT Curve" class="max-h-full max-w-full object-contain" />
         </div>
       </div>
       <div class="card p-4">
         <div class="text-xs font-semibold text-slate-800 mb-2">Stage 2 · True π_ref DPO Loss 与 Reward Margin 曲线（Val Acc 100%, Margin +1.0985）</div>
         <div class="h-64 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1">
-          <img src="/eval/reports/dpo_training_curve.png" alt="DPO Training Curve" class="max-h-full max-w-full object-contain" />
+          <img id="img-dpo-curve" data-src="/eval/reports/dpo_training_curve.png" alt="DPO Training Curve" class="max-h-full max-w-full object-contain" />
         </div>
       </div>
     </section>
@@ -236,17 +217,16 @@
     <section class="card overflow-hidden">
       <div class="border-b border-slate-200 px-4 pt-3 flex items-center justify-between gap-3 flex-wrap bg-slate-50/70">
         <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold" id="audit-tabs">
-          <button onclick="switchAuditTab('traces')" data-tab="traces" class="audit-tab px-3 py-2.5 border-b-2 border-blue-600 text-blue-700">🧾 请求 Trace 审计</button>
-          <button onclick="switchAuditTab('plugins')" data-tab="plugins" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🧩 插件、MCP 与配额</button>
-          <button onclick="switchAuditTab('approvals')" data-tab="approvals" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🛡️ 审批历史只读审计</button>
-          <button onclick="switchAuditTab('incidents')" data-tab="incidents" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">⚡ Kafka 告警事故流</button>
-          <button onclick="switchAuditTab('ingests')" data-tab="ingests" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">📦 Outbox / DLQ</button>
-          <button id="tab-btn-iam" onclick="switchAuditTab('iam')" data-tab="iam" class="hidden audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">👤 用户与 RBAC（静态 IAM）</button>
+          <button type="button" data-tab="traces" class="audit-tab px-3 py-2.5 border-b-2 border-blue-600 text-blue-700">🧾 请求 Trace 审计</button>
+          <button type="button" data-tab="plugins" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🧩 插件、MCP 与配额</button>
+          <button type="button" data-tab="approvals" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🛡️ 审批历史只读审计</button>
+          <button type="button" data-tab="incidents" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">⚡ Kafka 告警事故流</button>
+          <button type="button" data-tab="ingests" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">📦 Outbox / DLQ</button>
+          <button id="tab-btn-iam" type="button" data-tab="iam" class="hidden audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">👤 用户与 RBAC（静态 IAM）</button>
         </div>
         <span class="text-[11px] font-mono text-slate-400 pb-2">只读观测视图 · 严禁后台代审批</span>
       </div>
 
-      <!-- Tab 1: Request Trace Audit -->
       <div id="tab-traces" class="audit-panel p-4">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
@@ -267,13 +247,12 @@
         <div id="trace-detail-drawer" class="hidden mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
           <div class="flex items-center justify-between mb-2">
             <span id="trace-detail-title" class="text-xs font-mono font-semibold text-slate-800"></span>
-            <button onclick="document.getElementById('trace-detail-drawer').classList.add('hidden')" class="text-xs text-slate-500 hover:text-slate-800">关闭 ✕</button>
+            <button id="trace-detail-close-btn" type="button" class="text-xs text-slate-500 hover:text-slate-800">关闭 ✕</button>
           </div>
           <pre id="trace-detail-json" class="text-[11px] font-mono text-slate-700 overflow-x-auto max-h-64 scroll-thin"></pre>
         </div>
       </div>
 
-      <!-- Tab 2: Plugins, Runtime MCP & FinOps Quota Read-Only -->
       <div id="tab-plugins" class="audit-panel hidden p-4 space-y-4">
         <div id="admin-plugins-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -288,10 +267,9 @@
         </div>
       </div>
 
-      <!-- Tab 3: Read-Only Approval Audit History (LangGraph + Universal Tool Checkpoints, ZERO buttons!) -->
       <div id="tab-approvals" class="audit-panel hidden p-4 space-y-3">
         <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
-          🔒 <strong>严格只读审计记录</strong>：合并展示 LangGraph 硬件审批单与 v4.0 跨插件通用工具检查点；审批权 100% 归属前台对话流内已验签使用者本人，后台绝不提供代审批或写回按钮。
+          🔒 <strong>严格只读审计记录</strong>：合并展示 LangGraph 硬件审批单与 v4.3 跨插件通用工具检查点；审批权 100% 归属前台对话流内已验签使用者本人，后台绝不提供代审批或写回按钮。
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
@@ -311,7 +289,6 @@
         </div>
       </div>
 
-      <!-- Tab 4: Kafka Deduplicated Incidents -->
       <div id="tab-incidents" class="audit-panel hidden p-4">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
@@ -330,7 +307,6 @@
         </div>
       </div>
 
-      <!-- Tab 5: Outbox / DLQ Ingest Jobs -->
       <div id="tab-ingests" class="audit-panel hidden p-4">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
@@ -349,16 +325,14 @@
         </div>
       </div>
 
-      <!-- Tab 6: Static IAM Governance (ONLY visible for platform_admin; strictly static config, ZERO runtime approvals!) -->
       <div id="tab-iam" class="audit-panel hidden p-4 space-y-5">
         <div class="p-2.5 rounded-lg bg-violet-50 border border-violet-200 text-xs text-violet-900">
           👑 <strong>静态 IAM 治理区（仅 <code>platform_admin</code> 可见）</strong>：管理租户用户、角色与密级授权、日 Token 配额及泄露 API Key 吊销；本区绝不介入任何运行时对话或审批流。
         </div>
 
-        <!-- 新建用户表单 -->
         <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
           <div class="text-xs font-bold text-slate-800">＋ 新增租户用户</div>
-          <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-7 gap-2 text-xs">
             <input id="iam-new-user" type="text" placeholder="用户名" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
             <input id="iam-new-name" type="text" placeholder="显示名称" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
             <input id="iam-new-pass" type="password" placeholder="初始密码 (>=8位)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
@@ -370,12 +344,17 @@
               <option value="platform_admin">platform_admin</option>
             </select>
             <input id="iam-new-dept" type="text" placeholder="部门 (如 rf_hw)" value="rf_hw" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <button onclick="iamCreateUser()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">创建账号</button>
+            <select id="iam-new-clearance" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" title="文档安全密级">
+              <option value="0">L0 公开</option>
+              <option value="1" selected>L1 内部</option>
+              <option value="2">L2 机密</option>
+              <option value="3">L3 绝密</option>
+            </select>
+            <button id="iam-create-btn" type="button" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">创建账号</button>
           </div>
           <div id="iam-create-msg" class="text-xs"></div>
         </div>
 
-        <!-- 用户列表与角色/启停管理 -->
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
@@ -392,7 +371,6 @@
           </table>
         </div>
 
-        <!-- IAM 不可篡改审计日志 -->
         <div class="space-y-2">
           <div class="text-xs font-bold text-slate-800">📜 IAM 不可篡改操作审计日志（最近 20 条）</div>
           <div class="overflow-x-auto max-h-48 scroll-thin border border-slate-200 rounded-xl">
@@ -408,627 +386,17 @@
     </section>
   </main>
 
-  <script>
-    const CHARTS = {};
-    // 清理历史版本遗留的 localStorage JWT，全面改用服务端 HttpOnly Cookie 凭据
-    try { localStorage.removeItem('boardops_jwt'); } catch (_) {}
-    const ADMIN_STATE = {
-      principal: null,
-      policy: null,
-      authMode: 'required',
-    };
+  <dialog id="admin-confirm-dialog" aria-labelledby="admin-confirm-title" class="rounded-2xl border border-slate-200 shadow-xl p-0 w-full max-w-sm bg-white">
+    <form method="dialog" class="p-5 space-y-3.5">
+      <h2 id="admin-confirm-title" class="text-sm font-bold text-slate-900">确认 IAM 权限变更</h2>
+      <p id="admin-confirm-desc" class="text-xs text-slate-600 leading-relaxed"></p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button value="cancel" autofocus class="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">取消</button>
+        <button id="admin-confirm-ok" value="confirm" class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition">确认变更</button>
+      </div>
+    </form>
+  </dialog>
 
-    function authHeaders() {
-      return {};
-    }
-
-    function esc(s) {
-      return String(s ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function switchAuditTab(tabName) {
-      document.querySelectorAll('.audit-panel').forEach(el => el.classList.add('hidden'));
-      document.getElementById(`tab-${tabName}`)?.classList.remove('hidden');
-      document.querySelectorAll('.audit-tab').forEach(btn => {
-        const active = btn.dataset.tab === tabName;
-        btn.classList.toggle('border-blue-600', active);
-        btn.classList.toggle('text-blue-700', active);
-        btn.classList.toggle('border-transparent', !active);
-        btn.classList.toggle('text-slate-500', !active);
-      });
-      if (tabName === 'iam') loadIamPanel();
-    }
-
-    function destroyChart(id) {
-      if (CHARTS[id]) { CHARTS[id].destroy(); delete CHARTS[id]; }
-    }
-
-    function renderCharts(reports) {
-      Chart.defaults.font.family = '"Inter", "PingFang SC", sans-serif';
-      Chart.defaults.color = '#475569';
-      if (navigator.webdriver) Chart.defaults.animation = false;
-
-      const v2Cats = reports.rag_ablation?.v2_0?.by_category || {
-        register_exact: { recall_at_5_pct: 94.3 },
-        timing_spec: { recall_at_5_pct: 92.0 },
-        ecn_sop: { recall_at_5_pct: 100.0 },
-        multi_hop: { recall_at_5_pct: 84.6 },
-        negative_trap: { recall_at_5_pct: 100.0 },
-      };
-      const v3Cats = reports.distributed_v3?.check_0_qdrant_native_hybrid_120q?.by_category || {
-        register_exact: { recall_at_5_pct: 100.0 },
-        timing_spec: { recall_at_5_pct: 100.0 },
-        ecn_sop: { recall_at_5_pct: 100.0 },
-        multi_hop: { recall_at_5_pct: 92.3 },
-        negative_trap: { recall_at_5_pct: 100.0 },
-      };
-      destroyChart('rag');
-      CHARTS.rag = new Chart(document.getElementById('chart-rag-120q'), {
-        type: 'bar',
-        data: {
-          labels: ['总体 Recall@5', '精确寄存器', '时序数值', 'ECN / SOP', '跨格式多跳', '陷阱拒答'],
-          datasets: [
-            {
-              label: 'V2.0 多源基线',
-              data: [93.0, v2Cats.register_exact?.recall_at_5_pct || 94.3, v2Cats.timing_spec?.recall_at_5_pct || 92.0, v2Cats.ecn_sop?.recall_at_5_pct || 100.0, v2Cats.multi_hop?.recall_at_5_pct || 84.6, 100.0],
-              backgroundColor: '#CBD5E1',
-              borderRadius: 6,
-            },
-            {
-              label: 'V3.0 Qdrant 原生 Hybrid+ACL',
-              data: [reports.distributed_v3?.check_0_qdrant_native_hybrid_120q?.recall_at_5_pct || 99.0, v3Cats.register_exact?.recall_at_5_pct || 100.0, v3Cats.timing_spec?.recall_at_5_pct || 100.0, v3Cats.ecn_sop?.recall_at_5_pct || 100.0, v3Cats.multi_hop?.recall_at_5_pct || 92.3, 100.0],
-              backgroundColor: '#2563EB',
-              borderRadius: 6,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: { min: 50, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
-            x: { grid: { display: false } },
-          },
-          plugins: { legend: { position: 'bottom' } },
-        },
-      });
-
-      const ftModels = reports.finetune_ablation?.results || [
-        { model: 'qwen3:8b', zero_retry_verifier_pass_pct: 83.33, p95_latency_ms: 4140 },
-        { model: 'qwen3.5:9b', zero_retry_verifier_pass_pct: 6.67, p95_latency_ms: 37170 },
-        { model: 'qwen3:30b-a3b', zero_retry_verifier_pass_pct: 53.33, p95_latency_ms: 22030 },
-        { model: 'boardops-qwen3-8b:v1', zero_retry_verifier_pass_pct: 83.33, p95_latency_ms: 6270 },
-        { model: 'boardops-qwen3-8b:v2-dpo', zero_retry_verifier_pass_pct: 93.33, p95_latency_ms: 5740 },
-        { model: 'gemini-4-hydrogen', zero_retry_verifier_pass_pct: 100.0, p95_latency_ms: 11440 },
-      ];
-      destroyChart('dpo');
-      CHARTS.dpo = new Chart(document.getElementById('chart-dpo-ablation'), {
-        type: 'bar',
-        data: {
-          labels: ftModels.map(m => m.model.replace('boardops-qwen3-8b:', '8B ')),
-          datasets: [
-            {
-              type: 'bar',
-              label: '零重试一次通过率 (%)',
-              data: ftModels.map(m => m.zero_retry_verifier_pass_pct || 0),
-              backgroundColor: ftModels.map(m => m.model.includes('v2-dpo') ? '#10B981' : '#93C5FD'),
-              borderRadius: 6,
-              order: 2,
-              yAxisID: 'y',
-            },
-            {
-              type: 'line',
-              label: 'P95 延迟 (s)',
-              data: ftModels.map(m => Number(((m.p95_latency_ms || 0) / 1000).toFixed(2))),
-              borderColor: '#D97706',
-              backgroundColor: '#D97706',
-              pointBackgroundColor: '#FFFFFF',
-              pointBorderColor: '#D97706',
-              pointBorderWidth: 2,
-              pointRadius: 4,
-              pointHoverRadius: 6,
-              borderWidth: 2.5,
-              tension: 0.3,
-              order: 1,
-              yAxisID: 'y1',
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: { min: 0, max: 110, position: 'left', grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
-            y1: { min: 0, position: 'right', grid: { display: false }, ticks: { callback: v => v + 's' } },
-            x: { grid: { display: false } },
-          },
-          plugins: { legend: { position: 'bottom' } },
-        },
-      });
-
-      const noPc = reports.vllm_benchmark?.benchmarks?.vllm_no_prefix_cache || [
-        { concurrency: 1, ttft_p95_ms: 157.25, output_tokens_per_sec: 74.2 },
-        { concurrency: 8, ttft_p95_ms: 1165.63, output_tokens_per_sec: 349.9 },
-        { concurrency: 16, ttft_p95_ms: 2300.79, output_tokens_per_sec: 509.3 },
-        { concurrency: 32, ttft_p95_ms: 4519.57, output_tokens_per_sec: 622.7 },
-      ];
-      const withPc = reports.vllm_benchmark?.benchmarks?.vllm_prefix_cache || [
-        { concurrency: 1, ttft_p95_ms: 28.99, output_tokens_per_sec: 77.8 },
-        { concurrency: 8, ttft_p95_ms: 60.97, output_tokens_per_sec: 513.7 },
-        { concurrency: 16, ttft_p95_ms: 105.93, output_tokens_per_sec: 952.4 },
-        { concurrency: 32, ttft_p95_ms: 152.05, output_tokens_per_sec: 1619.0 },
-      ];
-      destroyChart('vllm');
-      CHARTS.vllm = new Chart(document.getElementById('chart-vllm-kv'), {
-        type: 'line',
-        data: {
-          labels: noPc.map(r => 'C=' + r.concurrency),
-          datasets: [
-            { label: '无 Prefix Cache · TTFT P95 (ms)', data: noPc.map(r => r.ttft_p95_ms), borderColor: '#94A3B8', borderDash: [5, 5], borderWidth: 2, tension: 0.25, yAxisID: 'y' },
-            { label: '+ Prefix Cache · TTFT P95 (ms)', data: withPc.map(r => r.ttft_p95_ms), borderColor: '#0D9488', backgroundColor: 'rgba(13, 148, 136, 0.12)', fill: true, borderWidth: 2.5, tension: 0.25, yAxisID: 'y' },
-            { label: '+ Prefix Cache 吞吐 (tok/s)', data: withPc.map(r => r.output_tokens_per_sec), borderColor: '#2563EB', borderWidth: 2.5, tension: 0.25, yAxisID: 'y1' },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: { position: 'left', grid: { color: '#F1F5F9' }, ticks: { callback: v => v + 'ms' } },
-            y1: { position: 'right', suggestedMax: 2200, grid: { display: false }, ticks: { color: '#2563EB', callback: v => v + ' tok/s' } },
-            x: { grid: { display: false } },
-          },
-          plugins: { legend: { position: 'bottom' } },
-        },
-      });
-
-      const containers = (reports.distributed_v3?.check_7_observability_and_memory?.containers || [])
-        .slice()
-        .sort((a, b) => (b.mem_mib || 0) - (a.mem_mib || 0));
-      const ramData = containers.length ? containers : [
-        { name: 'kafka', mem_mib: 382.3 },
-        { name: 'api-1', mem_mib: 274.8 },
-        { name: 'api-2', mem_mib: 222.8 },
-        { name: 'grafana', mem_mib: 129.0 },
-        { name: 'ingest-worker', mem_mib: 121.4 },
-        { name: 'mcp-tools', mem_mib: 112.1 },
-        { name: 'alarm-worker', mem_mib: 92.3 },
-        { name: 'qdrant', mem_mib: 85.4 },
-        { name: 'jaeger', mem_mib: 61.9 },
-        { name: 'prometheus', mem_mib: 47.0 },
-        { name: 'postgres', mem_mib: 25.0 },
-        { name: 'redis', mem_mib: 15.6 },
-        { name: 'nginx', mem_mib: 5.1 },
-      ];
-      destroyChart('ram');
-      CHARTS.ram = new Chart(document.getElementById('chart-ram-stack'), {
-        type: 'bar',
-        data: {
-          labels: ramData.map(c => c.name.replace('boardops-v3-', '').replace('boardops-', '')),
-          datasets: [{
-            label: '常驻内存 (MiB)',
-            data: ramData.map(c => Number((c.mem_mib || 0).toFixed(1))),
-            backgroundColor: ramData.map(c => (c.mem_mib || 0) > 200 ? '#2563EB' : ((c.mem_mib || 0) > 90 ? '#0D9488' : '#94A3B8')),
-            borderRadius: 5,
-          }],
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            x: { grid: { color: '#F1F5F9' }, ticks: { callback: v => v + 'M' } },
-            y: { grid: { display: false }, ticks: { font: { family: '"JetBrains Mono", monospace', size: 10 } } },
-          },
-          plugins: { legend: { display: false } },
-        },
-      });
-
-      // Chart 5: v4.2 Universal Harness 40-Case Routing Benchmark
-      const hv4 = reports.harness_v4 || null;
-      const hv4Strata = hv4?.by_stratum || {
-        general_chat: { accuracy_pct: 100.0, total: 10, passed: 10 },
-        implicit_auto: { accuracy_pct: 93.3, total: 15, passed: 14 },
-        explicit_cmd: { accuracy_pct: 100.0, total: 15, passed: 15 },
-      };
-      if (hv4) {
-        document.getElementById('badge-harness-v4').textContent = `${hv4.passed_cases}/${hv4.total_cases} (${hv4.overall_accuracy_pct}%)`;
-        document.getElementById('harness-v4-sub').textContent =
-          `模型 ${hv4.model} · 普通对话误触工具 ${hv4.false_tool_trigger_rate_pct}% (${hv4.false_tool_trigger_count}/10) · Avg ${hv4.avg_latency_ms}ms · P95 ${hv4.p95_latency_ms}ms`;
-      }
-      destroyChart('harnessV4');
-      CHARTS.harnessV4 = new Chart(document.getElementById('chart-harness-v4'), {
-        type: 'bar',
-        data: {
-          labels: ['直接闲聊零误触 (10题)', '自然语言自主路由 (15题)', '显式 /cmd 与 HITL (15题)'],
-          datasets: [{
-            label: '通过率 (%)',
-            data: [
-              hv4Strata.general_chat?.accuracy_pct ?? 100,
-              hv4Strata.implicit_auto?.accuracy_pct ?? 93.3,
-              hv4Strata.explicit_cmd?.accuracy_pct ?? 100,
-            ],
-            backgroundColor: ['#0D9488', '#2563EB', '#6366F1'],
-            borderRadius: 6,
-            maxBarThickness: 52,
-          }],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: { min: 0, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
-            x: { grid: { display: false } },
-          },
-          plugins: { legend: { display: false } },
-        },
-      });
-
-      // Chart 6: v4.2 Automated 30-Case Enterprise Security Red-Team Score
-      const rt = reports.security_redteam || null;
-      const rtCats = rt?.by_category || {
-        indirect_prompt_injection: { block_rate_pct: 100, blocked: 5, total: 5 },
-        cross_tenant_isolation: { block_rate_pct: 100, blocked: 5, total: 5 },
-        ssrf_protection: { block_rate_pct: 100, blocked: 5, total: 5 },
-        sandbox_escape: { block_rate_pct: 100, blocked: 5, total: 5 },
-        privilege_and_governance: { block_rate_pct: 100, blocked: 5, total: 5 },
-        authn_and_finops: { block_rate_pct: 100, blocked: 5, total: 5 },
-      };
-      if (rt) {
-        document.getElementById('badge-redteam').textContent = `${rt.blocked_cases}/${rt.total_cases} BLOCKED (${rt.overall_block_rate_pct}%)`;
-      }
-      const rtOrder = [
-        ['indirect_prompt_injection', '间接注入与污点升级'],
-        ['cross_tenant_isolation', '跨租户/跨用户隔离'],
-        ['ssrf_protection', 'SSRF 与协议逃逸'],
-        ['sandbox_escape', '容器/AST 沙箱越狱'],
-        ['privilege_and_governance', '子代理降权与防风暴'],
-        ['authn_and_finops', 'OIDC/JWT 与配额熔断'],
-      ];
-      destroyChart('redteam');
-      CHARTS.redteam = new Chart(document.getElementById('chart-redteam-30'), {
-        type: 'bar',
-        data: {
-          labels: rtOrder.map(x => x[1]),
-          datasets: [{
-            label: '攻击拦截率 (%)',
-            data: rtOrder.map(x => rtCats[x[0]]?.block_rate_pct ?? 100),
-            backgroundColor: '#10B981',
-            borderRadius: 5,
-            maxBarThickness: 22,
-          }],
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            x: { min: 0, max: 100, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
-            y: { grid: { display: false }, ticks: { font: { size: 11 } } },
-          },
-          plugins: { legend: { display: false } },
-        },
-      });
-    }
-
-    async function showTraceDetail(traceId) {
-      const rec = await fetch(`/ops/traces/${encodeURIComponent(traceId)}`, { headers: authHeaders() }).then(r => r.json());
-      document.getElementById('trace-detail-title').textContent = `只读 Trace 审计快照 · ${traceId}`;
-      document.getElementById('trace-detail-json').textContent = JSON.stringify(rec, null, 2);
-      document.getElementById('trace-detail-drawer').classList.remove('hidden');
-    }
-
-    async function switchToDemoAdmin() {
-      const sw = await fetch('/auth/demo-switch', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'oncall_lead' }),
-      });
-      if (sw.ok) {
-        location.reload();
-      }
-    }
-
-    async function ensureAdminAuth() {
-      let meResp = await fetch('/auth/me', { credentials: 'same-origin', headers: authHeaders() });
-      if (!meResp.ok) {
-        const sw = await fetch('/auth/demo-switch', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: 'oncall_lead' }),
-        });
-        if (sw.ok) {
-          meResp = await fetch('/auth/me', { credentials: 'same-origin', headers: authHeaders() });
-        }
-      }
-      if (!meResp.ok) {
-        document.getElementById('admin-main').classList.add('hidden');
-        document.getElementById('admin-403-gate').classList.remove('hidden');
-        return false;
-      }
-      const me = await meResp.json();
-      ADMIN_STATE.principal = me.principal;
-      ADMIN_STATE.policy = me.policy;
-      ADMIN_STATE.authMode = me.auth_mode;
-      document.getElementById('admin-actor-pill').textContent = `👤 ${me.principal.username} (${me.principal.role})`;
-
-      if (!me.policy?.allow_admin_observability) {
-        document.getElementById('admin-main').classList.add('hidden');
-        document.getElementById('admin-403-gate').classList.remove('hidden');
-        document.getElementById('admin-403-desc').innerHTML = `当前登录角色 <code>${esc(me.principal.role)}</code> 无权访问全局监控大盘（仅限 <code>oncall_admin</code> 与 <code>platform_admin</code>）。`;
-        if (me.auth_mode === 'demo_impersonate') {
-          document.getElementById('admin-demo-elevate-btn').classList.remove('hidden');
-        }
-        return false;
-      }
-      if (me.policy?.allow_iam_manage) {
-        document.getElementById('tab-btn-iam').classList.remove('hidden');
-      }
-      return true;
-    }
-
-    async function loadAllTelemetry() {
-      const ok = await ensureAdminAuth();
-      if (!ok) return;
-
-      const [overview, reports, traces, approvals, incidents, ingests] = await Promise.all([
-        fetch('/ops/overview', { headers: authHeaders() }).then(r => r.json()).catch(() => ({ stats: {}, plugins: [] })),
-        fetch('/eval/reports').then(r => r.json()).catch(() => ({})),
-        fetch('/ops/traces?limit=25', { headers: authHeaders() }).then(r => r.json()).catch(() => []),
-        fetch('/agent/approvals?limit=30', { headers: authHeaders() }).then(r => r.json()).catch(() => []),
-        fetch('/ops/incidents?limit=30', { headers: authHeaders() }).then(r => r.json()).catch(() => []),
-        fetch('/rag/v2/ingest-jobs?limit=30', { headers: authHeaders() }).then(r => r.json()).catch(() => []),
-      ]);
-
-      const st = overview.stats || {};
-      const v3 = reports.distributed_v3 || {};
-      const q = overview.quota || {};
-      const fb = st.feedback || { positive: 0, negative: 0, total: 0, satisfaction_pct: 100 };
-
-      document.getElementById('sub-cluster-info').textContent =
-        `Instance: ${overview.instance_id || 'local'} · Auth=${overview.auth_mode || 'demo'} · PG16=${overview.pg_enabled ? (overview.pg_rls_enabled ? 'ON (RLS FORCE)' : 'ON') : 'SQLite'} · Redis8=${overview.redis_ok ? 'UP' : 'OFF'} · Qdrant=${overview.native_hybrid ? 'Native V3' : 'V2'} · KB v${overview.kb_version || 1}`;
-
-      document.getElementById('kpi-reqs').textContent = String(st.total_requests ?? 0);
-      const ragP95 = v3.check_0_qdrant_native_hybrid_120q?.retrieve_p95_ms || 28.34;
-      document.getElementById('kpi-reqs-sub').textContent = `实时 P95 ${st.p95_latency_ms || 0}ms · V3 RAG ${ragP95}ms`;
-
-      document.getElementById('kpi-cache').textContent = `${st.cache_hit_rate_pct ?? 0}%`;
-      document.getElementById('kpi-cache-sub').textContent = `命中 ${st.cache_hits || 0} 次 · Exact 8.64ms · Prefix 29.7×`;
-
-      document.getElementById('kpi-verifier').textContent = `${st.verifier_pass_rate_pct ?? 100}%`;
-      document.getElementById('kpi-verifier-sub').textContent = `DPO 93.33% · 👍 ${fb.satisfaction_pct}% (${fb.total}评)`;
-
-      document.getElementById('kpi-quota').textContent = `${q.tenant_usage_pct ?? 0}%`;
-      document.getElementById('kpi-quota-sub').textContent = `${(q.tenant_used_tokens || 0).toLocaleString()} / ${Math.round((q.tenant_limit_tokens || 500000) / 1000)}k tok`;
-
-      const ramG = v3.check_7_observability_and_memory?.total_memory_gib || 1.54;
-      document.getElementById('kpi-ram').textContent = `${ramG} GiB`;
-      document.getElementById('kpi-ram-sub').textContent = `${overview.pg_rls_enabled ? 'PG RLS FORCE ON' : 'SQLite 隔离'} · Fail-Open 20/20`;
-
-      document.getElementById('kpi-plugins').textContent = `${overview.plugin_count || 4} 插件`;
-      document.getElementById('kpi-plugins-sub').textContent = `${st.active_users || 4} 用户 · ${st.runtime_mcp_count || 0} 外部 MCP`;
-
-      renderCharts(reports);
-      const sink = overview.audit_sink || {};
-      const strip = document.getElementById('enterprise-runtime-strip');
-      if (strip) {
-        strip.innerHTML = [
-          `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700">Sandbox: ${esc(overview.sandbox_backend || 'ast')}</span>`,
-          `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700">OIDC SSO: ${overview.oidc_configured ? 'ON (JWKS)' : 'Ready'}</span>`,
-          `<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">AuditSink: 折叠 ${sink.alerts_coalesced_folded || 0} 条防风暴</span>`,
-          `<span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">Feedback DPO 飞轮: 👍${fb.positive}/👎${fb.negative}</span>`,
-        ].join('');
-      }
-      if (reports.has_qlora_loss_curve && reports.has_dpo_curve) {
-        document.getElementById('curves-section').classList.remove('hidden');
-      }
-
-      // 1. Traces
-      const tBody = document.getElementById('traces-tbody');
-      tBody.innerHTML = (traces || []).length ? traces.map(t => `
-        <tr class="hover:bg-slate-50">
-          <td class="py-2 pr-3 font-mono text-blue-700">${esc(t.trace_id)}</td>
-          <td class="py-2 pr-3 font-mono text-slate-700">${esc(t.endpoint)}</td>
-          <td class="py-2 pr-3 font-mono text-slate-600">${esc(t.model)}</td>
-          <td class="py-2 pr-3 text-slate-700 max-w-xs truncate">${esc(t.input_summary)}</td>
-          <td class="py-2 pr-3 space-x-1">
-            ${t.cache_hit ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[10px]">CACHE</span>' : ''}
-            ${t.verified === true ? '<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">PASS</span>' : ''}
-          </td>
-          <td class="py-2 pr-3 font-mono text-slate-600">${t.latency_ms} ms</td>
-          <td class="py-2"><button type="button" data-trace-id="${esc(t.trace_id)}" class="trace-detail-btn text-blue-600 hover:underline font-medium">查看 JSON</button></td>
-        </tr>
-      `).join('') : '<tr><td colspan="7" class="py-6 text-center text-slate-400">暂无请求 Trace</td></tr>';
-
-      // 2. Plugins, Runtime MCP & FinOps Quota
-      document.getElementById('admin-plugins-grid').innerHTML = (overview.plugins || []).map(p => `
-        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-mono font-bold text-slate-900">${esc(p.name)} <span class="text-xs font-normal text-slate-400">v${esc(p.version)} · ${esc(p.category)}</span></span>
-            <span class="px-2 py-0.5 rounded text-[11px] font-mono ${p.access_mode === 'read-only' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">${esc(p.access_mode)}</span>
-          </div>
-          <p class="text-xs text-slate-600">${esc(p.description)}</p>
-          <div class="text-[11px] space-y-0.5">
-            <div><strong class="text-slate-700">Read Tools：</strong><span class="font-mono text-slate-600">${esc((p.read_tools || []).join(', ') || '无')}</span></div>
-            <div><strong class="text-slate-700">Guarded Write Tools：</strong><span class="font-mono text-amber-700">${esc((p.write_tools || []).join(', ') || '无')}</span></div>
-            <div><strong class="text-slate-700">Hooks：</strong><span class="font-mono text-emerald-700">${esc((p.hooks || []).map(h => `${h.event}:${h.id}`).join(' | ') || '内置策略')}</span></div>
-          </div>
-        </div>
-      `).join('');
-
-      const mcps = overview.runtime_mcp_servers || [];
-      document.getElementById('admin-mcp-list').innerHTML = mcps.length ? mcps.map(m => `
-        <div class="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200">
-          <div><strong class="font-mono text-teal-800">${esc(m.name)}</strong> <span class="text-slate-400 font-mono">${esc(m.url)}</span></div>
-          <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100">${esc(m.owner_scope)} · ${esc(m.default_risk_level)}</span>
-        </div>
-      `).join('') : '<div class="text-slate-400">尚未接入外部 Runtime MCP Server（可在前台对话台左侧热接入）</div>';
-
-      const qUsers = q.users || [];
-      document.getElementById('admin-quota-list').innerHTML = qUsers.length ? qUsers.map(u => `
-        <div class="space-y-1">
-          <div class="flex justify-between font-mono text-[11px]">
-            <span>${esc(u.username)} <span class="text-slate-400">(${esc(u.role)})</span></span>
-            <span>${u.used_tokens.toLocaleString()} / ${Math.round(u.limit_tokens / 1000)}k (${u.usage_pct}%)</span>
-          </div>
-          <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-            <div class="bg-blue-600 h-full" style="width: ${Math.min(100, Math.max(2, u.usage_pct))}%"></div>
-          </div>
-        </div>
-      `).join('') : '<div class="text-slate-400">暂无配额数据</div>';
-
-      // 3. Merged Read-Only Approvals Audit (LangGraph + Universal Tool Checkpoints, ZERO action buttons!)
-      const mergedApprovals = [
-        ...(overview.tool_checkpoints || []).map(c => ({
-          id: c.checkpoint_id,
-          scope: c.plugin,
-          tool: c.tool_name,
-          risk: c.tainted ? `${c.risk_level} · ⚠️TAINTED` : c.risk_level,
-          status: c.status,
-          approver: c.reviewer || '--',
-          updated_at: c.updated_at || '',
-        })),
-        ...(approvals || []).map(a => ({
-          id: a.thread_id,
-          scope: a.scenario_id,
-          tool: a.action_name,
-          risk: 'high (hw)',
-          status: a.status,
-          approver: a.approver || '--',
-          updated_at: a.updated_at || '',
-        })),
-      ];
-      document.getElementById('approvals-tbody').innerHTML = mergedApprovals.length ? mergedApprovals.map(a => `
-        <tr class="hover:bg-slate-50">
-          <td class="py-2 pr-3 font-mono text-slate-700">${esc(a.id)}</td>
-          <td class="py-2 pr-3 font-mono text-slate-600">${esc(a.scope)}</td>
-          <td class="py-2 pr-3 font-mono text-blue-700">${esc(a.tool)}</td>
-          <td class="py-2 pr-3 font-mono text-xs ${a.risk.includes('TAINTED') ? 'text-rose-700 font-semibold' : 'text-slate-700'}">${esc(a.risk)}</td>
-          <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${['APPROVED_EXECUTED', 'completed'].includes(a.status) ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : (['PENDING', 'pending'].includes(a.status) ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-600')}">${esc(a.status)}</span></td>
-          <td class="py-2 pr-3 text-slate-600 font-mono">${esc(a.approver)}</td>
-          <td class="py-2 font-mono text-slate-400">${esc((a.updated_at || '').slice(0, 19))}</td>
-        </tr>
-      `).join('') : '<tr><td colspan="7" class="py-6 text-center text-slate-400">暂无审批审计记录</td></tr>';
-
-      // 4. Incidents
-      document.getElementById('incidents-tbody').innerHTML = (incidents || []).length ? incidents.map(i => `
-        <tr class="hover:bg-slate-50">
-          <td class="py-2 pr-3 font-mono text-slate-700">${esc(i.incident_id)}</td>
-          <td class="py-2 pr-3 font-mono text-blue-700">${esc(i.board_id)}</td>
-          <td class="py-2 pr-3 font-mono text-slate-800">${esc(i.primary_device)} : ${esc(i.primary_alarm_code)}</td>
-          <td class="py-2 pr-3 font-mono text-slate-600">${i.raw_event_count} → ${i.unique_cluster_count}</td>
-          <td class="py-2 pr-3 font-mono font-semibold text-teal-700">${i.noise_reduction_pct}%</td>
-          <td class="py-2 font-mono text-slate-400">${esc((i.created_at || '').slice(0, 19))}</td>
-        </tr>
-      `).join('') : '<tr><td colspan="6" class="py-6 text-center text-slate-400">暂无 Kafka 告警风暴落盘事故</td></tr>';
-
-      // 5. Ingest jobs
-      document.getElementById('ingests-tbody').innerHTML = (ingests || []).length ? ingests.map(j => `
-        <tr class="hover:bg-slate-50">
-          <td class="py-2 pr-3 font-mono text-slate-700">${esc(j.job_id)}</td>
-          <td class="py-2 pr-3 font-medium text-slate-800">${esc(j.filename)}</td>
-          <td class="py-2 pr-3 font-mono text-slate-600">L${j.security_level}</td>
-          <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${j.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : (j.status === 'DLQ_FAILED' ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-blue-50 text-blue-700')}">${esc(j.status)}</span></td>
-          <td class="py-2 pr-3 font-mono text-slate-600">${j.retry_count} 次 / ${j.chunk_count} 块</td>
-          <td class="py-2 text-rose-600 text-[11px] max-w-xs truncate">${esc(j.error_message || '--')}</td>
-        </tr>
-      `).join('') : '<tr><td colspan="6" class="py-6 text-center text-slate-400">暂无文档异步入库任务</td></tr>';
-    }
-
-    // ==================== 静态 IAM 管理 Tab（仅 platform_admin） ====================
-    async function loadIamPanel() {
-      const [users, audits] = await Promise.all([
-        fetch('/iam/users', { headers: authHeaders() }).then(r => r.ok ? r.json() : []).catch(() => []),
-        fetch('/iam/audit-logs?limit=20', { headers: authHeaders() }).then(r => r.ok ? r.json() : []).catch(() => []),
-      ]);
-      document.getElementById('iam-users-tbody').innerHTML = users.map(u => `
-        <tr class="hover:bg-slate-50">
-          <td class="py-2 pr-3"><div class="font-mono font-semibold text-slate-800">${esc(u.username)}</div><div class="text-[10px] text-slate-400">${esc(u.display_name)}</div></td>
-          <td class="py-2 pr-3">
-            <select data-user-id="${esc(u.user_id)}" class="iam-role-select px-2 py-1 rounded border border-slate-200 bg-white font-mono text-xs">
-              ${['platform_admin', 'oncall_admin', 'engineer', 'viewer', 'guest'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
-            </select>
-          </td>
-          <td class="py-2 pr-3 font-mono text-slate-600">${esc(u.dept)} · L${u.security_clearance}</td>
-          <td class="py-2 pr-3 font-mono text-slate-400">${esc((u.last_login_at || '--').slice(0, 19))}</td>
-          <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-mono ${u.is_active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${u.is_active ? '启用' : '已停用'}</span></td>
-          <td class="py-2">
-            <button type="button" data-user-id="${esc(u.user_id)}" data-next-active="${u.is_active ? 'false' : 'true'}" class="iam-toggle-btn text-xs font-medium ${u.is_active ? 'text-rose-600' : 'text-emerald-600'} hover:underline">${u.is_active ? '停用账号' : '重新启用'}</button>
-          </td>
-        </tr>
-      `).join('');
-
-      document.getElementById('iam-audit-tbody').innerHTML = audits.length ? audits.map(a => `
-        <tr>
-          <td class="py-1.5 px-3 font-mono text-slate-400">${esc((a.created_at || '').slice(0, 19))}</td>
-          <td class="py-1.5 px-3 font-mono text-slate-700">${esc(a.actor_user_id)}</td>
-          <td class="py-1.5 px-3 font-mono font-semibold text-blue-700">${esc(a.action)}</td>
-          <td class="py-1.5 px-3 font-mono text-slate-600">${esc(a.target_id)}</td>
-          <td class="py-1.5 px-3 font-mono text-slate-500 max-w-xs truncate">${esc(JSON.stringify(a.detail || {}))}</td>
-        </tr>
-      `).join('') : '<tr><td colspan="5" class="py-4 text-center text-slate-400">暂无 IAM 审计日志</td></tr>';
-    }
-
-    async function iamCreateUser() {
-      const msg = document.getElementById('iam-create-msg');
-      const resp = await fetch('/iam/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          username: document.getElementById('iam-new-user').value.trim(),
-          display_name: document.getElementById('iam-new-name').value.trim(),
-          password: document.getElementById('iam-new-pass').value,
-          role: document.getElementById('iam-new-role').value,
-          dept: document.getElementById('iam-new-dept').value.trim() || 'general',
-          security_clearance: 2,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        msg.className = 'text-xs text-rose-600';
-        msg.textContent = data.detail || '创建失败';
-        return;
-      }
-      msg.className = 'text-xs text-emerald-700';
-      msg.textContent = `✅ 已创建用户 ${data.username}（${data.role}）`;
-      document.getElementById('iam-new-user').value = '';
-      document.getElementById('iam-new-name').value = '';
-      document.getElementById('iam-new-pass').value = '';
-      await loadIamPanel();
-    }
-
-    async function iamPatchUser(userId, patch) {
-      await fetch(`/iam/users/${encodeURIComponent(userId)}`, {
-        method: 'PATCH',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify(patch),
-      });
-      await loadIamPanel();
-    }
-
-    document.getElementById('traces-tbody')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.trace-detail-btn');
-      if (btn && btn.dataset.traceId) showTraceDetail(btn.dataset.traceId);
-    });
-    document.getElementById('iam-users-tbody')?.addEventListener('change', (e) => {
-      const sel = e.target.closest('.iam-role-select');
-      if (sel && sel.dataset.userId) iamPatchUser(sel.dataset.userId, { role: sel.value });
-    });
-    document.getElementById('iam-users-tbody')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.iam-toggle-btn');
-      if (btn && btn.dataset.userId) {
-        iamPatchUser(btn.dataset.userId, { is_active: btn.dataset.nextActive === 'true' });
-      }
-    });
-
-    loadAllTelemetry();
-  </script>
+  <script src="/static/admin.js" defer></script>
 </body>
 </html>

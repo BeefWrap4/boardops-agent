@@ -94,8 +94,12 @@ VALID_API_KEY_SCOPES: frozenset[str] = frozenset(
 )
 
 
-def _has_scope(principal: Principal, required: str) -> bool:
+def has_scope(principal: Principal, required: str) -> bool:
     return "*" in principal.scopes or required in principal.scopes
+
+
+def _has_scope(principal: Principal, required: str) -> bool:
+    return has_scope(principal, required)
 
 
 def get_role_policy(role: RoleName) -> RolePolicy:
@@ -110,16 +114,27 @@ def can_manage_iam(principal: Principal) -> bool:
     return get_role_policy(principal.role).allow_iam_manage and _has_scope(principal, "iam:write")
 
 
+def is_system_operator(principal: Principal, *, system_tenant: str = "default") -> bool:
+    """判断主体是否为集群级系统运维管理员（仅限系统租户内的 platform_admin + iam:write，防止普通租户管理员影响全局共享控制面）。"""
+    return can_manage_iam(principal) and principal.tenant_id == system_tenant
+
+
 def can_use_plugin(principal: Principal, plugin_name: str, access_mode: str) -> bool:
-    """判断主体是否有权启用某个插件：guest/viewer 仅允许只读插件。"""
+    """判断主体（角色 + API Key Scope）是否有权启用某个插件：guest/viewer 仅允许只读内置插件。"""
     pol = get_role_policy(principal.role)
+    if plugin_name.startswith(("mcp-", "mcp_")):
+        if not (pol.allow_external_mcp_user or pol.allow_external_mcp_tenant):
+            return False
+        return _has_scope(principal, "tools:read")
+    if plugin_name == "boardops-rag" and not _has_scope(principal, "rag"):
+        return False
+    if plugin_name in ("boardops-diagnostics", "core-web-research", "core-workspace-sandbox") and not _has_scope(
+        principal, "tools:read"
+    ):
+        return False
     if access_mode == "read-only":
         return True
-    if not pol.allow_write_plugins:
-        return False
-    # 具备写入/受控能力的插件对 engineer 及以上开放（但实际写工具仍受 PreToolUse 严格校验）
-    _ = plugin_name
-    return True
+    return pol.allow_write_plugins
 
 
 def can_connect_external_mcp(principal: Principal, owner_scope: Literal["user", "tenant"]) -> bool:
@@ -137,10 +152,17 @@ def evaluate_tool_risk(
     plugin_name: str,
     *,
     tainted_by_external: bool = False,
+    required_scope: str | None = None,
 ) -> Literal["allow", "ask_user", "block"]:
     """统一五维 RBAC + 污点感知的工具执行决策。"""
     pol = get_role_policy(principal.role)
+    if required_scope and not _has_scope(principal, required_scope):
+        return "block"
     if risk_level == "read":
+        if plugin_name == "boardops-rag" and not _has_scope(principal, "rag"):
+            return "block"
+        if plugin_name != "builtin" and not _has_scope(principal, "tools:read"):
+            return "block"
         return "allow"
     if not pol.allow_write_tools:
         return "block"
@@ -159,16 +181,20 @@ def can_approve_tool(
     risk_level: RiskLevel,
     plugin_name: str,
 ) -> bool:
-    """校验当前已认证主体是否有权点击对话内 [批准并执行]。"""
+    """校验当前已认证主体（角色 + API Key 作用域）是否有权点击对话内 [批准并执行]。"""
     pol = get_role_policy(principal.role)
     if risk_level == "read":
         return True
+    if not _has_scope(principal, "tools:write"):
+        return False
     if pol.allow_approve_high_risk:
         return True
     return bool(
         risk_level == "write"
-        and pol.allow_approve_personal_sandbox
-        and plugin_name == "core-workspace-sandbox"
+        and (
+            (pol.allow_approve_personal_sandbox and plugin_name == "core-workspace-sandbox")
+            or (pol.allow_memory_write and plugin_name == "builtin")
+        )
     )
 
 
@@ -177,18 +203,31 @@ def attenuate_principal_for_subagent(
     *,
     read_only: bool = True,
 ) -> Principal:
-    """子代理权限衰减铁律：继承父级身份与租户，但权限只能收窄，绝不提权。"""
+    """子代理权限衰减铁律：继承父级身份与租户，但角色与 Scope 严格取交集只降不升。"""
+    ro_allowed = ("chat", "rag", "tools:read")
+    non_admin_allowed = ("chat", "rag", "tools:read", "tools:write", "mcp:connect")
     if read_only:
         narrowed_role: RoleName = "viewer" if parent.role != "guest" else "guest"
+        narrowed_clearance = min(parent.security_clearance, get_role_policy(narrowed_role).max_clearance)
+        narrowed_dept = "general" if parent.dept.lower() == "admin" else parent.dept
+        if "*" in parent.scopes:
+            narrowed_scopes = list(ro_allowed)
+        else:
+            narrowed_scopes = [s for s in ro_allowed if s in parent.scopes]
         return parent.model_copy(
             update={
                 "role": narrowed_role,
-                "scopes": ["chat", "rag", "tools:read"],
+                "dept": narrowed_dept,
+                "security_clearance": narrowed_clearance,
+                "scopes": narrowed_scopes,
             }
         )
+    if "*" in parent.scopes:
+        narrowed_scopes = list(non_admin_allowed)
+    else:
+        narrowed_scopes = [s for s in parent.scopes if s not in {"iam:write", "admin:read", "*"}]
     return parent.model_copy(
         update={
-            "scopes": [s for s in parent.scopes if s not in {"iam:write", "admin:read"}]
-            or ["chat", "rag", "tools:read"],
+            "scopes": narrowed_scopes,
         }
     )

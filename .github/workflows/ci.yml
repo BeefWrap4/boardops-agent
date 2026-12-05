@@ -25,10 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up uv & Python 3.12
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.12"
           enable-cache: true
@@ -37,7 +37,7 @@ jobs:
         run: uv sync --frozen --extra dev --extra agent --extra distributed
 
       - name: Ruff static analysis
-        run: uv run --no-sync ruff check src tests eval scripts
+        run: uv run --no-sync ruff check src tests eval scripts examples
 
       - name: Run unit & redline test suite
         run: uv run --no-sync pytest -q
@@ -51,19 +51,20 @@ jobs:
           uv run --no-sync python -c "
           from fastapi.testclient import TestClient
           from boardops.api.main import app
-          c = TestClient(app)
-          assert c.get('/health').status_code == 200
-          assert c.get('/').status_code == 200
-          assert c.get('/admin').status_code == 200
-          assert c.post('/auth/demo-switch', json={'username': 'admin'}).status_code == 400
-          g_tok = c.post('/auth/demo-switch', json={'username': 'guest_user'}).json()['token']
-          assert c.get('/ops/overview', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403
-          assert c.get('/iam/users', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403
-          o_tok = c.post('/auth/demo-switch', json={'username': 'oncall_lead'}).json()['token']
-          o_hdr = {'Authorization': f'Bearer {o_tok}'}
-          assert c.get('/ops/overview', headers=o_hdr).status_code == 200
-          assert len(c.get('/plugins', headers=o_hdr).json()['plugins']) >= 4
-          print('CI_DEMO_SMOKE_PASS')
+          with TestClient(app) as c:
+              assert c.get('/health').status_code == 200
+              assert c.get('/').status_code == 200
+              assert c.get('/admin').status_code == 200
+              assert c.post('/auth/demo-switch', json={'username': 'admin'}).status_code == 400
+              g_tok = c.post('/auth/demo-switch', json={'username': 'guest_user'}).json()['token']
+              assert c.get('/ops/overview', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403
+              assert c.get('/iam/users', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403
+              o_tok = c.post('/auth/demo-switch', json={'username': 'oncall_lead'}, headers={'Origin': 'http://testserver'}).json()['token']
+              o_hdr = {'Authorization': f'Bearer {o_tok}'}
+              assert c.get('/ops/overview', headers=o_hdr).status_code == 200
+              assert len(c.get('/plugins', headers=o_hdr).json()['plugins']) >= 4
+              assert len(c.get('/models', headers=o_hdr).json()['models']) >= 2
+              print('CI_DEMO_SMOKE_PASS')
           "
 
   security-and-plugins:
@@ -71,7 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Secret hygiene scan (tracked files)
         run: |
@@ -118,23 +119,92 @@ jobs:
               print(f"OK plugin={data['name']} v{data['version']} mode={data['accessMode']}")
           PY
 
+  postgres-rls-integration:
+    name: Live PostgreSQL 16 FORCE RLS Integration
+    runs-on: ubuntu-latest
+    needs: [lint-and-unit]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: boardops
+          POSTGRES_PASSWORD: ci_strong_pg_password_2026
+          POSTGRES_DB: boardops_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U boardops -d boardops_ci"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up uv & Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies (dev + agent + distributed)
+        run: uv sync --frozen --extra dev --extra agent --extra distributed
+
+      - name: Run live PostgreSQL 16 FORCE RLS tests
+        env:
+          PG_DSN: postgresql://boardops:ci_strong_pg_password_2026@127.0.0.1:5432/boardops_ci
+        run: uv run --no-sync pytest -q -k "pg_rls"
+
   docker-build-check:
-    name: Verify Cloud Run Docker Image Build
+    name: Verify Docker Images Build & Import Smoke
     runs-on: ubuntu-latest
     needs: [lint-and-unit]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Build Dockerfile.cloudrun (no push)
-        uses: docker/build-push-action@v6
+      - name: Build Dockerfile.cloudrun & verify startup import
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: ./Dockerfile.cloudrun
+          tags: boardops-cloudrun:ci
           push: false
-          load: false
+          load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Smoke test Dockerfile.cloudrun import
+        run: |
+          docker run --rm boardops-cloudrun:ci uv run --no-sync python -c "import boardops.api.main, boardops.tools.mcp_server; print('CLOUDRUN_IMPORT_OK')"
+
+      - name: Build Dockerfile & verify startup import
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ./Dockerfile
+          tags: boardops-standard:ci
+          push: false
+          load: true
+          cache-from: type=gha
+
+      - name: Smoke test Dockerfile import
+        run: |
+          docker run --rm boardops-standard:ci uv run --no-sync python -c "import boardops.api.main, boardops.tools.mcp_server; print('STANDARD_IMPORT_OK')"
+
+      - name: Build Dockerfile.distributed & verify startup import
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ./Dockerfile.distributed
+          tags: boardops-distributed:ci
+          push: false
+          load: true
+          cache-from: type=gha
+
+      - name: Smoke test Dockerfile.distributed import
+        run: |
+          docker run --rm boardops-distributed:ci uv run --no-sync python -c "import boardops.api.main, boardops.tools.mcp_server, boardops.workers.alarm_worker, boardops.workers.ingest_worker; print('DISTRIBUTED_IMPORT_OK')"

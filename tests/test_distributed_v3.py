@@ -243,8 +243,10 @@ def test_m3_sparse_vector_determinism_and_chunk_acl() -> None:
     assert chunk_allowed_for_acl({"allowed_depts": ecn_depts, "security_level": ecn_lvl}, rf_eng) is True
 
 
-def test_m4_standalone_mcp_streamable_http_security_and_idempotency() -> None:
-    """验证独立 MCP Streamable HTTP 容器接口：只读工具 + 未授权拒绝 + HMAC 防篡改 + 3 次重试仅执行一次。"""
+def test_m4_standalone_mcp_streamable_http_security_and_idempotency(monkeypatch) -> None:
+    """验证独立 MCP Streamable HTTP 容器接口：Fail-Closed Bearer 鉴权 + 未授权拒绝 + HMAC 防篡改 + 3 次重试仅执行一次。"""
+    monkeypatch.setenv("MCP_AUTH_TOKEN", "test-mcp-bearer-secret-token-32chars")
+    get_settings.cache_clear()
     with tempfile.TemporaryDirectory() as tmp:
         store = TraceAndMemoryStore(Path(tmp) / "mcp_test.db")
         set_audit_store(store)
@@ -253,9 +255,17 @@ def test_m4_standalone_mcp_streamable_http_security_and_idempotency() -> None:
             headers = {
                 "Content-Type": "application/json",
                 "Accept": "application/json, text/event-stream",
+                "Authorization": "Bearer test-mcp-bearer-secret-token-32chars",
             }
             with TestClient(app) as client:
                 assert client.get("/health").status_code == 200
+                # 0) 缺失 Bearer 令牌必须被 Fail-Closed 拦截 (401)
+                r_no_bearer = client.post(
+                    "/mcp",
+                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                    json={"jsonrpc": "2.0", "id": "0", "method": "tools/list", "params": {}},
+                )
+                assert r_no_bearer.status_code == 401
 
                 # 1) 未授权角色调用写工具 -> 403
                 r_unauth = client.post(

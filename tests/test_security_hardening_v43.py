@@ -298,9 +298,9 @@ def test_c4_unauthenticated_routes_acl_forgery_and_sse_owner() -> None:
     assert g_login is not None and o_login is not None
     g_hdr = {"Authorization": f"Bearer {g_login[1]}", "X-Security-Clearance": "2", "X-User-Dept": "admin"}
     r_ret = client.post("/rag/v3/retrieve", headers=g_hdr, json={"question": "LMK04828"})
-    if r_ret.status_code == 200:
-        assert r_ret.json()["acl_context"]["user_dept"] == "guest"
-        assert r_ret.json()["acl_context"]["security_clearance"] == 0
+    assert r_ret.status_code == 200
+    assert r_ret.json()["acl_context"]["user_dept"] == "guest"
+    assert r_ret.json()["acl_context"]["security_clearance"] == 0
 
     # 4. SSE 流归属校验：oncall 注册的 run_id，guest 尝试 replay 必须返回 403
     api_main.get_redis_layer().register_sse_owner(
@@ -617,7 +617,10 @@ def test_h5_ssrf_blocks_cgnat_mapped_ipv6_and_redirect(monkeypatch) -> None:
             visited_urls.append(url)
             return _FakeResp(302, {"location": "http://127.0.0.1:8010/mcp"})
 
-    monkeypatch.setattr("boardops.plugins_builtin.universal_adapters.validate_external_url", lambda u, **kw: (True, "ok") if "example.com" in u else validate_external_url(u, **kw))
+    monkeypatch.setattr(
+        "boardops.plugins_builtin.universal_adapters.validate_and_resolve_url",
+        lambda u, **kw: (True, "ok", "93.184.216.34") if "example.com" in u else (False, "SSRF blocked", None),
+    )
     monkeypatch.setattr(httpx, "Client", _FakeClient)
 
     web_hub = ToolHub()
@@ -804,8 +807,10 @@ def test_m_series_fixes_think_filter_method_remediation_ingest_and_ui() -> None:
     sec_res = run_input_guardrail("key=bops_live_abcdef1234567890abcdef1234567890", redact_for_cloud=True)
     assert "bops_live_" not in sec_res.redacted_text
 
-    # 8. UI 不再把 JWT 存入 localStorage，且 esc() 转义单引号
-    for rel in ("ui/index.html", "ui/admin.html"):
-        html = (PROJECT_ROOT / rel).read_text(encoding="utf-8")
+    # 8. UI 不再把 JWT 存入 localStorage，且独立静态脚本 esc() 转义单引号（零 inline JS 严格 CSP）
+    for html_rel, js_rel in (("ui/index.html", "ui/static/index.js"), ("ui/admin.html", "ui/static/admin.js")):
+        html = (PROJECT_ROOT / html_rel).read_text(encoding="utf-8")
+        js = (PROJECT_ROOT / js_rel).read_text(encoding="utf-8")
         assert "localStorage.setItem('boardops_jwt'" not in html
-        assert "&#39;" in html
+        assert "localStorage.setItem('boardops_jwt'" not in js
+        assert "&#39;" in js

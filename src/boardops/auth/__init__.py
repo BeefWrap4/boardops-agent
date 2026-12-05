@@ -25,6 +25,8 @@ from boardops.auth.rbac import (
     can_use_plugin,
     evaluate_tool_risk,
     get_role_policy,
+    has_scope,
+    is_system_operator,
 )
 from boardops.auth.service import AuthService
 
@@ -50,4 +52,6 @@ __all__ = [
     "can_use_plugin",
     "evaluate_tool_risk",
     "get_role_policy",
+    "has_scope",
+    "is_system_operator",
 ]

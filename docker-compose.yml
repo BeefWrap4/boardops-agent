@@ -3,6 +3,7 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.13.4
     container_name: boardops-qdrant
+    mem_limit: 512m
     restart: unless-stopped
     ports:
       - "127.0.0.1:6333:6333"
@@ -18,6 +19,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: boardops-api
+    mem_limit: 1024m
     restart: unless-stopped
     depends_on:
       - qdrant
@@ -31,12 +33,23 @@ services:
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
       - TRACE_DB_PATH=/app/.local_data/boardops.db
       - BM25_INDEX_PATH=/app/.local_data/bm25_v2.json
+      - BOOTSTRAP_ADMIN_USERNAME=${BOOTSTRAP_ADMIN_USERNAME:-}
+      - BOOTSTRAP_ADMIN_PASSWORD=${BOOTSTRAP_ADMIN_PASSWORD:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
     volumes:
       - ./data:/app/data
-      - ./.local_data:/app/.local_data
+      - local_data:/app/.local_data
       - ./eval/reports:/app/eval/reports
+
+volumes:
+  local_data:
 
 # 显式指定独立 /24 子网，避免宿主机默认 172.17-31 / 192.168 地址池耗尽冲突
 networks:

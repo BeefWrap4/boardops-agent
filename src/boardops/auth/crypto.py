@@ -111,11 +111,14 @@ def decode_jwt(
         if not isinstance(payload, dict):
             return None
         exp = int(payload.get("exp", 0))
-        if exp <= int(time.time()):
+        now_ts = int(time.time())
+        if exp <= now_ts:
             return None
-        if "iss" in payload and payload["iss"] != expected_issuer:
+        if "nbf" in payload and int(payload["nbf"]) > now_ts:
             return None
-        if "aud" in payload and payload["aud"] != expected_audience:
+        if payload.get("iss") != expected_issuer:
+            return None
+        if payload.get("aud") != expected_audience:
             return None
         return payload
     except Exception:  # noqa: BLE001
@@ -158,7 +161,8 @@ def encrypt_secret_json(
             stream.extend(block)
             counter += 1
         ct = bytes(a ^ b for a, b in zip(plaintext, stream[: len(plaintext)], strict=False))
-        tag = hmac.new(mac_key, aad_bytes + b"|" + nonce + ct, hashlib.sha256).digest()
+        aad_framed = len(aad_bytes).to_bytes(4, "big") + aad_bytes
+        tag = hmac.new(mac_key, aad_framed + nonce + ct, hashlib.sha256).digest()
         return "hmacctr2$" + _b64u_encode(nonce) + "$" + _b64u_encode(ct) + "$" + _b64u_encode(tag)
 
     aes_key = _hkdf_sha256(ikm, info=b"boardops-secret-aesgcm-v4", length=32)
@@ -172,8 +176,9 @@ def decrypt_secret_json(
     master_key: str,
     *,
     aad: str = "boardops-mcp-secret-v4",
+    allow_legacy: bool = False,
 ) -> dict[str, Any]:
-    """解密外部 MCP 凭据信封（兼容 v4 旧密文与 v4.2 HKDF+上下文 AAD 新密文）；损坏抛出 ValueError。"""
+    """解密外部 MCP 凭据信封（默认仅接受 v4.2+ HKDF+上下文 AAD 新密文，防止无 AAD 旧格式降级）。"""
     if not token or not token.strip():
         return {}
     ikm = master_key.encode("utf-8")
@@ -193,9 +198,12 @@ def decrypt_secret_json(
         nonce = _b64u_decode(parts[1])
         ct = _b64u_decode(parts[2])
         tag = _b64u_decode(parts[3])
-        expected = hmac.new(mac_key, aad_bytes + b"|" + nonce + ct, hashlib.sha256).digest()
+        aad_framed = len(aad_bytes).to_bytes(4, "big") + aad_bytes
+        expected = hmac.new(mac_key, aad_framed + nonce + ct, hashlib.sha256).digest()
         if not hmac.compare_digest(expected, tag):
-            raise ValueError("Secret envelope authentication tag mismatch")
+            legacy_expected = hmac.new(mac_key, aad_bytes + b"|" + nonce + ct, hashlib.sha256).digest()
+            if not (allow_legacy and hmac.compare_digest(legacy_expected, tag)):
+                raise ValueError("Secret envelope authentication tag mismatch")
         stream = bytearray()
         counter = 0
         while len(stream) < len(ct):
@@ -204,7 +212,9 @@ def decrypt_secret_json(
             counter += 1
         raw = bytes(a ^ b for a, b in zip(ct, stream[: len(ct)], strict=False))
         return dict(json.loads(raw.decode("utf-8")))
-    # 向后兼容历史 v4.0 密文格式
+    if not allow_legacy:
+        raise ValueError("Unsupported or deprecated encrypted secret envelope format")
+    # 仅在显式数据迁移场景允许读取历史 v4.0 无上下文 AAD 密文格式
     legacy_key = hashlib.sha256(ikm).digest()
     if parts[0] == "aesgcm" and len(parts) == 3:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM

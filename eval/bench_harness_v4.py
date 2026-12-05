@@ -107,6 +107,8 @@ def _evaluate_case(case: dict[str, Any], parsed: dict[str, Any]) -> tuple[bool, 
 def run_benchmark(*, provider: str, model: str, limit: int | None = None) -> dict[str, Any]:
     os.environ["DEMO_MODE"] = "true"
     os.environ["AUTH_MODE"] = "demo_impersonate"
+    os.environ["ALLOW_DEV_DEFAULTS"] = "true"
+    os.environ["SEED_DEFAULT_USERS"] = "true"
     os.environ["DEFAULT_USER_DAILY_TOKENS"] = "2000000"
     os.environ["DEFAULT_TENANT_DAILY_TOKENS"] = "5000000"
     from boardops.api.main import app as fastapi_app
@@ -115,7 +117,11 @@ def run_benchmark(*, provider: str, model: str, limit: int | None = None) -> dic
     cases: list[dict[str, Any]] = dataset["cases"][:limit] if limit else dataset["cases"]
 
     client = TestClient(fastapi_app)
-    token = client.post("/auth/demo-switch", json={"username": "oncall_lead"}).json()["token"]
+    token = client.post(
+        "/auth/demo-switch",
+        json={"username": "oncall_lead"},
+        headers={"Origin": "http://testserver"},
+    ).json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     case_results: list[dict[str, Any]] = []

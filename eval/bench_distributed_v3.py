@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import statistics
 import subprocess
 import time
@@ -27,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -36,12 +38,44 @@ from boardops.ops.security import mint_approval_token
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.simulator.board_sim import build_builtin_scenarios
 
-API_BASE = "http://127.0.0.1:8008"
-MCP_BASE = "http://127.0.0.1:8010"
-KAFKA_EXTERNAL = "127.0.0.1:19092"
-JAEGER_API = "http://127.0.0.1:16686"
-PROM_API = "http://127.0.0.1:9090"
-MCP_SECRET = "boardops-v3-hmac-prod-secret"
+API_BASE = os.getenv("BOARDOPS_API_URL", "http://127.0.0.1:8008").rstrip("/")
+MCP_BASE = os.getenv("BOARDOPS_MCP_URL", "http://127.0.0.1:8010").rstrip("/")
+KAFKA_EXTERNAL = os.getenv("KAFKA_EXTERNAL_BOOTSTRAP", "127.0.0.1:19092")
+JAEGER_API = os.getenv("JAEGER_API_URL", "http://127.0.0.1:16686").rstrip("/")
+PROM_API = os.getenv("PROM_API_URL", "http://127.0.0.1:9090").rstrip("/")
+MCP_SECRET = os.getenv("MCP_APPROVAL_SECRET", "")
+MCP_AUTH_TOKEN = os.getenv("MCP_AUTH_TOKEN", "")
+MCP_CONTAINER = os.getenv("BOARDOPS_MCP_CONTAINER", "boardops-v3-mcp-tools")
+_DEFAULT_REDIS_PWD = os.getenv("REDIS_PASSWORD", "")
+REDIS_URL = os.getenv(
+    "REDIS_URL",
+    f"redis://:{quote(_DEFAULT_REDIS_PWD, safe='')}@127.0.0.1:6379/0"
+    if _DEFAULT_REDIS_PWD
+    else "redis://127.0.0.1:6379/0",
+)
+_TOKEN_CACHE: dict[str, str] = {}
+
+
+def _auth_headers_for(username: str, password: str) -> dict[str, str]:
+    """通过服务端 /auth/login 获取真实 Bearer JWT，用于受鉴权压测与混沌演练接口。"""
+    if username in _TOKEN_CACHE:
+        return {"Authorization": f"Bearer {_TOKEN_CACHE[username]}"}
+    with httpx.Client(timeout=15.0) as c:
+        r = c.post(f"{API_BASE}/auth/login", json={"username": username, "password": password})
+        r.raise_for_status()
+        tok = str(r.json().get("token") or "")
+        if not tok:
+            raise RuntimeError(f"Login succeeded for {username} without returning JWT token")
+        _TOKEN_CACHE[username] = tok
+        return {"Authorization": f"Bearer {tok}"}
+
+
+def _default_admin_headers() -> dict[str, str]:
+    user = os.getenv("BENCH_ADMIN_USER", "oncall_lead")
+    pwd = os.getenv("BENCH_ADMIN_PASS") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+    if not pwd:
+        raise RuntimeError("请设置 BENCH_ADMIN_PASS（或 BOOTSTRAP_ADMIN_PASSWORD）以登录分布式鉴权集群")
+    return _auth_headers_for(user, pwd)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REPORT_120Q_PATH = PROJECT_ROOT / "eval" / "reports" / "rag_v2_enterprise_120q.json"
@@ -81,7 +115,7 @@ def check_0_qdrant_v3_sync_and_120q() -> dict[str, Any]:
         qdrant_url="http://127.0.0.1:6333",
         use_qdrant_native_hybrid=True,
         qdrant_collection_v3="hardware_datasheets_v3",
-        redis_url="redis://127.0.0.1:6379/0",
+        redis_url=REDIS_URL,
         index_manifest_path=PROJECT_ROOT / ".local_data" / "index_manifest_v3.json",
     )
     redis_layer = RedisDistributedLayer(v3_settings.redis_url)
@@ -118,7 +152,8 @@ def check_0_qdrant_v3_sync_and_120q() -> dict[str, Any]:
     latencies: list[float] = []
     by_cat: dict[str, dict[str, int]] = {}
 
-    with httpx.Client(timeout=30.0) as client:
+    admin_hdr = _default_admin_headers()
+    with httpx.Client(timeout=30.0, headers=admin_hdr) as client:
         for item in answerable:
             cat = item["category"]
             by_cat.setdefault(cat, {"hit": 0, "total": 0})
@@ -183,10 +218,12 @@ def check_1_nginx_2x_concurrency() -> dict[str, Any]:
         "TCA9548A I2C 多路复用器 Control Register",
     ]
 
+    admin_hdr = _default_admin_headers()
+
     def _one_call(idx: int) -> tuple[int, str, float]:
         q = queries[idx % len(queries)]
         t0 = time.perf_counter()
-        with httpx.Client(timeout=30.0) as c:
+        with httpx.Client(timeout=30.0, headers=admin_hdr) as c:
             r = c.post(f"{API_BASE}/rag/v3/retrieve", json={"question": q, "top_k": 5})
             return r.status_code, r.headers.get("x-upstream-instance", "unknown"), (time.perf_counter() - t0) * 1000.0
 
@@ -223,17 +260,21 @@ def check_2_chunk_acl_zero_leakage() -> dict[str, Any]:
         if not d.get("unanswerable") and d["expected"]["file"] in confidential_files
     ][:10]
 
+    guest_hdr = _auth_headers_for(
+        os.getenv("BENCH_GUEST_USER", "guest_user"),
+        os.getenv("BENCH_GUEST_PASS", "BoardOps#Guest2026"),
+    )
+    rf_hdr = _auth_headers_for(
+        os.getenv("BENCH_RF_USER", "rf_eng"),
+        os.getenv("BENCH_RF_PASS", "BoardOps#RfEng2026"),
+    )
     guest_leaks = 0
     rf_hits = 0
     with httpx.Client(timeout=20.0) as client:
         for item in conf_qs:
             r_guest = client.post(
                 f"{API_BASE}/rag/v3/retrieve",
-                headers={
-                    "X-Tenant-Id": "corp-a",
-                    "X-User-Dept": "guest",
-                    "X-Security-Clearance": "0",
-                },
+                headers=guest_hdr,
                 json={"question": item["question"], "top_k": 5},
             )
             r_guest.raise_for_status()
@@ -243,11 +284,7 @@ def check_2_chunk_acl_zero_leakage() -> dict[str, Any]:
 
             r_rf = client.post(
                 f"{API_BASE}/rag/v3/retrieve",
-                headers={
-                    "X-Tenant-Id": "corp-a",
-                    "X-User-Dept": "rf_hw",
-                    "X-Security-Clearance": "2",
-                },
+                headers=rf_hdr,
                 json={"question": item["question"], "top_k": 5},
             )
             r_rf.raise_for_status()
@@ -270,8 +307,9 @@ def check_2_chunk_acl_zero_leakage() -> dict[str, Any]:
 def check_3_pg_checkpoint_crash_recovery() -> dict[str, Any]:
     """真实混沌恢复测试：interrupt 挂起 -> docker restart 两个 API 容器 -> /resume 零丢状态恢复执行。"""
     print("[Check 3] Running PostgreSQL Checkpointer crash recovery (docker restart API-1 & API-2)...")
+    admin_hdr = _default_admin_headers()
     thread_id = f"th_chaos_{uuid.uuid4().hex[:10]}"
-    with httpx.Client(timeout=120.0) as client:
+    with httpx.Client(timeout=120.0, headers=admin_hdr) as client:
         r_pause = client.post(
             f"{API_BASE}/agent/diagnose",
             json={
@@ -294,7 +332,7 @@ def check_3_pg_checkpoint_crash_recovery() -> dict[str, Any]:
     restart_sec = round(time.perf_counter() - t_restart, 2)
     print(f"  Both API containers restarted & healthy in {restart_sec}s: {health_after['healthy_instances']}")
 
-    with httpx.Client(timeout=60.0) as client:
+    with httpx.Client(timeout=60.0, headers=admin_hdr) as client:
         r_resume = client.post(
             f"{API_BASE}/agent/diagnose/{thread_id}/resume",
             json={
@@ -349,8 +387,9 @@ def _parse_sse_frames(raw_text: str) -> list[dict[str, Any]]:
 def check_4_redis_fail_open_and_sse_replay() -> dict[str, Any]:
     """验证 SSE Last-Event-ID 断线续传零丢帧 + 真实 `docker pause` Redis 下的 100% Fail-Open 存活。"""
     print("[Check 4] Testing SSE Last-Event-ID reconnect + Redis `docker pause` Fail-Open chaos...")
+    admin_hdr = _default_admin_headers()
     run_id = f"run_sse_{uuid.uuid4().hex[:10]}"
-    with httpx.Client(timeout=120.0) as client:
+    with httpx.Client(timeout=120.0, headers=admin_hdr) as client:
         r_stream = client.post(
             f"{API_BASE}/rag/v2/query/stream",
             json={
@@ -402,7 +441,7 @@ def check_4_redis_fail_open_and_sse_replay() -> dict[str, Any]:
     fail_open_ok = 0
     fail_open_lats: list[float] = []
     try:
-        with httpx.Client(timeout=20.0) as client:
+        with httpx.Client(timeout=20.0, headers=admin_hdr) as client:
             for i in range(20):
                 t0 = time.perf_counter()
                 resp = client.post(
@@ -443,23 +482,62 @@ def check_5_standalone_mcp_security_idempotency() -> dict[str, Any]:
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
+    if MCP_AUTH_TOKEN:
+        headers["Authorization"] = f"Bearer {MCP_AUTH_TOKEN}"
+    if not MCP_SECRET:
+        raise RuntimeError("请设置 MCP_APPROVAL_SECRET 环境变量后再执行独立 MCP 签发验证")
+    use_container_exec = False
+    try:
+        with httpx.Client(timeout=5.0) as probe:
+            h_probe = probe.get(f"{MCP_BASE}/health")
+            h_probe.raise_for_status()
+            health_json = h_probe.json()
+    except (httpx.HTTPError, OSError):
+        use_container_exec = True
+        probe_out = subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                MCP_CONTAINER,
+                "/app/.venv/bin/python",
+                "-c",
+                "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=5).read().decode())",
+            ],
+            text=True,
+            timeout=15,
+        )
+        health_json = json.loads(probe_out.strip())
+
     with httpx.Client(timeout=15.0) as client:
-        h = client.get(f"{MCP_BASE}/health")
-        h.raise_for_status()
 
         def _mcp_call(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-            r = client.post(
-                f"{MCP_BASE}/mcp",
-                headers=headers,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": uuid.uuid4().hex[:8],
-                    "method": "tools/call",
-                    "params": {"name": tool_name, "arguments": args},
-                },
+            payload = {
+                "jsonrpc": "2.0",
+                "id": uuid.uuid4().hex[:8],
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": args},
+            }
+            if not use_container_exec:
+                r = client.post(f"{MCP_BASE}/mcp", headers=headers, json=payload)
+                r.raise_for_status()
+                return json.loads(r.json()["result"]["content"][0]["text"])
+            script = (
+                "import json, os, sys, httpx; "
+                "body = json.loads(sys.stdin.read()); "
+                "hdrs = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'}; "
+                "tok = os.getenv('MCP_AUTH_TOKEN', ''); "
+                "hdrs.update({'Authorization': f'Bearer {tok}'} if tok else {}); "
+                "r = httpx.post('http://127.0.0.1:8010/mcp', headers=hdrs, json=body, timeout=15.0); "
+                "r.raise_for_status(); "
+                "print(r.json()['result']['content'][0]['text'])"
             )
-            r.raise_for_status()
-            return json.loads(r.json()["result"]["content"][0]["text"])
+            out_txt = subprocess.check_output(
+                ["docker", "exec", "-i", MCP_CONTAINER, "/app/.venv/bin/python", "-c", script],
+                input=json.dumps(payload),
+                text=True,
+                timeout=20,
+            )
+            return json.loads(out_txt.strip())
 
         # 1) 未授权 viewer 角色 -> 403
         unauth = _mcp_call(
@@ -508,7 +586,8 @@ def check_5_standalone_mcp_security_idempotency() -> dict[str, Any]:
         ]
 
     out = {
-        "mcp_health": h.json(),
+        "mcp_health": health_json,
+        "via_container_exec": use_container_exec,
         "unauth_viewer_status": unauth.get("http_status"),
         "forged_hmac_status": forged.get("http_status"),
         "first_call_executed": replays[0].get("executed"),
@@ -578,9 +657,10 @@ async def _produce_alarm_storm_and_check_dlq() -> dict[str, Any]:
     print(f"  Produced {sent} alarm events across {len(boards)} boards in {produce_sec:.2f}s ({produce_eps} events/s)")
 
     # 等待 alarm-worker 完成消费聚合与 PG 落盘
+    admin_hdr = _default_admin_headers()
     t_wait = time.perf_counter()
     incidents: list[dict[str, Any]] = []
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, headers=admin_hdr) as client:
         for _ in range(30):
             r = client.get(f"{API_BASE}/ops/incidents?limit=100")
             r.raise_for_status()
@@ -597,7 +677,7 @@ async def _produce_alarm_storm_and_check_dlq() -> dict[str, Any]:
     )
 
     # 测试 Outbox 正常文档入库 + 毒丸 PDF 3 次重试进 DLQ
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=30.0, headers=admin_hdr) as client:
         kb_before = client.get(f"{API_BASE}/health").json().get("kb_version", 1)
 
         valid_md = (

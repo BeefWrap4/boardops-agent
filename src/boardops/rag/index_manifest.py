@@ -28,6 +28,7 @@ class IndexedFileRecord(BaseModel):
     page_or_section_count: int
     chunk_count: int
     updated_at: str
+    index_mode: str = "dense+hw_sparse"
 
 
 class ManifestDiff(BaseModel):
@@ -101,8 +102,8 @@ class IndexManifestStore:
         if self.manifest_path.exists():
             self.manifest_path.unlink()
 
-    def diff_files(self, current_files: list[Path]) -> ManifestDiff:
-        """对比磁盘当前文件集合与历史清单，计算新增/修改/未变/删除四类集合。"""
+    def diff_files(self, current_files: list[Path], *, want_dense: bool = True) -> ManifestDiff:
+        """对比磁盘当前文件集合与历史清单，计算新增/修改/未变/删除四类集合；曾降级为 hw_sparse_only 的文档在稠密在线后自动补建。"""
         diff = ManifestDiff()
         current_names: set[str] = set()
         for path in current_files:
@@ -112,7 +113,7 @@ class IndexManifestStore:
             prev = self._records.get(name)
             if prev is None:
                 diff.added.append(path)
-            elif prev.sha256 != digest:
+            elif prev.sha256 != digest or (want_dense and prev.index_mode == "hw_sparse_only"):
                 diff.modified.append(path)
             else:
                 diff.unchanged.append(path)
@@ -130,8 +131,9 @@ class IndexManifestStore:
         subsystem: str,
         page_or_section_count: int,
         chunk_count: int,
+        index_mode: str = "dense+hw_sparse",
     ) -> None:
-        """更新或插入单个文件的最新指纹记录。"""
+        """更新或插入单个文件的最新指纹与索引模式记录。"""
         self._records[path.name] = IndexedFileRecord(
             source_file=path.name,
             sha256=compute_file_sha256(path),
@@ -140,6 +142,7 @@ class IndexManifestStore:
             page_or_section_count=page_or_section_count,
             chunk_count=chunk_count,
             updated_at=datetime.now(UTC).isoformat(),
+            index_mode=index_mode,
         )
 
     def remove_record(self, source_file: str) -> None:
