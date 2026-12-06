@@ -1,6 +1,6 @@
 [project]
 name = "boardops-agent"
-version = "5.0.0"
+version = "5.3.0"
 description = "Embedded & Telecom Equipment Offline Log Patrol, Issue Triage & Guarded A/B Bank OAM Agent Platform"
 readme = "README.md"
 requires-python = ">=3.12"

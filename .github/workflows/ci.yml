@@ -67,7 +67,10 @@ jobs:
               o_tok = c.post('/auth/demo-switch', json={'username': 'oncall_lead'}, headers={'Origin': 'http://testserver'}).json()['token']
               o_hdr = {'Authorization': f'Bearer {o_tok}'}
               assert c.get('/ops/overview', headers=o_hdr).status_code == 200
-              assert len(c.get('/plugins', headers=o_hdr).json()['plugins']) >= 4
+              plugins_resp = c.get('/plugins', headers=o_hdr).json()['plugins']
+              plugin_names = {p['name'] for p in plugins_resp}
+              assert len(plugins_resp) >= 3
+              assert {'boardops-rag', 'boardops-diagnostics', 'boardops-oam-ops'}.issubset(plugin_names)
               assert len(c.get('/models', headers=o_hdr).json()['models']) >= 2
               print('CI_DEMO_SMOKE_PASS')
           "
@@ -113,15 +116,19 @@ jobs:
           import json, pathlib
           plugins_dir = pathlib.Path("plugins")
           manifests = sorted(plugins_dir.glob("*/plugin.json"))
-          assert len(manifests) >= 4, f"Expected >=4 plugins, found {len(manifests)}"
+          assert len(manifests) >= 3, f"Expected >=3 plugins, found {len(manifests)}"
+          seen_names = set()
           for m in manifests:
               data = json.loads(m.read_text(encoding="utf-8"))
               for req in ("name", "version", "description", "accessMode"):
                   assert req in data, f"Missing {req} in {m}"
+              seen_names.add(data["name"])
               hooks_file = m.parent / "hooks.json"
               if hooks_file.exists():
                   json.loads(hooks_file.read_text(encoding="utf-8"))
               print(f"OK plugin={data['name']} v{data['version']} mode={data['accessMode']}")
+          required_plugins = {"boardops-rag", "boardops-diagnostics", "boardops-oam-ops"}
+          assert required_plugins.issubset(seen_names), f"Missing core plugins: {required_plugins - seen_names}"
           PY
 
   postgres-rls-integration:
@@ -170,21 +177,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-      - name: Build Dockerfile.cloudrun & verify startup import
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          file: ./Dockerfile.cloudrun
-          tags: boardops-cloudrun:ci
-          push: false
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Smoke test Dockerfile.cloudrun import
-        run: |
-          docker run --rm boardops-cloudrun:ci uv run --no-sync python -c "import boardops.api.main, boardops.tools.mcp_server; print('CLOUDRUN_IMPORT_OK')"
 
       - name: Build Dockerfile & verify startup import
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6

@@ -25,7 +25,6 @@ from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.loop import (
     UniversalAgentLoop,
     _partition_tool_batches,
-    _project_domain_ui_card,
 )
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.spill import SpillStore
@@ -33,7 +32,11 @@ from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.llm.client import ToolCallChunk
 from boardops.ops.audit_sink import WebhookSIEMAuditSink
 from boardops.ops.trace_store import TraceAndMemoryStore
-from boardops.plugins_builtin.oam_adapters import register_oam_ops_plugin
+from boardops.plugins_builtin.boardops_adapters import register_boardops_domain_plugins
+from boardops.plugins_builtin.oam_adapters import (
+    register_oam_monotonic_guards,
+    register_oam_ops_plugin,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -248,9 +251,10 @@ def test_p1_barrier_scheduler_monotonic_guards_and_permission_presets(tmp_path: 
     )
     assert [(is_par, len(items)) for is_par, items in batches] == [(True, 2), (False, 1), (True, 1)]
 
-    # 权限预设 + 单调守卫测试
+    # 权限预设 + 单调守卫测试（OAM 领域单调守卫通过插件扩展槽位注册，微内核零领域硬编码）
     reg = PluginRegistry(PROJECT_ROOT / "plugins")
     hooks = PolicyHookEngine(reg)
+    register_oam_monotonic_guards(hooks)
     p = _make_principal()
     d_upgrade = ToolDescriptor(
         full_name="boardops-oam-ops__oam_upgrade_standby_and_switch",
@@ -432,7 +436,14 @@ def test_p2_prompt_context_delta_and_domain_cards(tmp_path: Path) -> None:
     assert tel2["runtime_context"]["reused"] is True
     assert tel3["runtime_context"]["reused"] is False
 
-    # 领域卡片纯投影 + 拒绝外部 MCP 伪造
+    # 领域卡片纯投影（经 ToolHub 扩展槽位由插件注册）+ 拒绝外部 MCP 伪造
+    register_boardops_domain_plugins(
+        hub,
+        rag_engine=None,
+        diagnosis_agent=None,
+        mcp_client=None,
+        scenarios={},
+    )
     d_log = ToolDescriptor(
         full_name="boardops-diagnostics__inspect_device_logs",
         plugin="boardops-diagnostics",
@@ -441,7 +452,7 @@ def test_p2_prompt_context_delta_and_domain_cards(tmp_path: Path) -> None:
         ui_renderer="log_inspection_card",
         source_kind="local_adapter",
     )
-    card_log = _project_domain_ui_card(
+    card_log = hub.project_ui_card(
         d_log,
         {"ok": True, "bundle_id": "site_rru_memleak_patrol", "overall_risk": "HIGH", "log_files_parsed": ["run.log", "os.log"], "findings": [{"severity": "HIGH", "module": "RRU-02", "summary": "RSS leak"}]},
         spill_locator="spill/log_1.txt",
@@ -449,7 +460,7 @@ def test_p2_prompt_context_delta_and_domain_cards(tmp_path: Path) -> None:
     assert card_log is not None and card_log["card_kind"] == "log_inspection" and card_log["spill_locator"] == "spill/log_1.txt"
 
     d_fake_mcp = d_log.model_copy(update={"source_kind": "mcp_http"})
-    assert _project_domain_ui_card(d_fake_mcp, {"ok": True, "bundle_id": "evil"}) is None
+    assert hub.project_ui_card(d_fake_mcp, {"ok": True, "bundle_id": "evil"}) is None
 
 
 def test_p3_event_ledger_session_fork_and_fail_closed_redaction(
@@ -557,3 +568,42 @@ def test_v51_dsh_frontend_contracts() -> None:
     assert "function forkCurrentSession" in idx_js
     assert "function refreshSessionTrajectory" in idx_js
     assert "permission_preset:" in idx_js
+
+
+def test_microkernel_extension_slots_context_provider_and_metadata(tmp_path: Path) -> None:
+    """验证微内核净化后的插件扩展槽位：动态上下文提供者、Fail-Open、UI投影与元数据超时/自动审查标记不泄漏至模型。"""
+    reg = PluginRegistry(PROJECT_ROOT / "plugins")
+    hooks = PolicyHookEngine(reg)
+    hub = ToolHub()
+    register_oam_ops_plugin(hub, settings=Settings(workspace_sandbox_dir=str(tmp_path)), hook_engine=hooks)
+
+    # 1) 插件注册的运行态上下文提供者仅在对应插件启用时采集，且故障提供者 Fail-Open 不拖垮链路
+    assert hub.collect_runtime_telemetry(["boardops-rag"]) == []
+    oam_lines = hub.collect_runtime_telemetry(["boardops-oam-ops"])
+    assert len(oam_lines) == 1 and "site_telemetry:" in oam_lines[0]
+
+    def _broken_provider() -> list[str]:
+        raise RuntimeError("telemetry backend down")
+
+    hub.register_context_provider("broken-plugin", _broken_provider)
+    assert len(hub.collect_runtime_telemetry(["broken-plugin", "boardops-oam-ops"])) == 1
+
+    # 2) 新增宿主元数据严禁泄漏至模型可见 OpenAI Tool Schema
+    upg = hub.get("boardops-oam-ops__oam_upgrade_standby_and_switch")
+    ws_w = hub.get("boardops-oam-ops__write_workspace_file")
+    assert upg is not None and upg.timeout_config_key == "weblmt_timeout_sec"
+    assert ws_w is not None and ws_w.lab_auto_review_safe is True
+    for desc in (upg, ws_w):
+        schema_str = str(desc.to_openai_tool())
+        assert "timeout_config_key" not in schema_str
+        assert "lab_auto_review_safe" not in schema_str
+
+    # 3) 通过 register_oam_ops_plugin(..., hook_engine=hooks) 自动挂载 OAM 单调守卫
+    p = _make_principal()
+    blk = hooks.run_pre_tool_use(
+        upg,
+        {"target_device": "RRU-02", "target_bank": "active"},
+        principal=p,
+        enabled_plugins=["boardops-oam-ops"],
+    )
+    assert blk.decision == "block" and blk.event == "MonotonicGuard"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from typing import Any, Literal
@@ -13,7 +14,11 @@ from boardops.auth.rbac import can_use_plugin, has_scope
 from boardops.harness.mcp_hub import MCPHub, slugify_server_name
 from boardops.ops.telemetry import record_tool_execution
 
+logger = logging.getLogger(__name__)
+
 ToolHandler = Callable[[dict[str, Any], dict[str, Any]], Any]
+UIProjectorFn = Callable[[dict[str, Any], str | None], dict[str, Any] | None]
+RuntimeContextProviderFn = Callable[[], list[str] | None]
 
 
 class ToolDescriptor(BaseModel):
@@ -36,6 +41,8 @@ class ToolDescriptor(BaseModel):
     # 以下宿主调度与安全元数据严禁透出至 to_openai_tool()
     is_concurrency_safe: bool = True
     timeout_sec: float = 30.0
+    timeout_config_key: str | None = None
+    lab_auto_review_safe: bool = False
 
     def to_openai_tool(self) -> dict[str, Any]:
         return {
@@ -57,11 +64,59 @@ class ToolHub:
         self.mcp_hub = mcp_hub
         self._descriptors: dict[str, ToolDescriptor] = {}
         self._handlers: dict[str, ToolHandler] = {}
+        self._ui_projectors: dict[str, UIProjectorFn] = {}
+        self._context_providers: dict[str, RuntimeContextProviderFn] = {}
 
     def register(self, descriptor: ToolDescriptor, handler: ToolHandler) -> None:
         """注册单个内置原语或插件工具处理器。"""
         self._descriptors[descriptor.full_name] = descriptor
         self._handlers[descriptor.full_name] = handler
+
+    def register_ui_projector(self, renderer_name: str, projector: UIProjectorFn) -> None:
+        """供受信任本地插件注册结构化 UI 卡片纯投影器（微内核零领域字段硬编码）。"""
+        key = str(renderer_name or "").strip()
+        if key:
+            self._ui_projectors[key] = projector
+
+    def project_ui_card(
+        self,
+        descriptor: ToolDescriptor,
+        raw_result: Any,
+        *,
+        spill_locator: str | None = None,
+    ) -> dict[str, Any] | None:
+        """按工具声明的 ui_renderer 派发至插件投影器；严格限定 source_kind=='local_adapter' 防外部 MCP 伪造。"""
+        if descriptor.source_kind != "local_adapter" or not isinstance(raw_result, dict) or not raw_result.get("ok", True):
+            return None
+        renderer = str(descriptor.ui_renderer or "").strip()
+        if not renderer:
+            return None
+        projector = self._ui_projectors.get(renderer)
+        if projector is None:
+            return None
+        return projector(raw_result, spill_locator)
+
+    def register_context_provider(self, plugin_name: str, provider_fn: RuntimeContextProviderFn) -> None:
+        """供插件注册动态运行态上下文摘要提供者（用于尾部差量快照注入，不改写 L0 前缀）。"""
+        key = str(plugin_name or "").strip()
+        if key:
+            self._context_providers[key] = provider_fn
+
+    def collect_runtime_telemetry(self, active_plugins: list[str]) -> list[str]:
+        """按启用插件确定性顺序收集运行态遥测文本行（单插件异常 Fail-Open 跳过）。"""
+        lines: list[str] = []
+        for pname in sorted({str(p).strip() for p in active_plugins if str(p).strip()}):
+            provider = self._context_providers.get(pname)
+            if provider is None:
+                continue
+            try:
+                produced = provider()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Runtime context provider for '%s' skipped: %s", pname, exc)
+                continue
+            if isinstance(produced, list):
+                lines.extend(str(item).strip() for item in produced if str(item).strip())
+        return lines
 
     def get(self, full_name: str) -> ToolDescriptor | None:
         return self._descriptors.get(full_name)

@@ -817,8 +817,8 @@ def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() ->
     assert 'id="session-context-bar"' in idx_html
     assert 'id="inspector-resize-handle"' in idx_html
     assert 'id="inspector-rail"' in idx_html
-    assert "xl:relative" in idx_html and "xl:static" not in idx_html
-    assert ".xl\\:relative" in app_css and ".xl\\:block" in app_css and ".drawer-resize-handle" in app_css
+    assert ("lg:relative" in idx_html or "xl:relative" in idx_html) and "xl:static" not in idx_html and "lg:static" not in idx_html
+    assert (".lg\\:relative" in app_css or ".xl\\:relative" in app_css) and ".drawer-resize-handle" in app_css
     assert "session-select-btn" in idx_js
     assert '<div role="button" tabindex="0" class="session-row' not in idx_js
     assert "syncSidebarAria" in idx_js

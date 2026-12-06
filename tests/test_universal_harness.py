@@ -54,7 +54,7 @@ class _ScriptedUniversalLLM:
 
 
 def test_microkernel_zero_domain_hardcoding_redline() -> None:
-    """核心架构红线校验：src/boardops/harness/ 微内核模块内严禁出现任何硬件插件或芯片硬编码字符串。"""
+    """核心架构红线校验：src/boardops/harness/ 微内核模块内严禁出现任何硬件/OAM领域插件或芯片硬编码字符串。"""
     harness_dir = Path(__file__).resolve().parents[1] / "src" / "boardops" / "harness"
     microkernel_files = [
         "registry.py",
@@ -63,10 +63,25 @@ def test_microkernel_zero_domain_hardcoding_redline() -> None:
         "mcp_hub.py",
         "builtins.py",
         "loop.py",
+        "context.py",
+        "compaction.py",
+        "spill.py",
         "cancellation.py",
         "sandbox.py",
     ]
-    forbidden = ("boardops-rag", "boardops-diagnostics", "LMK04828", "spi_bus_lockout")
+    forbidden = (
+        "boardops-rag",
+        "boardops-diagnostics",
+        "boardops-oam-ops",
+        "LMK04828",
+        "spi_bus_lockout",
+        "oam_upgrade_standby_and_switch",
+        "oam_gateway",
+        "log_inspection_card",
+        "issue_triage_card",
+        "oam_upgrade_card",
+        "weblmt_timeout_sec",
+    )
     for fname in microkernel_files:
         text = (harness_dir / fname).read_text(encoding="utf-8")
         for token in forbidden:

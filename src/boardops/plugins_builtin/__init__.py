@@ -18,9 +18,15 @@ def register_all_builtin_plugin_adapters(
     mcp_client: Any = None,
     scenarios: dict[str, Any] | None = None,
     settings: Settings | None = None,
+    hook_engine: Any = None,
 ) -> None:
     """统一注册三大核心插件适配器：boardops-rag、boardops-diagnostics、boardops-oam-ops。"""
-    register_oam_ops_plugin(tool_hub, mcp_client=mcp_client, settings=settings)
+    register_oam_ops_plugin(
+        tool_hub,
+        mcp_client=mcp_client,
+        settings=settings,
+        hook_engine=hook_engine,
+    )
     if rag_engine is not None or diagnosis_agent is not None or mcp_client is not None:
         register_boardops_domain_plugins(
             tool_hub,

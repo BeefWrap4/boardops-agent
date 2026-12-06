@@ -43,6 +43,7 @@ def build_runtime_context_snapshot(
     permission_preset: str = "guarded_standard",
     active_plugins: list[str] | None = None,
     site_summary: dict[str, Any] | None = None,
+    telemetry_lines: list[str] | None = None,
 ) -> tuple[str, str]:
     """构建 KV-Cache 友好的动态运行态快照（作为尾部 user 差量块注入，永不篡改 L0 stable_prefix）。"""
     preset_desc = {
@@ -66,6 +67,10 @@ def build_runtime_context_snapshot(
             f"- site_telemetry: site={site_id}, weblmt_slots={pool_active}/{pool_max}, "
             f"degraded={','.join(degraded) or 'none'}, warning={','.join(warning) or 'none'}"
         )
+    for tline in telemetry_lines or []:
+        clean = str(tline).strip()
+        if clean:
+            lines.append(clean if clean.startswith("- ") else f"- {clean}")
     text = "\n".join(lines)
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     return text, digest

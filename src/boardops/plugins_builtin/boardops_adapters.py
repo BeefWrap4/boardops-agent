@@ -19,6 +19,68 @@ from boardops.tools.log_inspector import inspect_log_bundle
 from boardops.tools.register_tools import parse_register_hex
 
 
+def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
+    """将四类现网离线日志巡检结果纯投影为前端结构化卡片。"""
+    if not (raw_res.get("bundle_id") or raw_res.get("log_files_parsed")):
+        return None
+    findings = raw_res.get("findings") if isinstance(raw_res.get("findings"), list) else []
+    compact_findings = [
+        {
+            "severity": str(f.get("severity") or "INFO"),
+            "category": str(f.get("category") or ""),
+            "module": str(f.get("module") or ""),
+            "summary": str(f.get("summary") or f.get("detail") or "")[:220],
+            "source": str(f.get("source") or f.get("file") or ""),
+        }
+        for f in findings[:8]
+        if isinstance(f, dict)
+    ]
+    parsed_files = raw_res.get("log_files_parsed")
+    file_list = (
+        list(parsed_files.keys())
+        if isinstance(parsed_files, dict)
+        else (list(parsed_files) if isinstance(parsed_files, list) else [])
+    )
+    return {
+        "type": "domain_card",
+        "card_kind": "log_inspection",
+        "bundle_id": str(raw_res.get("bundle_id") or "inline_log_bundle"),
+        "risk_level": str(raw_res.get("overall_risk") or raw_res.get("risk_level") or "MEDIUM").upper(),
+        "files": [str(x) for x in file_list[:8]],
+        "total_findings": len(findings),
+        "findings": compact_findings,
+        "injection_alerts": len(raw_res.get("injection_alerts") or []),
+        "decoded_registers_count": len(raw_res.get("decoded_registers") or []),
+        "spill_locator": spill_locator or "",
+    }
+
+
+def _project_issue_triage_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
+    """将问题单多源取证结果纯投影为前端结构化卡片。"""
+    if not (raw_res.get("ticket_id") or raw_res.get("target_module")):
+        return None
+    tkt = raw_res.get("ticket") if isinstance(raw_res.get("ticket"), dict) else {}
+    hints = raw_res.get("fault_tree_hints") if isinstance(raw_res.get("fault_tree_hints"), list) else []
+    log_rep = raw_res.get("log_report") if isinstance(raw_res.get("log_report"), dict) else {}
+    return {
+        "type": "domain_card",
+        "card_kind": "issue_triage",
+        "ticket_id": str(raw_res.get("ticket_id") or tkt.get("ticket_id") or "CUSTOM"),
+        "title": str(tkt.get("title") or raw_res.get("symptom") or "问题单多源取证")[:180],
+        "target_module": str(raw_res.get("target_module") or tkt.get("target_module") or "--"),
+        "upstream_module": str(raw_res.get("upstream_module") or tkt.get("upstream_module") or ""),
+        "reported_version": str(tkt.get("reported_version") or "--"),
+        "log_bundle_id": str(raw_res.get("log_bundle_id") or tkt.get("log_bundle_id") or ""),
+        "findings_count": len(log_rep.get("findings") or []),
+        "fault_tree_hints": [
+            str(h.get("root_cause") or h.get("summary") or h.get("device") or "")[:180]
+            for h in hints[:4]
+            if isinstance(h, dict)
+        ],
+        "spill_locator": spill_locator or "",
+    }
+
+
 def register_boardops_domain_plugins(
     tool_hub: ToolHub,
     *,
@@ -27,7 +89,9 @@ def register_boardops_domain_plugins(
     mcp_client: Any,
     scenarios: dict[str, Any],
 ) -> None:
-    """将硬件多源 RAG、寄存器位域解码、复合确定性诊断图与高危写工具注册为标准 ToolHub 工具。"""
+    """将硬件多源 RAG、寄存器位域解码、复合确定性诊断图与领域 UI 投影器注册至 ToolHub。"""
+    tool_hub.register_ui_projector("log_inspection_card", _project_log_inspection_card)
+    tool_hub.register_ui_projector("issue_triage_card", _project_issue_triage_card)
 
     # ==================== 1. boardops-rag（严格只读） ====================
     if rag_engine is not None:

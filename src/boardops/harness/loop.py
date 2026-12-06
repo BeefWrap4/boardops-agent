@@ -62,100 +62,6 @@ def _partition_tool_batches(
     return batches
 
 
-def _project_domain_ui_card(
-    desc: ToolDescriptor,
-    raw_res: Any,
-    *,
-    spill_locator: str | None = None,
-) -> dict[str, Any] | None:
-    """将受信任本地领域工具结果纯投影为前端结构化卡片（流式渲染与历史刷新回放复用同一契约）。"""
-    if desc.source_kind != "local_adapter" or not isinstance(raw_res, dict) or not raw_res.get("ok", True):
-        return None
-    kind = desc.ui_renderer
-    if kind == "log_inspection_card" and (raw_res.get("bundle_id") or raw_res.get("log_files_parsed")):
-        findings = raw_res.get("findings") if isinstance(raw_res.get("findings"), list) else []
-        compact_findings = [
-            {
-                "severity": str(f.get("severity") or "INFO"),
-                "category": str(f.get("category") or ""),
-                "module": str(f.get("module") or ""),
-                "summary": str(f.get("summary") or f.get("detail") or "")[:220],
-                "source": str(f.get("source") or f.get("file") or ""),
-            }
-            for f in findings[:8]
-            if isinstance(f, dict)
-        ]
-        parsed_files = raw_res.get("log_files_parsed")
-        file_list = list(parsed_files.keys()) if isinstance(parsed_files, dict) else (
-            list(parsed_files) if isinstance(parsed_files, list) else []
-        )
-        return {
-            "type": "domain_card",
-            "card_kind": "log_inspection",
-            "bundle_id": str(raw_res.get("bundle_id") or "inline_log_bundle"),
-            "risk_level": str(raw_res.get("overall_risk") or raw_res.get("risk_level") or "MEDIUM").upper(),
-            "files": [str(x) for x in file_list[:8]],
-            "total_findings": len(findings),
-            "findings": compact_findings,
-            "injection_alerts": len(raw_res.get("injection_alerts") or []),
-            "decoded_registers_count": len(raw_res.get("decoded_registers") or []),
-            "spill_locator": spill_locator or "",
-        }
-    if kind == "issue_triage_card" and (raw_res.get("ticket_id") or raw_res.get("target_module")):
-        tkt = raw_res.get("ticket") if isinstance(raw_res.get("ticket"), dict) else {}
-        hints = raw_res.get("fault_tree_hints") if isinstance(raw_res.get("fault_tree_hints"), list) else []
-        log_rep = raw_res.get("log_report") if isinstance(raw_res.get("log_report"), dict) else {}
-        return {
-            "type": "domain_card",
-            "card_kind": "issue_triage",
-            "ticket_id": str(raw_res.get("ticket_id") or tkt.get("ticket_id") or "CUSTOM"),
-            "title": str(tkt.get("title") or raw_res.get("symptom") or "问题单多源取证")[:180],
-            "target_module": str(raw_res.get("target_module") or tkt.get("target_module") or "--"),
-            "upstream_module": str(raw_res.get("upstream_module") or tkt.get("upstream_module") or ""),
-            "reported_version": str(tkt.get("reported_version") or "--"),
-            "log_bundle_id": str(raw_res.get("log_bundle_id") or tkt.get("log_bundle_id") or ""),
-            "findings_count": len(log_rep.get("findings") or []),
-            "fault_tree_hints": [
-                str(h.get("root_cause") or h.get("summary") or h.get("device") or "")[:180]
-                for h in hints[:4]
-                if isinstance(h, dict)
-            ],
-            "spill_locator": spill_locator or "",
-        }
-    if kind == "oam_upgrade_card" and (raw_res.get("module_id") or raw_res.get("banks") or raw_res.get("target_device")):
-        banks = raw_res.get("banks") if isinstance(raw_res.get("banks"), dict) else {}
-        if not banks and isinstance(raw_res.get("banks_after"), dict):
-            banks = raw_res["banks_after"]
-        bank_rows = [
-            {
-                "bank": str(bk),
-                "version": str(info.get("version") or "--"),
-                "state": str(info.get("state") or "--"),
-                "boot_count": int(info.get("boot_count") or 0),
-            }
-            for bk, info in banks.items()
-            if isinstance(info, dict)
-        ]
-        return {
-            "type": "domain_card",
-            "card_kind": "oam_upgrade",
-            "module_id": str(raw_res.get("module_id") or raw_res.get("target_device") or "--"),
-            "active_bank": str(raw_res.get("active_bank") or raw_res.get("active_bank_after") or "--"),
-            "status": str(
-                raw_res.get("upgrade_status")
-                or raw_res.get("status")
-                or ("ROLLED_BACK" if raw_res.get("rolled_back") else "INSPECTED")
-            ),
-            "rolled_back": bool(raw_res.get("rolled_back", False)),
-            "source_type": str(raw_res.get("source_type") or ""),
-            "target_env": str(raw_res.get("target_env") or ""),
-            "approver": str(raw_res.get("approver") or ""),
-            "banks": bank_rows,
-            "summary": str(raw_res.get("summary") or raw_res.get("message") or "")[:220],
-        }
-    return None
-
-
 class UniversalAgentLoop:
     """领域无关微内核：驱动原生 Function Calling 多步循环、子代理扇出与通用 HITL 检查点续跑。"""
 
@@ -243,27 +149,8 @@ class UniversalAgentLoop:
             return ""
         return ""
 
-    def _collect_site_context_summary(self, active_plugins: list[str]) -> dict[str, Any] | None:
-        if "boardops-oam-ops" not in active_plugins:
-            return None
-        try:
-            from boardops.tools.oam_gateway import get_station_oam_gateway
-
-            gw = get_station_oam_gateway()
-            pool = gw.get_session_pool_status()
-            topo = gw.query_station_oam("DSP TOPO", owner="context_snapshot")
-            nodes = (topo.get("data") or {}).get("topology") or []
-            degraded = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "DEGRADED"]
-            warning = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "WARNING"]
-            return {
-                "site_id": str((topo.get("data") or {}).get("site_id") or "SITE-CD-LAB-01"),
-                "pool_active": int(pool.get("active_count") or 0),
-                "pool_max": int(pool.get("max_sessions") or 3),
-                "degraded_modules": degraded,
-                "warning_modules": warning,
-            }
-        except Exception:  # noqa: BLE001
-            return None
+    def _collect_runtime_telemetry_lines(self, active_plugins: list[str]) -> list[str]:
+        return self.tool_hub.collect_runtime_telemetry(active_plugins)
 
     def _resolve_provider_model(
         self,
@@ -791,7 +678,7 @@ class UniversalAgentLoop:
             rt_ctx_text, rt_ctx_hash = build_runtime_context_snapshot(
                 permission_preset=permission_preset,
                 active_plugins=active_plugins,
-                site_summary=self._collect_site_context_summary(active_plugins),
+                telemetry_lines=self._collect_runtime_telemetry_lines(active_plugins),
             )
             prev_rt_hash = self._last_runtime_context_hash(sid, principal)
             rt_ctx_reused = bool(prev_rt_hash and prev_rt_hash == rt_ctx_hash)
@@ -918,15 +805,18 @@ class UniversalAgentLoop:
             ]
         eff_plugin_configs = plugin_configs if isinstance(plugin_configs, dict) else {}
         harness_cfg = eff_plugin_configs.get("harness") if isinstance(eff_plugin_configs.get("harness"), dict) else {}
-        oam_cfg = eff_plugin_configs.get("boardops-oam-ops") if isinstance(eff_plugin_configs.get("boardops-oam-ops"), dict) else {}
         spill_inline_limit = max(2000, min(32000, int(harness_cfg.get("spill_max_inline_chars", self.hooks.MAX_TOOL_OUTPUT_CHARS))))
         compact_pressure_ratio = max(0.50, min(0.95, float(harness_cfg.get("auto_compact_trigger_pct", 82)) / 100.0))
         default_tool_timeout_sec = max(5.0, min(120.0, float(harness_cfg.get("default_tool_timeout_sec", 30.0))))
-        oam_weblmt_timeout_sec = max(10.0, min(120.0, float(oam_cfg.get("weblmt_timeout_sec", 45.0))))
 
         def _tool_timeout(desc: ToolDescriptor) -> float:
-            if desc.plugin == "boardops-oam-ops" and desc.short_name.startswith("oam_"):
-                return oam_weblmt_timeout_sec
+            if desc.timeout_config_key:
+                plugin_cfg = eff_plugin_configs.get(desc.plugin)
+                if isinstance(plugin_cfg, dict) and desc.timeout_config_key in plugin_cfg:
+                    try:
+                        return max(1.0, min(120.0, float(plugin_cfg[desc.timeout_config_key])))
+                    except (TypeError, ValueError):
+                        pass
             raw_t = float(desc.timeout_sec or 30.0)
             return default_tool_timeout_sec if abs(raw_t - 30.0) < 1e-6 else max(1.0, raw_t)
 
@@ -1476,8 +1366,8 @@ class UniversalAgentLoop:
                     principal=principal,
                 )
 
-                # 领域纯投影结构化卡片（严格限定 source_kind=="local_adapter"，杜绝外部 MCP 伪造 UI 块）
-                domain_card = _project_domain_ui_card(desc, raw_res, spill_locator=spill_loc)
+                # 领域纯投影结构化卡片（由插件注册投影器，严格限定 source_kind=="local_adapter"，杜绝外部 MCP 伪造 UI 块）
+                domain_card = self.tool_hub.project_ui_card(desc, raw_res, spill_locator=spill_loc)
                 if domain_card is not None:
                     yield {"event": "domain_card", "card": domain_card}
                     ui_blocks.append(domain_card)
@@ -2205,7 +2095,7 @@ class UniversalAgentLoop:
             }
         ]
         if desc is not None:
-            resumed_card = _project_domain_ui_card(desc, safe_result_obj)
+            resumed_card = self.tool_hub.project_ui_card(desc, safe_result_obj)
             if resumed_card is not None:
                 receipt_blocks.append(resumed_card)
         self.store.append_chat_message(

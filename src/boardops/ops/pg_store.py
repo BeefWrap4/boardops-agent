@@ -410,7 +410,7 @@ class PostgresTraceStore:
         self._init_rls_policies()
 
     def _init_rls_policies(self) -> None:
-        """为全部 16 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
+        """为全部 18 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
         all_rls_tables = (
             "chat_sessions",
             "chat_messages",

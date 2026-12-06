@@ -10,6 +10,7 @@ from typing import Any
 
 from boardops.auth.models import Principal
 from boardops.config import Settings, get_settings
+from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.tools.oam_gateway import get_station_oam_gateway
@@ -20,14 +21,123 @@ _MAX_WORKSPACE_FILE_COUNT = 50
 _MAX_WORKSPACE_READ_BYTES = 64 * 1024
 
 
+def _guard_forbid_active_bank_write(
+    descriptor: ToolDescriptor,
+    arguments: dict[str, Any],
+    principal: Principal,
+    tainted_by_external: bool,
+) -> str | None:
+    """OAM 单调不可绕过守卫 1：严禁对运行主区（Active Bank）直接刷写固件。"""
+    _ = (principal, tainted_by_external)
+    if descriptor.short_name != "oam_upgrade_standby_and_switch":
+        return None
+    target_bank = str(arguments.get("target_bank") or "standby").strip().lower()
+    if target_bank != "standby":
+        return (
+            f"单调安全守卫拦截：严禁直接覆盖运行主区（target_bank='{target_bank}'），"
+            "只允许先写入备区（standby）完成校验后再受控倒换。"
+        )
+    return None
+
+
+def _guard_forbid_unverified_prod_firmware(
+    descriptor: ToolDescriptor,
+    arguments: dict[str, Any],
+    principal: Principal,
+    tainted_by_external: bool,
+) -> str | None:
+    """OAM 单调不可绕过守卫 2：严禁将开发者未签名自打包版本刷入生产网元。"""
+    _ = (principal, tainted_by_external)
+    if descriptor.short_name != "oam_upgrade_standby_and_switch":
+        return None
+    src_type = str(arguments.get("source_type") or "artifact_portal").strip().lower()
+    target_env = str(arguments.get("target_env") or "lab").strip().lower()
+    if src_type == "developer_bundle" and target_env not in ("lab", "staging"):
+        return (
+            f"单调安全守卫拦截：开发者自打包未签名固件（developer_bundle）仅允许在 lab/staging 台架验证，"
+            f"严禁刷入 '{target_env}' 环境。"
+        )
+    return None
+
+
+def register_oam_monotonic_guards(hook_engine: PolicyHookEngine) -> None:
+    """将 OAM 主备区与未签名生产固件红线注册到通用 PolicyHookEngine 单调守卫槽位。"""
+    hook_engine.register_monotonic_guard("monotonic_forbid_active_bank_write", _guard_forbid_active_bank_write)
+    hook_engine.register_monotonic_guard(
+        "monotonic_forbid_unverified_prod_firmware",
+        _guard_forbid_unverified_prod_firmware,
+    )
+
+
+def _project_oam_upgrade_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
+    """将主备区巡检/升级结果纯投影为前端结构化卡片。"""
+    _ = spill_locator
+    if not (raw_res.get("module_id") or raw_res.get("banks") or raw_res.get("target_device")):
+        return None
+    banks = raw_res.get("banks") if isinstance(raw_res.get("banks"), dict) else {}
+    if not banks and isinstance(raw_res.get("banks_after"), dict):
+        banks = raw_res["banks_after"]
+    bank_rows = [
+        {
+            "bank": str(bk),
+            "version": str(info.get("version") or "--"),
+            "state": str(info.get("state") or "--"),
+            "boot_count": int(info.get("boot_count") or 0),
+        }
+        for bk, info in banks.items()
+        if isinstance(info, dict)
+    ]
+    return {
+        "type": "domain_card",
+        "card_kind": "oam_upgrade",
+        "module_id": str(raw_res.get("module_id") or raw_res.get("target_device") or "--"),
+        "active_bank": str(raw_res.get("active_bank") or raw_res.get("active_bank_after") or "--"),
+        "status": str(
+            raw_res.get("upgrade_status")
+            or raw_res.get("status")
+            or ("ROLLED_BACK" if raw_res.get("rolled_back") else "INSPECTED")
+        ),
+        "rolled_back": bool(raw_res.get("rolled_back", False)),
+        "source_type": str(raw_res.get("source_type") or ""),
+        "target_env": str(raw_res.get("target_env") or ""),
+        "approver": str(raw_res.get("approver") or ""),
+        "banks": bank_rows,
+        "summary": str(raw_res.get("summary") or raw_res.get("message") or "")[:220],
+    }
+
+
+def _collect_oam_site_telemetry() -> list[str] | None:
+    """采集站级 BBU-HUB-RRU 拓扑与 WebLMT 会话池摘要，供微内核作为尾部差量上下文注入。"""
+    gw = get_station_oam_gateway()
+    pool = gw.get_session_pool_status()
+    topo = gw.query_station_oam("DSP TOPO", owner="context_snapshot")
+    nodes = (topo.get("data") or {}).get("topology") or []
+    degraded = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "DEGRADED"]
+    warning = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "WARNING"]
+    site_id = str((topo.get("data") or {}).get("site_id") or "SITE-CD-LAB-01")
+    pool_active = int(pool.get("active_count") or 0)
+    pool_max = int(pool.get("max_sessions") or 3)
+    return [
+        (
+            f"site_telemetry: site={site_id}, weblmt_slots={pool_active}/{pool_max}, "
+            f"degraded={','.join(degraded) or 'none'}, warning={','.join(warning) or 'none'}"
+        )
+    ]
+
+
 def register_oam_ops_plugin(
     tool_hub: ToolHub,
     *,
     mcp_client: Any = None,
     settings: Settings | None = None,
+    hook_engine: PolicyHookEngine | None = None,
 ) -> None:
-    """将站级 OAM 维护网关、主备区换包状态机与隔离工作区文件工具注册至 ToolHub。"""
+    """将站级 OAM 维护网关、主备区换包状态机、单调守卫与隔离工作区文件工具注册至微内核扩展槽位。"""
     cfg = settings or get_settings()
+    if hook_engine is not None:
+        register_oam_monotonic_guards(hook_engine)
+    tool_hub.register_ui_projector("oam_upgrade_card", _project_oam_upgrade_card)
+    tool_hub.register_context_provider("boardops-oam-ops", _collect_oam_site_telemetry)
 
     def _workspace_base() -> Path:
         base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else Path(cfg.workspace_sandbox_dir)
@@ -91,6 +201,7 @@ def register_oam_ops_plugin(
             source_kind="local_adapter",
             is_concurrency_safe=False,
             timeout_sec=15.0,
+            timeout_config_key="weblmt_timeout_sec",
         ),
         _query_station_topology,
     )
@@ -126,6 +237,7 @@ def register_oam_ops_plugin(
             source_kind="local_adapter",
             is_concurrency_safe=False,
             timeout_sec=15.0,
+            timeout_config_key="weblmt_timeout_sec",
         ),
         _inspect_module_banks,
     )
@@ -182,6 +294,7 @@ def register_oam_ops_plugin(
             risk_level="read",
             trust_boundary="external",
             source_kind="local_adapter",
+            timeout_config_key="weblmt_timeout_sec",
         ),
         _verify_firmware_package,
     )
@@ -270,6 +383,7 @@ def register_oam_ops_plugin(
             source_kind="local_adapter",
             is_concurrency_safe=False,
             timeout_sec=60.0,
+            timeout_config_key="weblmt_timeout_sec",
             approval_param_defaults={
                 "target_bank": "standby",
                 "target_env": "lab",
@@ -438,6 +552,7 @@ def register_oam_ops_plugin(
             source_kind="local_adapter",
             is_concurrency_safe=False,
             timeout_sec=20.0,
+            lab_auto_review_safe=True,
         ),
         _write_file,
     )

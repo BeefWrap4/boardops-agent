@@ -16,7 +16,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from urllib.parse import quote, urlparse
 
 import anyio
@@ -24,15 +24,42 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, Response, Uploa
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from pydantic import BaseModel, Field
 
 from boardops.agent.graph import BoardDiagnosisAgent
 from boardops.agent.state import DiagnosisReport
+from boardops.api.schemas import (
+    AgentApprovalResumeRequest,
+    AgentDiagnoseRequest,
+    AgentFollowupRequest,
+    ApiKeyCreateRequest,
+    AuthLoginRequest,
+    ChatSessionCreateRequest,
+    ChatSessionForkRequest,
+    ChatSessionRenameRequest,
+    ChatStreamRequest,
+    DemoSwitchRequest,
+    GuardrailTestRequest,
+    IamUserCreateRequest,
+    IamUserUpdateRequest,
+    InChatApprovalRequest,
+    LLMPingRequest,
+    MessageFeedbackRequest,
+    MultimodalPresetRequest,
+    OidcExchangeRequest,
+    RagIngestRequest,
+    RagQueryRequest,
+    RagV2IngestRequest,
+    RagV2QueryRequest,
+    RegisterParseRequest,
+    RuntimeMCPConnectRequest,
+    ScenarioPreprocessResponse,
+    TenantQuotaUpdateRequest,
+    UserPluginSettingsUpdateRequest,
+)
 from boardops.auth import (
     ROLE_POLICIES,
     AuthService,
     Principal,
-    RoleName,
     can_access_admin,
     can_connect_external_mcp,
     can_manage_iam,
@@ -82,7 +109,6 @@ from boardops.rag.multimodal import (
     validate_image_magic_bytes,
 )
 from boardops.simulator.board_sim import (
-    AlarmStormSummary,
     aggregate_alarm_storm,
     build_builtin_scenarios,
 )
@@ -186,8 +212,8 @@ async def _lifespan(_app: FastAPI):
 # 初始化 FastAPI 应用实例，启动期强制执行生产安全红线校验
 app = FastAPI(
     title="BoardOps-Agent API",
-    version="5.0.0",
-    description="通用微内核插件化 Agent Harness + 企业级 IAM/RBAC/PG RLS + 容器真沙箱/OIDC/防风暴 SIEM + 自动化评测与硬件分布式诊断平台",
+    version="5.3.0",
+    description="DSH 级微内核插件化 Agent Harness + 电信/嵌入式离线日志巡检与受控主备区 OAM + 企业级 IAM/RBAC/PG 18表 FORCE RLS 分布式平台",
     lifespan=_lifespan,
 )
 init_telemetry(app, expose_metrics=False)
@@ -750,7 +776,7 @@ def get_diagnosis_agent() -> BoardDiagnosisAgent:
 
 
 def get_plugin_registry() -> PluginRegistry:
-    """获取进程内标准双插件包注册表（plugins/boardops-rag & plugins/boardops-diagnostics）。"""
+    """获取进程内三大核心领域插件注册表（boardops-rag / boardops-diagnostics / boardops-oam-ops）。"""
     global _PLUGIN_REGISTRY
     if _PLUGIN_REGISTRY is None:
         with _SINGLETON_LOCK:
@@ -842,6 +868,7 @@ def get_tool_hub() -> ToolHub:
                     mcp_client=get_mcp_client(),
                     scenarios=SCENARIOS,
                     settings=get_settings(),
+                    hook_engine=get_hook_runner(),
                 )
                 _TOOL_HUB = hub
     return _TOOL_HUB
@@ -1082,30 +1109,6 @@ def _format_sse(event_name: str, payload: dict[str, Any], *, event_id: str | Non
     return f"{prefix}event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-class RegisterParseRequest(BaseModel):
-    """寄存器解码接口请求体（FastAPI 自动按此模型校验入参 JSON）。"""
-
-    schema_id: str = Field(min_length=1, max_length=128)
-    hex_value: str = Field(min_length=1, max_length=64)
-
-
-class LLMPingRequest(BaseModel):
-    """模型网关连通性测试请求体。"""
-
-    prompt: str = Field(default="用一句话说明什么是锁相环（PLL）失锁。", min_length=1, max_length=4000)
-    provider: ProviderName | None = None
-    model: str | None = None
-
-
-class ScenarioPreprocessResponse(BaseModel):
-    """告警预处理接口返回体：包含降噪后的告警摘要 + 自动解码出的异常寄存器清单。"""
-
-    scenario_id: str
-    title: str
-    storm_summary: AlarmStormSummary
-    decoded_registers: list[RegisterParseResult]
-
-
 @app.get("/health")
 async def health() -> dict[str, Any]:
     """非阻塞健康检查接口：避免同步 Redis ping 阻塞事件循环。"""
@@ -1252,23 +1255,6 @@ def llm_ping(req: LLMPingRequest, request: Request) -> LLMResponse:
             raise HTTPException(status_code=502, detail="模型网关探测失败，请检查后端日志。") from exc
 
 
-class RagIngestRequest(BaseModel):
-    """V1 手册入库参数。"""
-
-    chunk_size: int = Field(default=800, ge=200, le=4000)
-    chunk_overlap: int = Field(default=120, ge=0, le=1000)
-    recreate: bool = True
-
-
-class RagQueryRequest(BaseModel):
-    """V1 手册问答请求体。"""
-
-    question: str = Field(min_length=1, max_length=12000)
-    top_k: int = Field(default=5, ge=1, le=20)
-    provider: ProviderName | None = None
-    model: str | None = None
-
-
 @app.post("/rag/ingest", response_model=IngestReport)
 def rag_ingest(req: RagIngestRequest, request: Request) -> IngestReport:
     """扫描 data/datasheets/*.pdf 并写入 Qdrant 向量库（破坏性全局重建仅限主控租户系统运维）。"""
@@ -1312,29 +1298,6 @@ def rag_query(req: RagQueryRequest, request: Request) -> RagAnswer:
         except Exception as exc:
             logger.exception("RAG V1 query failed")
             raise HTTPException(status_code=500, detail="RAG V1 检索问答失败。") from exc
-
-
-class RagV2IngestRequest(BaseModel):
-    """V2 结构化混合检索入库参数。"""
-
-    max_chunk_chars: int = Field(default=1000, ge=200, le=4000)
-    max_table_chars: int = Field(default=2400, ge=400, le=8000)
-    recreate: bool = True
-
-
-class RagV2QueryRequest(BaseModel):
-    """V2/V3 混合检索 + 多源过滤 + ACL 隔离 + 精排问答请求体。"""
-
-    question: str = Field(min_length=1, max_length=12000)
-    top_k: int = Field(default=5, ge=1, le=20)
-    use_reranker: bool = False
-    use_cache: bool = True
-    doc_types: list[str] | None = None
-    subsystems: list[str] | None = None
-    chip_models: list[str] | None = None
-    provider: ProviderName | None = None
-    model: str | None = None
-    run_id: str | None = Field(default=None, max_length=64)
 
 
 @app.post("/rag/v2/ingest", response_model=IngestReport)
@@ -1745,37 +1708,6 @@ def replay_sse_stream(
             "X-Replayed-Count": str(len(events)),
         },
     )
-
-
-class AgentDiagnoseRequest(BaseModel):
-    """LangGraph 单板告警诊断 Agent 请求体（支持 PG Checkpoint thread_id 与高危操作审批中断）。"""
-
-    scenario_id: str = Field(min_length=1, max_length=128)
-    session_id: str | None = Field(default=None, max_length=128)
-    thread_id: str | None = Field(default=None, max_length=128)
-    run_id: str | None = Field(default=None, max_length=64)
-    require_approval: bool = False
-    provider: ProviderName | None = None
-    model: str | None = None
-    max_retries: int = Field(default=1, ge=0, le=3)
-
-
-class AgentApprovalResumeRequest(BaseModel):
-    """人工审批恢复请求体（审批人强制取服务端 JWT Principal，忽略客户端伪造字段）。"""
-
-    approved: bool
-    approver: str = ""
-    idempotency_key: str | None = Field(default=None, max_length=128)
-    reason: str = Field(default="", max_length=1000)
-
-
-class AgentFollowupRequest(BaseModel):
-    """基于多轮会话记忆的故障追问请求体。"""
-
-    session_id: str = Field(min_length=1, max_length=128)
-    question: str = Field(min_length=1, max_length=12000)
-    provider: ProviderName | None = None
-    model: str | None = None
 
 
 def _persist_diagnosis_trace_and_memory(
@@ -2197,48 +2129,6 @@ def list_ops_tool_checkpoints(request: Request, limit: int = 40) -> list[dict[st
 # ==================== v4.0 企业级双模真鉴权（JWT / API Key）与静态 IAM 治理接口 ====================
 
 
-class AuthLoginRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=1, max_length=128)
-
-
-class DemoSwitchRequest(BaseModel):
-    username: str = Field(default="oncall_lead", min_length=1, max_length=64)
-
-
-class ApiKeyCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
-    scopes: list[str] = ["chat", "rag", "tools:read"]
-
-
-class IamUserCreateRequest(BaseModel):
-    # 细粒度字符集与长度校验放在 AuthService.create_user_by_admin 中（确保先执行 RBAC 403 再校验业务字段）
-    username: str = Field(min_length=1, max_length=64)
-    display_name: str = Field(default="", max_length=128)
-    password: str = Field(min_length=1, max_length=128)
-    role: RoleName = "engineer"
-    dept: str = Field(default="general", max_length=64)
-    security_clearance: int = Field(default=1, ge=0, le=3)
-    quota_daily_tokens: int | None = Field(default=None, ge=0, le=2_000_000_000)
-
-
-class IamUserUpdateRequest(BaseModel):
-    role: RoleName | None = None
-    dept: str | None = Field(default=None, max_length=64)
-    security_clearance: int | None = Field(default=None, ge=0, le=3)
-    quota_daily_tokens: int | None = Field(default=None, ge=0, le=2_000_000_000)
-    is_active: bool | None = None
-
-
-class TenantQuotaUpdateRequest(BaseModel):
-    quota_rpm: int = Field(default=120, ge=0, le=100_000)
-    quota_daily_tokens: int = Field(default=500_000, ge=0, le=2_000_000_000)
-
-
-class OidcExchangeRequest(BaseModel):
-    id_token: str = Field(min_length=1, max_length=16384)
-
-
 def _auth_payload(principal: Principal, token: str | None = None) -> dict[str, Any]:
     settings = get_settings()
     pol = get_role_policy(principal.role)
@@ -2488,14 +2378,6 @@ def iam_update_tenant_quota(req: TenantQuotaUpdateRequest, request: Request) -> 
 # ==================== v4.0 动态外部 MCP 热接入与插件生态接口 ====================
 
 
-class RuntimeMCPConnectRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
-    url: str = Field(min_length=1, max_length=2048)
-    owner_scope: str = Field(default="user", max_length=16)  # "user" | "tenant"
-    default_risk_level: str = Field(default="read", max_length=16)  # "read" | "write"
-    auth_headers: dict[str, str] | None = None
-
-
 @app.get("/plugins/mcp")
 def list_runtime_mcp(request: Request) -> list[dict[str, Any]]:
     principal = _resolve_principal(request)
@@ -2586,13 +2468,6 @@ def get_selectable_models(request: Request) -> dict[str, Any]:
         m for m in catalog.get("models", []) if qm.is_model_allowed(principal, str(m.get("id") or m.get("model") or ""))
     ]
     return {**catalog, "models": filtered_models}
-
-
-class UserPluginSettingsUpdateRequest(BaseModel):
-    default_enabled_plugins: list[str] | None = None
-    disabled_tools: list[str] | None = None
-    plugin_configs: dict[str, dict[str, Any]] | None = None
-    expected_revision: int | None = Field(default=None, ge=0)
 
 
 @app.get("/plugins/settings")
@@ -2772,46 +2647,6 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
     }
 
 
-class ChatSessionCreateRequest(BaseModel):
-    title: str = Field(default="新对话", max_length=128)
-    enabled_plugins: list[str] | None = None
-    model_provider: ProviderName = "local"
-    model_name: str = Field(default="", max_length=128)
-
-
-class ChatStreamRequest(BaseModel):
-    session_id: str | None = Field(default=None, max_length=128)
-    message: str = Field(min_length=1, max_length=12000)
-    enabled_plugins: list[str] | None = None
-    provider: ProviderName | None = None
-    model: str | None = None
-    use_cache: bool = True
-    scenario_id: str | None = Field(default=None, max_length=128)
-    image_base64: str | None = Field(default=None, max_length=14_500_000)
-    image_mime: str = Field(default="image/png", max_length=64)
-    preset_diagram_id: str | None = Field(default=None, max_length=128)
-    permission_preset: Literal["readonly_patrol", "guarded_standard", "lab_auto_review"] = "guarded_standard"
-    run_id: str | None = Field(default=None, max_length=64)
-
-
-class InChatApprovalRequest(BaseModel):
-    thread_id: str = Field(default="", max_length=128)
-    checkpoint_id: str = Field(default="", max_length=128)
-    approved: bool
-    approver: str = ""
-    reason: str = Field(default="", max_length=1000)
-    idempotency_key: str | None = Field(default=None, max_length=128)
-
-
-class MessageFeedbackRequest(BaseModel):
-    session_id: str = Field(min_length=1, max_length=128)
-    message_id: str = Field(min_length=1, max_length=128)
-    rating: Literal[-1, 1]
-    reason: str = Field(default="", max_length=1000)
-    model_name: str = Field(default="", max_length=128)
-    plugins: list[str] = []
-
-
 @app.get("/chat/sessions")
 def list_chat_sessions(request: Request, limit: int = 50) -> list[dict[str, Any]]:
     """查询当前已认证用户本人的持久化多轮对话列表（严格按 tenant_id + owner_user_id / PG RLS 隔离）。"""
@@ -2928,16 +2763,6 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
         "context_telemetry": ctx_tel,
         "pending_checkpoints": pending_ckpts,
     }
-
-
-class ChatSessionRenameRequest(BaseModel):
-    title: str | None = Field(default=None, max_length=128)
-    pinned: bool | None = None
-
-
-class ChatSessionForkRequest(BaseModel):
-    title: str | None = Field(default=None, max_length=128)
-    up_to_message_id: int | None = Field(default=None, ge=1)
 
 
 @app.post("/chat/sessions/{session_id}/fork")
@@ -3548,11 +3373,6 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
     )
 
 
-class GuardrailTestRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=20000)
-    redact_for_cloud: bool = True
-
-
 @app.post("/ops/guardrail/check", response_model=GuardrailCheckResult)
 def check_guardrail(req: GuardrailTestRequest, request: Request) -> GuardrailCheckResult:
     """在线测试提示词注入检测与上云前敏感 IP/MAC/SN/密钥自动脱敏（需认证）。"""
@@ -3668,13 +3488,6 @@ def get_multimodal_preset_image(preset_id: str) -> Response:
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(content=png_bytes, media_type="image/png")
-
-
-class MultimodalPresetRequest(BaseModel):
-    preset_id: str = Field(min_length=1, max_length=128)
-    question: str | None = Field(default=None, max_length=4000)
-    provider: ProviderName | None = None
-    model: str | None = None
 
 
 @app.post("/multimodal/analyze-preset", response_model=MultimodalAnalysisResult)
