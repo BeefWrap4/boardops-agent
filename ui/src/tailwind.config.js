@@ -8,7 +8,7 @@ module.exports = {
     extend: {
       fontFamily: {
         sans: ['"Inter"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"JetBrains Mono"', '"Consolas"', 'ui-monospace', 'monospace'],
+        mono: ['"SF Mono"', '"JetBrains Mono"', '"Consolas"', '"PingFang SC"', '"Microsoft YaHei"'],
       },
       colors: {
         sidebar: '#F7F8FA',

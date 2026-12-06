@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -26,6 +27,39 @@ def is_context_dependent_query(message: str, *, history_turns_count: int) -> boo
     return bool(_FOLLOWUP_COREF_RE.search(stripped) and "0x" not in stripped.lower())
 
 
+def build_runtime_context_snapshot(
+    *,
+    permission_preset: str = "guarded_standard",
+    active_plugins: list[str] | None = None,
+    site_summary: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """构建 KV-Cache 友好的动态运行态快照（作为尾部 user 差量块注入，永不篡改 L0 stable_prefix）。"""
+    preset_desc = {
+        "readonly_patrol": "只读巡检模式（禁止任何写操作与设备变更，写工具直接拦截）",
+        "guarded_standard": "受控运维模式（只读直通，写操作强制对话内 HITL 人工审批）",
+        "lab_auto_review": "实验室台架自动审查模式（隔离工作区报告写入低危放行，设备写操作仍需人工确认）",
+    }.get(permission_preset, permission_preset)
+    plugins_sorted = sorted({str(p) for p in (active_plugins or []) if str(p).strip()})
+    lines = [
+        "[RuntimeContext 快照 · 仅在变化时尾部追加，保持 L0 系统前缀 KV-Cache 不可变]",
+        f"- permission_preset: {permission_preset} ({preset_desc})",
+        f"- enabled_plugins: {', '.join(plugins_sorted) if plugins_sorted else 'none'}",
+    ]
+    if isinstance(site_summary, dict) and site_summary:
+        site_id = str(site_summary.get("site_id") or "SITE-CD-LAB-01")
+        degraded = [str(m) for m in (site_summary.get("degraded_modules") or [])]
+        warning = [str(m) for m in (site_summary.get("warning_modules") or [])]
+        pool_active = int(site_summary.get("pool_active") or 0)
+        pool_max = int(site_summary.get("pool_max") or 3)
+        lines.append(
+            f"- site_telemetry: site={site_id}, weblmt_slots={pool_active}/{pool_max}, "
+            f"degraded={','.join(degraded) or 'none'}, warning={','.join(warning) or 'none'}"
+        )
+    text = "\n".join(lines)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    return text, digest
+
+
 def build_context_telemetry(
     *,
     stable_prefix: str,
@@ -36,6 +70,10 @@ def build_context_telemetry(
     budget_chars: int = CONTEXT_BUDGET_CHARS,
     cached_tokens: int = 0,
     input_tokens: int = 0,
+    runtime_context_hash: str = "",
+    runtime_context_reused: bool = True,
+    auto_compaction_count: int = 0,
+    permission_preset: str = "guarded_standard",
 ) -> dict[str, Any]:
     """计算供右侧 Harness 实时检视器展示的三层上下文构成与 KV Cache 复用遥测。"""
     layer0_chars = len(stable_prefix)
@@ -61,6 +99,12 @@ def build_context_telemetry(
         "history_turns_count": len(history),
         "stable_prefix_hash": stable_prefix_hash,
         "loaded_skills": loaded_skills,
+        "permission_preset": permission_preset,
+        "auto_compaction_count": auto_compaction_count,
+        "runtime_context": {
+            "hash": runtime_context_hash,
+            "reused": runtime_context_reused,
+        },
         "kv_cache": {
             "prompt_tokens": input_tokens,
             "cached_tokens": cached_tokens,

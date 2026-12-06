@@ -12,20 +12,31 @@ from __future__ import annotations
 import json
 import logging
 import re
+import tempfile
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from boardops.auth.models import Principal
 from boardops.auth.rbac import can_approve_tool, can_use_plugin, evaluate_tool_risk
 from boardops.config import Settings, get_settings
 from boardops.harness.cancellation import CancellationRegistry, CancellationToken
-from boardops.harness.context import build_context_telemetry
-from boardops.harness.hooks import PolicyHookEngine
+from boardops.harness.compaction import (
+    auto_compact_messages,
+    is_context_overflow_error,
+)
+from boardops.harness.context import (
+    CONTEXT_BUDGET_CHARS,
+    build_context_telemetry,
+    build_runtime_context_snapshot,
+)
+from boardops.harness.hooks import PermissionPreset, PolicyHookEngine
 from boardops.harness.registry import PluginRegistry
+from boardops.harness.sandbox import resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.llm.client import LLMGateway, ProviderName, ToolCallChunk
 from boardops.ops.quota import FinOpsQuotaManager, QuotaExceededError
@@ -34,6 +45,114 @@ from boardops.ops.telemetry import record_approval_interrupt, record_plugin_exec
 
 SlashCommandFastHandler = Callable[[dict[str, Any]], Iterator[dict[str, Any]] | None]
 logger = logging.getLogger(__name__)
+
+
+def _partition_tool_batches(
+    calls: list[tuple[ToolCallChunk, ToolDescriptor]],
+) -> list[tuple[bool, list[tuple[ToolCallChunk, ToolDescriptor]]]]:
+    """按工具 `is_concurrency_safe` 将同轮工具切分为「可并行组」与「串行屏障」，防止状态/会话槽位竞态。"""
+    batches: list[tuple[bool, list[tuple[ToolCallChunk, ToolDescriptor]]]] = []
+    for item in calls:
+        is_safe = bool(getattr(item[1], "is_concurrency_safe", True))
+        if is_safe and batches and batches[-1][0]:
+            batches[-1][1].append(item)
+        else:
+            batches.append((is_safe, [item]))
+    return batches
+
+
+def _project_domain_ui_card(
+    desc: ToolDescriptor,
+    raw_res: Any,
+    *,
+    spill_locator: str | None = None,
+) -> dict[str, Any] | None:
+    """将受信任本地领域工具结果纯投影为前端结构化卡片（流式渲染与历史刷新回放复用同一契约）。"""
+    if desc.source_kind != "local_adapter" or not isinstance(raw_res, dict) or not raw_res.get("ok", True):
+        return None
+    kind = desc.ui_renderer
+    if kind == "log_inspection_card" and (raw_res.get("bundle_id") or raw_res.get("log_files_parsed")):
+        findings = raw_res.get("findings") if isinstance(raw_res.get("findings"), list) else []
+        compact_findings = [
+            {
+                "severity": str(f.get("severity") or "INFO"),
+                "category": str(f.get("category") or ""),
+                "module": str(f.get("module") or ""),
+                "summary": str(f.get("summary") or f.get("detail") or "")[:220],
+                "source": str(f.get("source") or f.get("file") or ""),
+            }
+            for f in findings[:8]
+            if isinstance(f, dict)
+        ]
+        parsed_files = raw_res.get("log_files_parsed")
+        file_list = list(parsed_files.keys()) if isinstance(parsed_files, dict) else (
+            list(parsed_files) if isinstance(parsed_files, list) else []
+        )
+        return {
+            "type": "domain_card",
+            "card_kind": "log_inspection",
+            "bundle_id": str(raw_res.get("bundle_id") or "inline_log_bundle"),
+            "risk_level": str(raw_res.get("overall_risk") or raw_res.get("risk_level") or "MEDIUM").upper(),
+            "files": [str(x) for x in file_list[:8]],
+            "total_findings": len(findings),
+            "findings": compact_findings,
+            "injection_alerts": len(raw_res.get("injection_alerts") or []),
+            "decoded_registers_count": len(raw_res.get("decoded_registers") or []),
+            "spill_locator": spill_locator or "",
+        }
+    if kind == "issue_triage_card" and (raw_res.get("ticket_id") or raw_res.get("target_module")):
+        tkt = raw_res.get("ticket") if isinstance(raw_res.get("ticket"), dict) else {}
+        hints = raw_res.get("fault_tree_hints") if isinstance(raw_res.get("fault_tree_hints"), list) else []
+        log_rep = raw_res.get("log_report") if isinstance(raw_res.get("log_report"), dict) else {}
+        return {
+            "type": "domain_card",
+            "card_kind": "issue_triage",
+            "ticket_id": str(raw_res.get("ticket_id") or tkt.get("ticket_id") or "CUSTOM"),
+            "title": str(tkt.get("title") or raw_res.get("symptom") or "问题单多源取证")[:180],
+            "target_module": str(raw_res.get("target_module") or tkt.get("target_module") or "--"),
+            "upstream_module": str(raw_res.get("upstream_module") or tkt.get("upstream_module") or ""),
+            "reported_version": str(tkt.get("reported_version") or "--"),
+            "log_bundle_id": str(raw_res.get("log_bundle_id") or tkt.get("log_bundle_id") or ""),
+            "findings_count": len(log_rep.get("findings") or []),
+            "fault_tree_hints": [
+                str(h.get("root_cause") or h.get("summary") or h.get("device") or "")[:180]
+                for h in hints[:4]
+                if isinstance(h, dict)
+            ],
+            "spill_locator": spill_locator or "",
+        }
+    if kind == "oam_upgrade_card" and (raw_res.get("module_id") or raw_res.get("banks") or raw_res.get("target_device")):
+        banks = raw_res.get("banks") if isinstance(raw_res.get("banks"), dict) else {}
+        if not banks and isinstance(raw_res.get("banks_after"), dict):
+            banks = raw_res["banks_after"]
+        bank_rows = [
+            {
+                "bank": str(bk),
+                "version": str(info.get("version") or "--"),
+                "state": str(info.get("state") or "--"),
+                "boot_count": int(info.get("boot_count") or 0),
+            }
+            for bk, info in banks.items()
+            if isinstance(info, dict)
+        ]
+        return {
+            "type": "domain_card",
+            "card_kind": "oam_upgrade",
+            "module_id": str(raw_res.get("module_id") or raw_res.get("target_device") or "--"),
+            "active_bank": str(raw_res.get("active_bank") or raw_res.get("active_bank_after") or "--"),
+            "status": str(
+                raw_res.get("upgrade_status")
+                or raw_res.get("status")
+                or ("ROLLED_BACK" if raw_res.get("rolled_back") else "INSPECTED")
+            ),
+            "rolled_back": bool(raw_res.get("rolled_back", False)),
+            "source_type": str(raw_res.get("source_type") or ""),
+            "target_env": str(raw_res.get("target_env") or ""),
+            "approver": str(raw_res.get("approver") or ""),
+            "banks": bank_rows,
+            "summary": str(raw_res.get("summary") or raw_res.get("message") or "")[:220],
+        }
+    return None
 
 
 class UniversalAgentLoop:
@@ -64,6 +183,86 @@ class UniversalAgentLoop:
     def register_slash_handler(self, command: str, handler: SlashCommandFastHandler) -> None:
         """供插件可选注册确定性斜杠快捷处理器（微内核仅按插件声明动态派发）。"""
         self._slash_handlers[command.strip().lower()] = handler
+
+    def _resolve_workspace_root(self, principal: Principal, session_id: str) -> Path | None:
+        try:
+            base = (
+                Path(tempfile.gettempdir()) / "boardops_workspaces"
+                if self.settings.demo_mode
+                else Path(self.settings.workspace_sandbox_dir)
+            )
+            base.mkdir(parents=True, exist_ok=True)
+            return resolve_jailed_workspace_root(
+                base,
+                tenant_id=principal.tenant_id,
+                user_id=principal.user_id,
+                session_id=session_id or "default",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Resolve workspace root skipped: %s", exc)
+            return None
+
+    def _record_session_event(
+        self,
+        session_id: str,
+        event_type: str,
+        payload: dict[str, Any] | None,
+        *,
+        principal: Principal,
+    ) -> None:
+        if not hasattr(self.store, "append_session_event"):
+            return
+        try:
+            self.store.append_session_event(
+                session_id,
+                event_type,
+                payload or {},
+                tenant_id=principal.tenant_id,
+                owner_user_id=principal.user_id,
+                role=principal.role,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("append_session_event(%s) skipped: %s", event_type, exc)
+
+    def _last_runtime_context_hash(self, session_id: str, principal: Principal) -> str:
+        if not hasattr(self.store, "list_session_events"):
+            return ""
+        try:
+            evs = self.store.list_session_events(
+                session_id,
+                limit=80,
+                tenant_id=principal.tenant_id,
+                owner_user_id=principal.user_id,
+                role=principal.role,
+            )
+            for ev in reversed(evs):
+                if ev.get("event_type") == "runtime_context/snapshot":
+                    return str((ev.get("payload") or {}).get("hash") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+        return ""
+
+    def _collect_site_context_summary(self, active_plugins: list[str]) -> dict[str, Any] | None:
+        if "boardops-oam-ops" not in active_plugins:
+            return None
+        try:
+            from boardops.tools.oam_gateway import get_station_oam_gateway
+
+            gw = get_station_oam_gateway()
+            pool = gw.get_session_pool_status()
+            topo = gw.query_station_oam("DSP TOPO", owner="context_snapshot")
+            nodes = (topo.get("data") or {}).get("topology") or []
+            degraded = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "DEGRADED"]
+            warning = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "WARNING"]
+            return {
+                "site_id": str((topo.get("data") or {}).get("site_id") or "SITE-CD-LAB-01"),
+                "pool_active": int(pool.get("active_count") or 0),
+                "pool_max": int(pool.get("max_sessions") or 3),
+                "degraded_modules": degraded,
+                "warning_modules": warning,
+            }
+        except Exception:  # noqa: BLE001
+            return None
 
     def _resolve_provider_model(
         self,
@@ -346,6 +545,7 @@ class UniversalAgentLoop:
         use_cache: bool = True,
         extra_payload: dict[str, Any] | None = None,
         run_id: str | None = None,
+        permission_preset: PermissionPreset = "guarded_standard",
     ) -> Iterator[dict[str, Any]]:
         """通用微内核多轮对话流式入口：由 LLM 自主判定工具调用，支持显式 /命令指派插件。"""
         t0 = time.perf_counter()
@@ -418,9 +618,22 @@ class UniversalAgentLoop:
                 },
                 "acl": acl.model_dump(),
                 "stable_prefix_hash": prefix_hash,
+                "permission_preset": permission_preset,
                 "loaded_skills": [],
                 "quota": quota_info,
             }
+            self._record_session_event(
+                sid,
+                "turn/start",
+                {
+                    "run_id": rid,
+                    "provider": active_provider,
+                    "model": active_model,
+                    "permission_preset": permission_preset,
+                    "enabled_plugins": active_plugins,
+                },
+                principal=principal,
+            )
 
             # 3. PreInput 安全护栏 Hook
             blocked, safe_message, pre_hooks = self.hooks.run_pre_input(
@@ -551,6 +764,23 @@ class UniversalAgentLoop:
                     )
                 messages.append({"role": role_mapped, "content": content})
 
+            # KV-Cache 友好的动态运行态上下文尾差量注入（永不改写 messages[0] 的 L0 稳定前缀）
+            rt_ctx_text, rt_ctx_hash = build_runtime_context_snapshot(
+                permission_preset=permission_preset,
+                active_plugins=active_plugins,
+                site_summary=self._collect_site_context_summary(active_plugins),
+            )
+            prev_rt_hash = self._last_runtime_context_hash(sid, principal)
+            rt_ctx_reused = bool(prev_rt_hash and prev_rt_hash == rt_ctx_hash)
+            if not rt_ctx_reused:
+                messages.append({"role": "user", "content": rt_ctx_text})
+                self._record_session_event(
+                    sid,
+                    "runtime_context/snapshot",
+                    {"hash": rt_ctx_hash, "permission_preset": permission_preset},
+                    principal=principal,
+                )
+
             user_prompt = safe_message
             if pinned_plugin:
                 user_prompt = (
@@ -579,6 +809,9 @@ class UniversalAgentLoop:
                 t_start=t0,
                 initial_tainted=session_tainted,
                 usage_acc=usage_acc,
+                permission_preset=permission_preset,
+                runtime_context_hash=rt_ctx_hash,
+                runtime_context_reused=rt_ctx_reused,
             )
         finally:
             self._flush_unbilled_usage(principal, usage_acc)
@@ -624,6 +857,9 @@ class UniversalAgentLoop:
         t_start: float,
         initial_tainted: bool = False,
         usage_acc: dict[str, Any] | None = None,
+        permission_preset: PermissionPreset = "guarded_standard",
+        runtime_context_hash: str = "",
+        runtime_context_reused: bool = True,
     ) -> Iterator[dict[str, Any]]:
         if usage_acc is None:
             usage_acc = {
@@ -666,6 +902,8 @@ class UniversalAgentLoop:
         was_cancelled = False
         subagent_usage_records: list[tuple[int, int, int, int]] = []
         latest_plan_steps: list[dict[str, Any]] = []
+        auto_compaction_count = 0
+        ws_root = self._resolve_workspace_root(principal, session_id)
 
         def _mark_tainted() -> None:
             nonlocal tainted_by_external, taint_persisted
@@ -700,6 +938,41 @@ class UniversalAgentLoop:
                 "round": _step_idx + 1,
             }
 
+            # Pre-Step 两阶段自动压缩：压力超 82% 时先零成本剪枝旧工具输出，必要时再做配对安全摘要（不触碰 L0 前缀）
+            messages, comp_out = auto_compact_messages(
+                messages,
+                budget_chars=CONTEXT_BUDGET_CHARS * 2,
+                trigger="pressure",
+                llm=self.llm,
+                provider=active_provider_used,
+                model=active_model_used,
+            )
+            if comp_out.triggered:
+                auto_compaction_count += 1
+                total_in_toks += comp_out.input_tokens
+                total_out_toks += comp_out.output_tokens
+                total_cached_toks += comp_out.cached_tokens
+                saved_chars = max(0, comp_out.chars_before - comp_out.chars_after)
+                comp_step = {
+                    "plugin": "harness",
+                    "tool": "auto_compaction",
+                    "status": "ok",
+                    "latency_ms": 0.0,
+                    "summary": (
+                        f"自动上下文压缩（{comp_out.stage}）：剪枝 {comp_out.pruned_entries} 条工具结果"
+                        f"{f' + 摘要 {comp_out.summarized_messages} 条历史' if comp_out.summarized_messages else ''}，"
+                        f"释放 {saved_chars} 字符"
+                    ),
+                }
+                steps_log.append(comp_step)
+                yield {"event": "step", **comp_step}
+                self._record_session_event(
+                    session_id,
+                    "compaction/auto",
+                    comp_out.model_dump(),
+                    principal=principal,
+                )
+
             immediate_tools, deferred_tools = self.tool_hub.select_prompt_tools(
                 visible_tools,
                 activated_deferred=activated_deferred,
@@ -707,44 +980,105 @@ class UniversalAgentLoop:
             step_tokens: list[str] = []
             step_calls: list[ToolCallChunk] = []
             cancelled_mid = False
+            overflow_recovered_this_step = False
 
-            for ev in self.llm.generate_agent_turn_stream(
-                messages,
-                tools=[t.to_openai_tool() for t in immediate_tools],
-                provider=active_provider_used,
-                model=active_model_used,
-                temperature=0.1,
-                max_tokens=1536,
-                disable_thinking=True,
-                cancel_check=cancel_token.is_cancelled,
-                model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
-            ):
-                etype = ev.get("type")
-                if etype == "model_fallback":
-                    yield {"event": "model_fallback", **ev}
-                elif etype == "token":
-                    delta = str(ev["delta"])
-                    usage_acc["est_out"] += max(1, len(delta) // 3)
-                    step_tokens.append(delta)
-                    yield {"event": "token", "delta": delta}
-                elif etype == "tool_call":
-                    step_calls.append(ev["call"])
-                elif etype == "cancelled":
-                    cancelled_mid = True
+            while True:
+                step_tokens.clear()
+                step_calls.clear()
+                cancelled_mid = False
+                try:
+                    for ev in self.llm.generate_agent_turn_stream(
+                        messages,
+                        tools=[t.to_openai_tool() for t in immediate_tools],
+                        provider=active_provider_used,
+                        model=active_model_used,
+                        temperature=0.1,
+                        max_tokens=1536,
+                        disable_thinking=True,
+                        cancel_check=cancel_token.is_cancelled,
+                        model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
+                    ):
+                        etype = ev.get("type")
+                        if etype == "model_fallback":
+                            yield {"event": "model_fallback", **ev}
+                        elif etype == "token":
+                            delta = str(ev["delta"])
+                            usage_acc["est_out"] += max(1, len(delta) // 3)
+                            step_tokens.append(delta)
+                            yield {"event": "token", "delta": delta}
+                        elif etype == "tool_call":
+                            step_calls.append(ev["call"])
+                        elif etype == "cancelled":
+                            cancelled_mid = True
+                            break
+                        elif etype == "usage":
+                            total_in_toks += int(ev.get("input_tokens") or 0)
+                            total_out_toks += int(ev.get("output_tokens") or 0)
+                            total_cached_toks += int(ev.get("cached_tokens") or 0)
+                            active_model_used = str(ev.get("model") or active_model_used)
+                            active_provider_used = ev.get("provider") or active_provider_used  # type: ignore[assignment]
+                            usage_acc["in"] = total_in_toks
+                            usage_acc["out"] = total_out_toks
+                            usage_acc["cached"] = total_cached_toks
+                            usage_acc["model"] = active_model_used
                     break
-                elif etype == "usage":
-                    total_in_toks += int(ev.get("input_tokens") or 0)
-                    total_out_toks += int(ev.get("output_tokens") or 0)
-                    total_cached_toks += int(ev.get("cached_tokens") or 0)
-                    active_model_used = str(ev.get("model") or active_model_used)
-                    active_provider_used = ev.get("provider") or active_provider_used  # type: ignore[assignment]
-                    usage_acc["in"] = total_in_toks
-                    usage_acc["out"] = total_out_toks
-                    usage_acc["cached"] = total_cached_toks
-                    usage_acc["model"] = active_model_used
+                except Exception as llm_exc:
+                    self._record_session_event(
+                        session_id,
+                        "assistant/attempt",
+                        {
+                            "step": _step_idx + 1,
+                            "status": "context_overflow" if is_context_overflow_error(llm_exc) else "error",
+                            "model": active_model_used,
+                            "error": str(llm_exc)[:300],
+                        },
+                        principal=principal,
+                    )
+                    if (
+                        is_context_overflow_error(llm_exc)
+                        and not overflow_recovered_this_step
+                        and not step_tokens
+                    ):
+                        overflow_recovered_this_step = True
+                        messages, ov_out = auto_compact_messages(
+                            messages,
+                            budget_chars=CONTEXT_BUDGET_CHARS,
+                            trigger="context_overflow",
+                            llm=self.llm,
+                            provider=active_provider_used,
+                            model=active_model_used,
+                        )
+                        if ov_out.triggered:
+                            auto_compaction_count += 1
+                            total_in_toks += ov_out.input_tokens
+                            total_out_toks += ov_out.output_tokens
+                            total_cached_toks += ov_out.cached_tokens
+                            ov_step = {
+                                "plugin": "harness",
+                                "tool": "overflow_recovery",
+                                "status": "ok",
+                                "latency_ms": 0.0,
+                                "summary": f"检测到上下文溢出，已原地执行激进压缩（{ov_out.stage}）并自动重试",
+                            }
+                            steps_log.append(ov_step)
+                            yield {"event": "step", **ov_step}
+                            self._record_session_event(
+                                session_id,
+                                "compaction/overflow_recovery",
+                                ov_out.model_dump(),
+                                principal=principal,
+                            )
+                            continue
+                    raise
 
             if cancelled_mid or cancel_token.is_cancelled():
                 was_cancelled = True
+                self._record_session_event(
+                    session_id,
+                    "assistant/attempt",
+                    {"step": _step_idx + 1, "status": "cancelled", "model": active_model_used},
+                    principal=principal,
+                )
                 final_parts.extend(step_tokens)
                 final_parts.append("\n\n*[已由用户中止生成]*")
                 yield {"event": "token", "delta": "\n\n*[已由用户中止生成]*"}
@@ -807,8 +1141,20 @@ class UniversalAgentLoop:
                     principal=principal,
                     enabled_plugins=active_plugins,
                     tainted_by_external=tainted_by_external,
+                    permission_preset=permission_preset,
                 )
                 yield {"event": "hook", **gate.model_dump()}
+                self._record_session_event(
+                    session_id,
+                    "tool/call",
+                    {
+                        "call_id": call.call_id,
+                        "tool": desc.full_name,
+                        "decision": gate.decision,
+                        "permission_preset": permission_preset,
+                    },
+                    principal=principal,
+                )
 
                 if gate.decision == "block":
                     messages.append(
@@ -901,19 +1247,56 @@ class UniversalAgentLoop:
                     "tools": tool_names,
                     "round": _step_idx + 1,
                 }
-                pool = ThreadPoolExecutor(max_workers=min(4, len(runnable_calls)))
-                try:
-                    futs = [(pair, pool.submit(_invoke_one, pair)) for pair in runnable_calls]
-                    executed = []
-                    deadline = time.monotonic() + 30.0
-                    for (c_item, d_item), fut in futs:
-                        remaining = max(0.05, deadline - time.monotonic())
+                executed = []
+                # 按 is_concurrency_safe 分桶调度：纯只读无状态并发执行，涉及 WebLMT/状态变更工具严格串行屏障 + 独立超时
+                for is_parallel_batch, batch in _partition_tool_batches(runnable_calls):
+                    if is_parallel_batch and len(batch) > 1:
+                        pool = ThreadPoolExecutor(max_workers=min(4, len(batch)))
                         try:
-                            executed.append(fut.result(timeout=remaining))
-                        except TimeoutError:
-                            executed.append((c_item, d_item, {"error": "工具执行超过 30s 超时已终止"}, 30000.0, "timeout", []))
-                finally:
-                    pool.shutdown(wait=False, cancel_futures=True)
+                            submitted = [
+                                (pair, time.monotonic() + max(1.0, float(pair[1].timeout_sec or 30.0)), pool.submit(_invoke_one, pair))
+                                for pair in batch
+                            ]
+                            for (c_item, d_item), item_deadline, fut in submitted:
+                                t_sec = max(1.0, float(d_item.timeout_sec or 30.0))
+                                remaining = max(0.05, item_deadline - time.monotonic())
+                                try:
+                                    executed.append(fut.result(timeout=remaining))
+                                except TimeoutError:
+                                    executed.append(
+                                        (
+                                            c_item,
+                                            d_item,
+                                            {"error": f"工具执行超过 {t_sec:.0f}s 超时已终止"},
+                                            round(t_sec * 1000.0, 1),
+                                            "timeout",
+                                            [],
+                                        )
+                                    )
+                        finally:
+                            pool.shutdown(wait=False, cancel_futures=True)
+                    else:
+                        for pair in batch:
+                            c_item, d_item = pair
+                            t_sec = max(1.0, float(d_item.timeout_sec or 30.0))
+                            pool = ThreadPoolExecutor(max_workers=1)
+                            try:
+                                fut = pool.submit(_invoke_one, pair)
+                                try:
+                                    executed.append(fut.result(timeout=t_sec))
+                                except TimeoutError:
+                                    executed.append(
+                                        (
+                                            c_item,
+                                            d_item,
+                                            {"error": f"工具执行超过 {t_sec:.0f}s 超时已终止"},
+                                            round(t_sec * 1000.0, 1),
+                                            "timeout",
+                                            [],
+                                        )
+                                    )
+                            finally:
+                                pool.shutdown(wait=False, cancel_futures=True)
             else:
                 executed = []
 
@@ -955,7 +1338,13 @@ class UniversalAgentLoop:
                 steps_log.append(step_item)
                 yield {"event": "step", **step_item}
 
-                post = self.hooks.run_post_tool_use(desc, raw_res, active_plugins)
+                post = self.hooks.run_post_tool_use(
+                    desc,
+                    raw_res,
+                    active_plugins,
+                    workspace_root=ws_root,
+                    call_id=call.call_id,
+                )
                 if post.tainted:
                     _mark_tainted()
                 # 子代理向上传播外部污点：禁止借只读子代理洗白外部不可信输入，并强制施加外源随机 nonce 围栏与注入扫描
@@ -969,7 +1358,37 @@ class UniversalAgentLoop:
                 ):
                     _mark_tainted()
                     tainted_sub_desc = desc.model_copy(update={"trust_boundary": "external"})
-                    post = self.hooks.run_post_tool_use(tainted_sub_desc, raw_res, active_plugins)
+                    post = self.hooks.run_post_tool_use(
+                        tainted_sub_desc,
+                        raw_res,
+                        active_plugins,
+                        workspace_root=ws_root,
+                        call_id=call.call_id,
+                    )
+
+                spill_loc = post.spill_ref.locator if post.spill_ref is not None else None
+                if spill_loc:
+                    step_item["spill_locator"] = spill_loc
+                self._record_session_event(
+                    session_id,
+                    "tool/result",
+                    {
+                        "call_id": call.call_id,
+                        "tool": desc.full_name,
+                        "status": "error" if err_msg else "ok",
+                        "latency_ms": lat_ms,
+                        "truncated": post.truncated,
+                        "spill_locator": spill_loc,
+                        "tainted": post.tainted,
+                    },
+                    principal=principal,
+                )
+
+                # 领域纯投影结构化卡片（严格限定 source_kind=="local_adapter"，杜绝外部 MCP 伪造 UI 块）
+                domain_card = _project_domain_ui_card(desc, raw_res, spill_locator=spill_loc)
+                if domain_card is not None:
+                    yield {"event": "domain_card", "card": domain_card}
+                    ui_blocks.append(domain_card)
 
                 # 仅对内部可信且显式声明 ui_renderer 的工具提取结构化 UI 块（杜绝外部 MCP / 沙箱伪造未脱敏 citations/registers）
                 if isinstance(raw_res, dict) and desc.trust_boundary == "internal":
@@ -1012,6 +1431,7 @@ class UniversalAgentLoop:
                         principal=principal,
                         enabled_plugins=active_plugins,
                         tainted_by_external=True,
+                        permission_preset=permission_preset,
                     )
                     yield {"event": "hook", **re_gate.model_dump()}
                     if re_gate.decision == "block":
@@ -1062,6 +1482,12 @@ class UniversalAgentLoop:
                     acl=ckpt_acl,
                 )
                 record_approval_interrupt(idesc.full_name, "pending")
+                self._record_session_event(
+                    session_id,
+                    "approval/asked",
+                    {"checkpoint_id": ckpt_id, "tool": idesc.full_name, "risk_level": idesc.risk_level, "tainted": tainted_by_external},
+                    principal=principal,
+                )
                 approval_payload = {
                     "checkpoint_id": ckpt_id,
                     "thread_id": ckpt_id,
@@ -1124,6 +1550,10 @@ class UniversalAgentLoop:
                     loaded_skills=loaded_skills,
                     cached_tokens=total_cached_toks,
                     input_tokens=total_in_toks,
+                    runtime_context_hash=runtime_context_hash,
+                    runtime_context_reused=runtime_context_reused,
+                    auto_compaction_count=auto_compaction_count,
+                    permission_preset=permission_preset,
                 )
                 yield {"event": "context_telemetry", "telemetry": ctx_tel}
                 yield {
@@ -1191,8 +1621,24 @@ class UniversalAgentLoop:
             loaded_skills=loaded_skills,
             cached_tokens=total_cached_toks,
             input_tokens=total_in_toks,
+            runtime_context_hash=runtime_context_hash,
+            runtime_context_reused=runtime_context_reused,
+            auto_compaction_count=auto_compaction_count,
+            permission_preset=permission_preset,
         )
         elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        self._record_session_event(
+            session_id,
+            "turn/end",
+            {
+                "run_id": run_id,
+                "model": active_model_used,
+                "latency_ms": elapsed_ms,
+                "cancelled": was_cancelled,
+                "auto_compaction_count": auto_compaction_count,
+            },
+            principal=principal,
+        )
         msg_id = self.store.append_chat_message(
             session_id,
             "assistant",
@@ -1329,6 +1775,12 @@ class UniversalAgentLoop:
                     role=principal.role,
                 )
             record_approval_interrupt(ckpt["tool_name"], "rejected")
+            self._record_session_event(
+                sid,
+                "approval/decided",
+                {"checkpoint_id": checkpoint_id, "outcome": "rejected", "reviewer": principal.username},
+                principal=principal,
+            )
             msg = f"已由 **`{principal.username}`** 拒绝执行 `{ckpt['tool_name']}`（备注：{comment or '无'}），未产生任何写入变更。"
             self.store.append_turn(
                 sid,
@@ -1353,6 +1805,16 @@ class UniversalAgentLoop:
         if ckpt_tainted and (ckpt["tool_name"] == "builtin__memory_save" or ckpt["risk_level"] == "destructive"):
             raise PermissionError("该检查点处于外部污点态且属于禁止执行的记忆写入或破坏性操作，已拒绝恢复。")
         pre_desc = self.tool_hub.get(ckpt["tool_name"])
+        # 审批恢复执行前强制重跑单调不可绕过安全守卫（即使人工点批准也绝不放行主区直写或生产未签名包）
+        if pre_desc is not None:
+            mono_post_approval = self.hooks.run_monotonic_guards(
+                pre_desc,
+                ckpt.get("arguments") or {},
+                principal=requester_principal,
+                tainted_by_external=ckpt_tainted,
+            )
+            if mono_post_approval is not None:
+                raise PermissionError(mono_post_approval.message)
         req_risk_decision = evaluate_tool_risk(
             requester_principal,
             ckpt["risk_level"],
@@ -1578,6 +2040,12 @@ class UniversalAgentLoop:
             role=principal.role,
         )
         record_approval_interrupt(ckpt["tool_name"], "approved")
+        self._record_session_event(
+            sid,
+            "approval/decided",
+            {"checkpoint_id": checkpoint_id, "outcome": "approved", "reviewer": principal.username},
+            principal=principal,
+        )
         res_preview = post.safe_content[:600] if post.tainted else json.dumps(safe_result_obj, ensure_ascii=False)[:600]
         msg = (
             f"✅ 已由 **`{principal.username}`** 批准并完成执行 `{ckpt['tool_name']}`"
@@ -1590,19 +2058,24 @@ class UniversalAgentLoop:
             tenant_id=ckpt["tenant_id"],
             owner_user_id=ckpt["owner_user_id"],
         )
+        receipt_blocks: list[dict[str, Any]] = [
+            {
+                "type": "approval_receipt",
+                "checkpoint_id": checkpoint_id,
+                "status": "completed",
+                "reviewer": principal.username,
+                "result": safe_result_obj,
+            }
+        ]
+        if desc is not None:
+            resumed_card = _project_domain_ui_card(desc, safe_result_obj)
+            if resumed_card is not None:
+                receipt_blocks.append(resumed_card)
         self.store.append_chat_message(
             sid,
             "assistant",
             msg,
-            blocks=[
-                {
-                    "type": "approval_receipt",
-                    "checkpoint_id": checkpoint_id,
-                    "status": "completed",
-                    "reviewer": principal.username,
-                    "result": safe_result_obj,
-                }
-            ],
+            blocks=receipt_blocks,
             tenant_id=ckpt["tenant_id"],
             owner_user_id=ckpt["owner_user_id"],
         )

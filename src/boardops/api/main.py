@@ -2638,6 +2638,7 @@ class ChatStreamRequest(BaseModel):
     image_base64: str | None = Field(default=None, max_length=14_500_000)
     image_mime: str = Field(default="image/png", max_length=64)
     preset_diagram_id: str | None = Field(default=None, max_length=128)
+    permission_preset: Literal["readonly_patrol", "guarded_standard", "lab_auto_review"] = "guarded_standard"
     run_id: str | None = Field(default=None, max_length=64)
 
 
@@ -2742,6 +2743,70 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
 
 class ChatSessionRenameRequest(BaseModel):
     title: str = Field(min_length=1, max_length=128)
+
+
+class ChatSessionForkRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=128)
+    up_to_message_id: int | None = Field(default=None, ge=1)
+
+
+@app.post("/chat/sessions/{session_id}/fork")
+def fork_chat_session_endpoint(
+    session_id: str,
+    req: ChatSessionForkRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """从已有会话分叉创建新会话进行假设排障（克隆消息前缀与事件账本，严格按 tenant_id + owner_user_id 隔离）。"""
+    principal = _resolve_principal(request)
+    _require_scope(principal, "chat")
+    _enforce_demo_rate_limit(request)
+    store = get_trace_store()
+    if not hasattr(store, "fork_chat_session"):
+        raise HTTPException(status_code=501, detail="当前存储后端不支持会话分叉。")
+    try:
+        return store.fork_chat_session(
+            session_id,
+            new_title=req.title,
+            up_to_message_id=req.up_to_message_id,
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/chat/sessions/{session_id}/events")
+def list_chat_session_events_endpoint(
+    session_id: str,
+    request: Request,
+    limit: int = 200,
+) -> dict[str, Any]:
+    """查询当前会话的追加式事件账本（turn/start、tool/call、assistant/attempt、approval/* 等，严格归属隔离）。"""
+    principal = _resolve_principal(request)
+    _require_scope(principal, "chat")
+    store = get_trace_store()
+    sess = store.get_chat_session(
+        session_id,
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+    )
+    if sess is None:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+    safe_limit = max(1, min(500, int(limit)))
+    events = (
+        store.list_session_events(
+            session_id,
+            limit=safe_limit,
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+        )
+        if hasattr(store, "list_session_events")
+        else []
+    )
+    return {"session_id": session_id, "count": len(events), "events": events}
 
 
 @app.patch("/chat/sessions/{session_id}")
@@ -3123,7 +3188,10 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
         if req.session_id:
             _validate_session_ownership(req.session_id, principal, allow_admin=False)
         permitted_plugins = _filter_permitted_plugins_with_mcp(principal, req.enabled_plugins)
-        use_hw_fastpath = _should_use_hardware_fastpath(req, permitted_plugins)
+        use_hw_fastpath = (
+            req.permission_preset == "guarded_standard"
+            and _should_use_hardware_fastpath(req, permitted_plugins)
+        )
 
     slot_lock = threading.Lock()
     slot_held = False
@@ -3193,6 +3261,7 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
                         "preset_diagram_id": req.preset_diagram_id,
                     },
                     run_id=run_id,
+                    permission_preset=req.permission_preset,
                 )
 
             for item in stream_iter:

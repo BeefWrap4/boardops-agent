@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BoardOps-Agent v5.0 · Harness 对话工作台</title>
+  <title>BoardOps-Agent v5.1 · Harness 对话工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 12h14M9 20h14M13 8v16M19 8v16' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/app.css" />
 </head>
@@ -205,7 +205,7 @@
     <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-white relative">
 
       <!-- 极简浮动顶角控制栏（无厚重边框，保留 DSH 呼吸感） -->
-      <div class="h-12 shrink-0 px-3.5 sm:px-5 flex items-center justify-between gap-2 z-20 bg-white/95 backdrop-blur">
+      <div class="h-12 shrink-0 px-3.5 sm:px-5 flex items-center justify-between gap-2 z-20 bg-white">
         <div class="flex items-center gap-2 min-w-0">
           <button id="canvas-expand-sidebar-btn" type="button" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition md:hidden" aria-label="展开侧边栏" title="展开侧边栏 (Ctrl+B)">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -216,8 +216,12 @@
 
           <!-- 会话上下文轻量标题条（对话进行时自动显现） -->
           <div id="session-context-bar" hidden class="flex items-center gap-2 min-w-0 text-xs">
-            <button id="session-title-trigger" type="button" class="font-medium text-slate-800 hover:text-slate-950 truncate max-w-[200px] sm:max-w-[360px] text-left transition" title="点击重命名当前会话">当前对话</button>
+            <button id="session-title-trigger" type="button" class="font-medium text-slate-800 hover:text-slate-950 truncate max-w-[180px] sm:max-w-[320px] text-left transition" title="点击重命名当前会话">当前对话</button>
             <span id="session-live-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono shrink-0">就绪</span>
+            <button id="fork-session-btn" type="button" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 text-[11px] transition" title="从当前对话分叉新分支进行假设排障">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2M12 13.5v2" /></svg>
+              <span>分叉</span>
+            </button>
             <button id="export-session-btn" type="button" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 text-[11px] transition" title="将当前对话记录导出为 Markdown 文件">
               <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
               <span>导出</span>
@@ -259,7 +263,7 @@
                   </svg>
                 </span>
                 <h1 class="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">BoardOps 运维工作台</h1>
-                <span class="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-600 rounded-md">v5.0</span>
+                <span class="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-600 rounded-md">v5.1</span>
               </div>
               <p id="welcome-status-text" class="text-xs text-slate-400">四类离线日志巡检 · 测试与现网问题定位 · 站级 BBU/HUB/RRU 主备区受控换包</p>
             </div>
@@ -286,13 +290,16 @@
                 </select>
               </label>
 
-              <button id="mode-context-btn" type="button" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition" title="点击进入插件与策略配置页">
+              <label class="inline-flex items-center gap-1.5 hover:text-slate-900 transition cursor-pointer" title="选择当前会话的权限与审批预设策略">
                 <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 </svg>
-                <span>受控标准模式</span>
-                <svg class="w-3 h-3 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-              </button>
+                <select id="permission-preset-picker" aria-label="选择会话权限预设" class="bg-transparent text-xs font-medium text-slate-700 hover:text-slate-950 focus:outline-none cursor-pointer pr-1">
+                  <option value="guarded_standard" selected>受控运维模式（写操作审批）</option>
+                  <option value="readonly_patrol">只读巡检模式（禁止写操作）</option>
+                  <option value="lab_auto_review">台架自动审查（实验室）</option>
+                </select>
+              </label>
             </div>
 
             <!-- 运行中排队消息条 -->
@@ -310,18 +317,18 @@
             <div id="composer-attachments" class="hidden mb-2 flex items-center gap-2 flex-wrap"></div>
             <div id="slash-menu" role="listbox" aria-label="快捷指令与上下文菜单" class="hidden absolute bottom-full left-0 mb-2 w-96 max-w-full bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 max-h-64 overflow-y-auto scroll-thin"></div>
 
-            <!-- DSH 核心白底浮起输入框 -->
-            <div id="composer-box" class="dsh-composer bg-white border border-slate-200/90 rounded-2xl transition">
+            <!-- DSH 核心白底浮起输入框（0.5px 发丝阴影互斥 + R24 温润圆角） -->
+            <div id="composer-box" class="dsh-composer bg-white transition">
               <textarea id="chat-input" rows="2" role="combobox" aria-autocomplete="list" aria-controls="slash-menu" aria-expanded="false" placeholder="描述你想诊断的问题或执行的运维任务，/ 调用指令，@ 引用文件或插件…" class="w-full px-4 pt-3.5 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-44"></textarea>
 
               <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
               <input id="rag-doc-file-input" type="file" accept=".pdf,.md,.txt,.docx,.xlsx,.csv,.yaml,.yml,.json" class="hidden" />
 
               <div class="px-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
-                <!-- 左侧工具组：圆形 + 附件按钮 + 插件策略按钮 + /compact 占比 -->
+                <!-- 左侧工具组：32px 圆形 + 附件按钮（与右侧 32px 发送按钮等大对齐） + 插件策略 + /compact -->
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <button id="attach-menu-btn" type="button" popovertarget="attach-menu-popover" aria-expanded="false" class="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="上传示波器图片、入库知识文档或注入仿真场景" aria-label="附件与场景">
-                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  <button id="attach-menu-btn" type="button" popovertarget="attach-menu-popover" aria-expanded="false" class="w-8 h-8 rounded-full border border-slate-200/90 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition shrink-0" title="上传示波器图片、入库知识文档或注入仿真场景" aria-label="附件与场景">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                   </button>
                   <div id="attach-menu-popover" popover="auto" class="ui-popover w-72 p-2 text-xs space-y-1.5">
                     <div class="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">多模态与知识库</div>
@@ -595,6 +602,10 @@
                 <span>KV Cached / KB Version</span>
                 <span class="font-mono text-slate-900"><code id="insights-kv-cached">0</code> · <code id="insights-kv-kbv">v1</code></span>
               </div>
+              <div class="text-[11px] text-slate-500 flex items-center justify-between">
+                <span>PromptContext 尾差量</span>
+                <code id="insights-rtctx-status" class="font-mono text-emerald-700">L0 稳定复用</code>
+              </div>
             </div>
           </div>
 
@@ -608,6 +619,20 @@
               <div id="insights-skills" class="flex flex-wrap gap-1.5 text-xs text-slate-500">
                 <span>模型按需通过 load_skill 读取</span>
               </div>
+            </div>
+          </div>
+
+          <!-- Phase 3：追加式会话事件账本（Event Ledger） -->
+          <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-sm font-semibold text-slate-900">会话事件账本（Append-Only Ledger）</div>
+                <div class="text-[11px] text-slate-400">持久记录 turn / tool / approval / compaction / assistant attempt 与会话分叉轨迹</div>
+              </div>
+              <button id="insights-ledger-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs text-slate-700 transition">刷新账本</button>
+            </div>
+            <div id="insights-ledger-list" class="max-h-56 overflow-y-auto scroll-thin space-y-1 text-[11px] font-mono text-slate-600">
+              <div class="text-slate-400">当前未选中持久化会话，发起对话后可检视完整事件账本。</div>
             </div>
           </div>
         </div>
@@ -784,7 +809,7 @@
   </dialog>
 
   <!-- ==================== 弹窗 1：接入外部 MCP Server ==================== -->
-  <div id="mcp-modal" role="dialog" aria-modal="true" aria-label="热接入外部 MCP Server" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="mcp-modal" role="dialog" aria-modal="true" aria-label="热接入外部 MCP Server" class="hidden fixed inset-0 z-50 bg-slate-900/35 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 space-y-3.5">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-slate-900">热接入外部 MCP Server（Streamable HTTP）</h3>
@@ -830,7 +855,7 @@
   </div>
 
   <!-- ==================== 弹窗 2：个人 Scoped API Key 管理 ==================== -->
-  <div id="apikey-modal" role="dialog" aria-modal="true" aria-label="个人 Scoped API Key 管理" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="apikey-modal" role="dialog" aria-modal="true" aria-label="个人 Scoped API Key 管理" class="hidden fixed inset-0 z-50 bg-slate-900/35 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-3.5">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-slate-900">个人 Scoped API Key 管理</h3>
@@ -850,7 +875,7 @@
   </div>
 
   <!-- ==================== 弹窗 3：生产强登录框（AUTH_MODE=required） ==================== -->
-  <div id="login-modal" role="dialog" aria-modal="true" aria-label="登录 BoardOps-Agent" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="login-modal" role="dialog" aria-modal="true" aria-label="登录 BoardOps-Agent" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-6 space-y-4">
       <div class="text-center space-y-1.5">
         <div class="w-10 h-10 mx-auto rounded-xl bg-slate-900 flex items-center justify-center text-white shadow-sm" aria-hidden="true">

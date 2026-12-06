@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -10,16 +11,46 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
 from boardops.config import Settings, get_settings
+from boardops.ops.guardrails import redact_sensitive_info
 from boardops.ops.net_guard import (
     build_pinned_httpx_client,
     sanitize_url_for_log,
     validate_and_resolve_url,
 )
+
+RedactionFilterFn = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def _redact_recursive(value: Any) -> Any:
+    if isinstance(value, str):
+        clean, _ = redact_sensitive_info(value)
+        return clean
+    if isinstance(value, list):
+        return [_redact_recursive(v) for v in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            key_low = str(k).lower()
+            if any(sec in key_low for sec in ("password", "secret", "token", "api_key", "authorization", "cookie")):
+                out[k] = "[REDACTED_SECRET_FIELD]"
+            else:
+                out[k] = _redact_recursive(v)
+        return out
+    return value
+
+
+def default_outbound_redaction_filter(envelope: dict[str, Any]) -> dict[str, Any]:
+    """默认外发脱敏过滤器：仅作用于深拷贝副本，递归屏蔽凭据字段与内网敏感信息，永不改写原始账本。"""
+    cloned = copy.deepcopy(envelope)
+    if "payload" in cloned:
+        cloned["payload"] = _redact_recursive(cloned["payload"])
+    return cloned
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +152,9 @@ class WebhookSIEMAuditSink(AuditSink):
             "alerts_rate_limited": 0,
             "alerts_below_threshold": 0,
             "alerts_failed": 0,
+            "redaction_withheld": 0,
         }
+        self._redaction_filters: list[RedactionFilterFn] = [default_outbound_redaction_filter]
 
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
@@ -181,6 +214,29 @@ class WebhookSIEMAuditSink(AuditSink):
                 time.sleep(min(1.5, 0.1 * (2**attempt)))
         return False
 
+    def register_redaction_filter(self, filter_fn: RedactionFilterFn) -> None:
+        """挂载外发遥测脱敏管道（参考 DSH `session-telemetry/record` waterfall，任意过滤器异常即 fail-closed 扣下该条）。"""
+        with self._lock:
+            self._redaction_filters.append(filter_fn)
+
+    def _run_redaction_waterfall(self, envelope: dict[str, Any]) -> dict[str, Any] | None:
+        """对深拷贝副本依次执行脱敏规则；任一规则抛错则 fail-closed 丢弃该条外发，绝不泄漏原始数据或拖垮主循环。"""
+        with self._lock:
+            filters = list(self._redaction_filters)
+        current = copy.deepcopy(envelope)
+        for fn in filters:
+            try:
+                nxt = fn(current)
+                if not isinstance(nxt, dict):
+                    raise TypeError("Redaction filter must return a dict")
+                current = nxt
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("AuditSink redaction filter failed (fail-closed withheld): %s", exc)
+                with self._lock:
+                    self._stats["redaction_withheld"] += 1
+                return None
+        return current
+
     def emit(
         self,
         event_type: str,
@@ -189,18 +245,21 @@ class WebhookSIEMAuditSink(AuditSink):
         severity: str | None = None,
         now_ts: float | None = None,
     ) -> None:
-        """写入双通道：SIEM 全量进微批队列；IM 人类告警通道经阈值、冷却窗折叠与令牌桶过滤后才发送。"""
+        """写入双通道：外发前先经 fail-closed 脱敏瀑布；SIEM 全量进微批队列；IM 人类告警通道经三层收敛过滤。"""
         ts_mono = time.monotonic() if now_ts is None else now_ts
         sev = (severity or _EVENT_DEFAULT_SEVERITY.get(event_type, "info")).lower()
-        envelope = {
+        raw_envelope = {
             "event_type": event_type,
             "severity": sev,
             "timestamp": datetime.now(UTC).isoformat(),
             "tenant_id": str(payload.get("tenant_id") or "default"),
             "actor": str(payload.get("actor") or payload.get("actor_user_id") or payload.get("username") or "system"),
             "trace_id": str(payload.get("trace_id") or ""),
-            "payload": payload,
+            "payload": copy.deepcopy(payload),
         }
+        envelope = self._run_redaction_waterfall(raw_envelope)
+        if envelope is None:
+            return
 
         batch_to_send: list[dict[str, Any]] | None = None
         alert_to_send: dict[str, Any] | None = None

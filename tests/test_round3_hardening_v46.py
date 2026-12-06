@@ -193,6 +193,7 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                     "iam_audit_logs",
                     "action_idempotency_keys",
                     "outbox_events",
+                    "session_events",
                 ]
                 return _FakeCursor(
                     rows=[
@@ -218,6 +219,7 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                     "iam_audit_logs",
                     "action_idempotency_keys",
                     "outbox_events",
+                    "session_events",
                 ]
                 return _FakeCursor(rows=[{"tablename": t} for t in all_tables])
             if "from pg_roles" in low:

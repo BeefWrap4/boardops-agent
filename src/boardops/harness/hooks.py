@@ -14,6 +14,8 @@ import json
 import re
 import secrets
 import unicodedata
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -21,9 +23,13 @@ from pydantic import BaseModel, Field
 from boardops.auth.models import Principal
 from boardops.auth.rbac import evaluate_tool_risk
 from boardops.harness.registry import PluginRegistry
+from boardops.harness.spill import SpillRef, SpillStore, best_effort_spill_text
 from boardops.harness.tool_hub import ToolDescriptor
 from boardops.ops.guardrails import redact_sensitive_info, run_input_guardrail
 from boardops.ops.telemetry import record_prompt_injection_warning
+
+PermissionPreset = Literal["readonly_patrol", "guarded_standard", "lab_auto_review"]
+MonotonicGuardFn = Callable[[ToolDescriptor, dict[str, Any], Principal, bool], str | None]
 
 _CITATION_TAG_RE = re.compile(r"\[([A-Za-z0-9_.\-]+\.(?:pdf|xlsx|docx|md|txt|yaml|json|csv))\s+P\.(\d+)\]")
 
@@ -48,22 +54,114 @@ class HookExecutionResult(BaseModel):
 
 
 class PostToolUseOutcome(BaseModel):
-    """PostToolUse 加工结果：安全截断后的文本、是否被外部不可信输入污染与审计事件。"""
+    """PostToolUse 加工结果：安全头尾预览/落盘定位、是否被外部不可信输入污染与审计事件。"""
 
     safe_content: str
     truncated: bool = False
     tainted: bool = False
+    spill_ref: SpillRef | None = None
     injection_warnings: list[str] = Field(default_factory=list)
     hook_events: list[HookExecutionResult] = Field(default_factory=list)
 
 
+def _guard_forbid_active_bank_write(
+    descriptor: ToolDescriptor,
+    arguments: dict[str, Any],
+    principal: Principal,
+    tainted_by_external: bool,
+) -> str | None:
+    """单调不可绕过守卫 1：严禁对运行主区（Active Bank）直接刷写固件。"""
+    _ = (principal, tainted_by_external)
+    if descriptor.short_name != "oam_upgrade_standby_and_switch":
+        return None
+    target_bank = str(arguments.get("target_bank") or "standby").strip().lower()
+    if target_bank != "standby":
+        return (
+            f"单调安全守卫拦截：严禁直接覆盖运行主区（target_bank='{target_bank}'），"
+            "只允许先写入备区（standby）完成校验后再受控倒换。"
+        )
+    return None
+
+
+def _guard_forbid_unverified_prod_firmware(
+    descriptor: ToolDescriptor,
+    arguments: dict[str, Any],
+    principal: Principal,
+    tainted_by_external: bool,
+) -> str | None:
+    """单调不可绕过守卫 2：严禁将开发者未签名自打包版本刷入生产网元。"""
+    _ = (principal, tainted_by_external)
+    if descriptor.short_name != "oam_upgrade_standby_and_switch":
+        return None
+    src_type = str(arguments.get("source_type") or "artifact_portal").strip().lower()
+    target_env = str(arguments.get("target_env") or "lab").strip().lower()
+    if src_type == "developer_bundle" and target_env not in ("lab", "staging"):
+        return (
+            f"单调安全守卫拦截：开发者自打包未签名固件（developer_bundle）仅允许在 lab/staging 台架验证，"
+            f"严禁刷入 '{target_env}' 环境。"
+        )
+    return None
+
+
+def _guard_forbid_tainted_memory_write(
+    descriptor: ToolDescriptor,
+    arguments: dict[str, Any],
+    principal: Principal,
+    tainted_by_external: bool,
+) -> str | None:
+    """单调不可绕过守卫 3：受外部不可信输出污染的会话严禁写入跨会话长期记忆。"""
+    _ = (arguments, principal)
+    if tainted_by_external and descriptor.short_name == "memory_save":
+        return "单调安全守卫拦截：当前会话处于外部污点态，严禁写入跨会话长期记忆（防止记忆投毒）。"
+    return None
+
+
 class PolicyHookEngine:
-    """通用声明式策略 Hook 引擎（完全领域无关，按 PluginRegistry 动态解析属主）。"""
+    """通用声明式策略 Hook 引擎（含单调拒绝守卫、会话权限预设与 Spill 落盘保护）。"""
 
     MAX_TOOL_OUTPUT_CHARS = 8_000
 
-    def __init__(self, registry: PluginRegistry) -> None:
+    def __init__(self, registry: PluginRegistry, *, spill_store: SpillStore | None = None) -> None:
         self.registry = registry
+        self.spill_store = spill_store or SpillStore()
+        self._monotonic_guards: list[tuple[str, MonotonicGuardFn]] = [
+            ("monotonic_forbid_active_bank_write", _guard_forbid_active_bank_write),
+            ("monotonic_forbid_unverified_prod_firmware", _guard_forbid_unverified_prod_firmware),
+            ("monotonic_forbid_tainted_memory_write", _guard_forbid_tainted_memory_write),
+        ]
+
+    def register_monotonic_guard(self, guard_id: str, guard_fn: MonotonicGuardFn) -> None:
+        """注册单调守卫（仅允许返回拒绝理由字符串或 None 弃权，绝不可放行被拦截动作）。"""
+        self._monotonic_guards.append((guard_id, guard_fn))
+
+    def run_monotonic_guards(
+        self,
+        descriptor: ToolDescriptor,
+        arguments: dict[str, Any],
+        *,
+        principal: Principal,
+        tainted_by_external: bool = False,
+    ) -> HookExecutionResult | None:
+        """在所有中间件及人工审批之后执行的单调拒绝守卫链（任意一条拒绝即终裁拦截）。"""
+        for guard_id, fn in self._monotonic_guards:
+            try:
+                reason = fn(descriptor, arguments, principal, tainted_by_external)
+            except Exception as exc:  # noqa: BLE001
+                reason = f"单调守卫 '{guard_id}' 内部异常（fail-closed）：{exc}"
+            if reason:
+                return HookExecutionResult(
+                    hook_id=guard_id,
+                    plugin=descriptor.plugin,
+                    event="MonotonicGuard",
+                    decision="block",
+                    message=reason,
+                    details={
+                        "tool": descriptor.full_name,
+                        "guard_id": guard_id,
+                        "risk_level": descriptor.risk_level,
+                    },
+                )
+        return None
 
     def run_pre_input(
         self,
@@ -116,11 +214,41 @@ class PolicyHookEngine:
         principal: Principal,
         enabled_plugins: list[str] | None,
         tainted_by_external: bool = False,
+        permission_preset: PermissionPreset = "guarded_standard",
+        auto_review_fn: Callable[[ToolDescriptor, dict[str, Any], bool], tuple[str, str]] | None = None,
     ) -> HookExecutionResult:
-        """通用工具执行前策略门禁：结合五维 RBAC、hooks.json 声明与间接注入污点做统一裁决。"""
+        """通用工具执行前策略门禁：单调硬红线 -> 会话权限预设 -> 五维 RBAC -> hooks.json -> 实验室自动审查。"""
+        # 1. 单调硬守卫优先与兜底（永不可被任何插件、模式或审批绕过）
+        mono_block = self.run_monotonic_guards(
+            descriptor,
+            arguments,
+            principal=principal,
+            tainted_by_external=tainted_by_external,
+        )
+        if mono_block is not None:
+            return mono_block
+
         hk = self.registry.find_hook_owner("PreToolUse", descriptor.short_name, enabled_plugins)
         hook_id = hk.id if hk else "core_risk_policy_gate"
         plugin = hk.plugin if hk else descriptor.plugin
+
+        # 2. 会话级只读巡检模式（对应 DSH approvalPolicy='never'）：所有写/破坏性操作确定性拒绝，不弹审批
+        if permission_preset == "readonly_patrol" and descriptor.risk_level in ("write", "destructive"):
+            return HookExecutionResult(
+                hook_id="permission_preset_readonly_patrol",
+                plugin=plugin,
+                event="PreToolUse",
+                decision="block",
+                message=(
+                    f"当前会话处于「只读巡检模式（readonly_patrol）」，已确定性拦截写工具 "
+                    f"'{descriptor.full_name}'。如需执行受控变更，请先切换为「受控运维模式」。"
+                ),
+                details={
+                    "tool": descriptor.full_name,
+                    "risk_level": descriptor.risk_level,
+                    "permission_preset": permission_preset,
+                },
+            )
 
         decision = evaluate_tool_risk(
             principal,
@@ -144,6 +272,54 @@ class PolicyHookEngine:
                 message=f"当前角色 '{principal.role}' 无权执行 {descriptor.risk_level} 级工具 '{descriptor.full_name}'，已拦截。",
                 details={"tool": descriptor.full_name, "risk_level": descriptor.risk_level, "role": principal.role},
             )
+
+        # 3. 实验室台架自动审查模式（仅对非污点、非破坏性且目标为 lab 的受控写操作生效；高危升级/污点仍强制人工确认或拒绝）
+        if decision == "ask_user" and permission_preset == "lab_auto_review" and descriptor.risk_level == "write":
+            review_risk = "medium"
+            review_reason = "默认升级人工确认"
+            if tainted_by_external:
+                review_risk, review_reason = "high", "本轮受外部不可信输出污染，禁止自动审查放行"
+            elif auto_review_fn is not None:
+                try:
+                    review_risk, review_reason = auto_review_fn(descriptor, arguments, tainted_by_external)
+                except Exception as exc:  # noqa: BLE001
+                    review_risk, review_reason = "medium", f"Auto-Review 降级转人工审批：{exc}"
+            else:
+                # 确定性实验室低危规则：仅允许会话隔离工作区写报告（write_workspace_file）；设备刷机仍须人工确认
+                if descriptor.short_name == "write_workspace_file":
+                    review_risk, review_reason = "low", "实验室隔离工作区报告写入，无现网设备副作用"
+                else:
+                    review_risk, review_reason = "medium", "涉及设备控制面状态变更，自动审查要求人工二次确认"
+
+            if review_risk == "low" and not tainted_by_external:
+                return HookExecutionResult(
+                    hook_id="lab_auto_review_gate",
+                    plugin=plugin,
+                    event="PreToolUse",
+                    decision="allow",
+                    message=f"实验室自动审查放行（LOW RISK）：'{descriptor.full_name}' — {review_reason}",
+                    details={
+                        "tool": descriptor.full_name,
+                        "permission_preset": permission_preset,
+                        "review_risk": "low",
+                        "review_reason": review_reason,
+                    },
+                )
+            if review_risk == "high":
+                return HookExecutionResult(
+                    hook_id="lab_auto_review_gate",
+                    plugin=plugin,
+                    event="PreToolUse",
+                    decision="block",
+                    message=f"实验室自动审查拒绝（HIGH RISK）：'{descriptor.full_name}' — {review_reason}",
+                    details={
+                        "tool": descriptor.full_name,
+                        "permission_preset": permission_preset,
+                        "review_risk": "high",
+                        "review_reason": review_reason,
+                    },
+                )
+
         if decision == "ask_user":
             taint_note = (
                 " ⚠️【间接注入警示】本轮曾读取外部不可信内容，请仔细核对写入参数后再决定是否批准！"
@@ -163,6 +339,7 @@ class PolicyHookEngine:
                     "tool": descriptor.full_name,
                     "risk_level": descriptor.risk_level,
                     "tainted": tainted_by_external,
+                    "permission_preset": permission_preset,
                     "arg_keys": sorted(arguments.keys()),
                 },
             )
@@ -182,22 +359,34 @@ class PolicyHookEngine:
         enabled_plugins: list[str] | None,
         *,
         redact_sensitive: bool = True,
+        workspace_root: Path | None = None,
+        call_id: str = "",
     ) -> PostToolUseOutcome:
-        """通用工具返回后处理：超长截断防爆窗、敏感脱敏、外部不可信数据隔离边界与间接注入扫描。"""
+        """通用工具返回后处理：脱敏 -> 超长 Spill 落盘（保留头尾异常）-> 外源不可信围栏与间接注入扫描。"""
         _ = enabled_plugins
         raw_text = (
             raw_result
             if isinstance(raw_result, str)
             else json.dumps(raw_result, ensure_ascii=False, default=str)
         )
-        truncated = False
-        if len(raw_text) > self.MAX_TOOL_OUTPUT_CHARS:
-            raw_text = raw_text[: self.MAX_TOOL_OUTPUT_CHARS] + "\n...[truncated by PostToolUse budget guard]"
-            truncated = True
 
+        # 先做全量敏感信息脱敏，避免凭据/密钥进入 Spill 落盘文件或模型上下文
         redacted_tags: list[str] = []
         if redact_sensitive:
             raw_text, redacted_tags = redact_sensitive_info(raw_text)
+
+        truncated = False
+        spill_ref: SpillRef | None = None
+        if len(raw_text) > self.MAX_TOOL_OUTPUT_CHARS:
+            raw_text, spill_ref = best_effort_spill_text(
+                workspace_root,
+                tool_name=descriptor.short_name,
+                call_id=call_id or "tool",
+                content=raw_text,
+                max_inline_chars=self.MAX_TOOL_OUTPUT_CHARS,
+                store=self.spill_store,
+            )
+            truncated = True
 
         events: list[HookExecutionResult] = []
         tainted = False
@@ -257,15 +446,20 @@ class PolicyHookEngine:
             )
         else:
             safe_content = raw_text
-            if truncated or redacted_tags:
+            if truncated or redacted_tags or spill_ref is not None:
+                spill_msg = f"完整输出已落盘至 `{spill_ref.locator}`（保留头尾预览）。" if spill_ref is not None else "已完成长度保护与脱敏检查。"
                 events.append(
                     HookExecutionResult(
                         hook_id="core_post_tool_sanitizer",
                         plugin=descriptor.plugin,
                         event="PostToolUse",
                         decision="allow",
-                        message="工具返回已完成长度保护与脱敏检查。",
-                        details={"truncated": truncated, "redacted_tags": redacted_tags},
+                        message=f"工具 '{descriptor.short_name}' {spill_msg}",
+                        details={
+                            "truncated": truncated,
+                            "redacted_tags": redacted_tags,
+                            "spill_locator": spill_ref.locator if spill_ref is not None else None,
+                        },
                     )
                 )
 
@@ -273,6 +467,7 @@ class PolicyHookEngine:
             safe_content=safe_content,
             truncated=truncated,
             tainted=tainted,
+            spill_ref=spill_ref,
             injection_warnings=warnings,
             hook_events=events,
         )

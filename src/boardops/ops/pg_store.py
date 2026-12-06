@@ -321,6 +321,18 @@ class PostgresTraceStore:
                 updated_at TEXT NOT NULL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS session_events (
+                seq BIGSERIAL PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                owner_user_id TEXT NOT NULL DEFAULT 'u_oncall',
+                event_type TEXT NOT NULL,
+                payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_session_events_sid ON session_events(tenant_id, session_id, seq)",
         ]
         self._can_set_role = True
         with self._pool.connection() as conn:
@@ -403,6 +415,7 @@ class PostgresTraceStore:
             "iam_audit_logs",
             "action_idempotency_keys",
             "outbox_events",
+            "session_events",
         )
         rls_stmts = [
             """
@@ -420,6 +433,7 @@ class PostgresTraceStore:
         owner_tables = (
             ("chat_sessions", "owner_user_id", "('platform_admin')"),
             ("chat_messages", "owner_user_id", "('platform_admin')"),
+            ("session_events", "owner_user_id", "('platform_admin')"),
             ("conversation_turns", "owner_user_id", "('platform_admin')"),
             ("user_memories", "owner_user_id", "('platform_admin')"),
             ("tool_approval_checkpoints", "owner_user_id", "('platform_admin', 'oncall_admin')"),
@@ -1634,6 +1648,7 @@ class PostgresTraceStore:
             cur = conn.execute("DELETE FROM chat_sessions WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
             conn.execute("DELETE FROM chat_messages WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
             conn.execute("DELETE FROM conversation_turns WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
+            conn.execute("DELETE FROM session_events WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
             return bool(cur.rowcount and cur.rowcount > 0)
 
     def append_chat_message(
@@ -1749,6 +1764,208 @@ class PostgresTraceStore:
                 "summary_chars": len(summary_text),
                 "summary_text": summary_text,
             }
+
+    def append_session_event(
+        self,
+        session_id: str,
+        event_type: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str = "engineer",
+    ) -> int:
+        now = datetime.now(UTC).isoformat()
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "engineer") as conn:
+            row = conn.execute(
+                """
+                INSERT INTO session_events (session_id, tenant_id, owner_user_id, event_type, payload_json, created_at)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s)
+                RETURNING seq
+                """,
+                (
+                    session_id,
+                    tenant_id,
+                    owner_user_id,
+                    str(event_type),
+                    json.dumps(payload or {}, ensure_ascii=False, default=str),
+                    now,
+                ),
+            ).fetchone()
+            return int(row["seq"]) if row else 0
+
+    def list_session_events(
+        self,
+        session_id: str,
+        limit: int = 200,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if tenant_id is not None and owner_user_id is not None:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "viewer") as conn:
+                if role == "platform_admin":
+                    rows = conn.execute(
+                        "SELECT * FROM session_events WHERE session_id = %s AND tenant_id = %s ORDER BY seq ASC LIMIT %s",
+                        (session_id, tenant_id, limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT * FROM session_events WHERE session_id = %s AND tenant_id = %s AND owner_user_id = %s ORDER BY seq ASC LIMIT %s",
+                        (session_id, tenant_id, owner_user_id, limit),
+                    ).fetchall()
+        else:
+            with self._system_lookup_connection() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM session_events WHERE session_id = %s ORDER BY seq ASC LIMIT %s",
+                    (session_id, limit),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            pl = r["payload_json"]
+            out.append(
+                {
+                    "seq": int(r["seq"]),
+                    "session_id": r["session_id"],
+                    "event_type": r["event_type"],
+                    "payload": json.loads(pl) if isinstance(pl, str) else dict(pl or {}),
+                    "created_at": r["created_at"],
+                }
+            )
+        return out
+
+    def fork_chat_session(
+        self,
+        source_session_id: str,
+        *,
+        new_title: str | None = None,
+        up_to_message_id: int | None = None,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str = "engineer",
+    ) -> dict[str, Any]:
+        src = self.get_chat_session(
+            source_session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if src is None or (role != "platform_admin" and src.get("owner_user_id") != owner_user_id):
+            raise KeyError(f"Session '{source_session_id}' not found or forbidden")
+
+        new_sid = f"sess_fk_{uuid.uuid4().hex[:10]}"
+        now = datetime.now(UTC).isoformat()
+        title = (new_title or "").strip()[:128] or f"{src.get('title', '对话')[:28]} (分支)"
+        src_msgs = self.list_chat_messages(
+            source_session_id,
+            limit=500,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if up_to_message_id is not None:
+            src_msgs = [m for m in src_msgs if int(m["id"]) <= int(up_to_message_id)]
+        src_events = self.list_session_events(
+            source_session_id,
+            limit=500,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        eff_owner = str(src.get("owner_user_id") or owner_user_id)
+        with self.tenant_scoped_connection(tenant_id, eff_owner, role or "engineer") as conn:
+            conn.execute(
+                """
+                INSERT INTO chat_sessions (
+                    session_id, title, enabled_plugins_json, model_provider, model_name,
+                    acl_json, summary_text, message_count, tenant_id, owner_user_id, tainted, created_at, updated_at
+                ) VALUES (%s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    new_sid,
+                    title,
+                    json.dumps(src.get("enabled_plugins") or [], ensure_ascii=False),
+                    src.get("model_provider") or "local",
+                    src.get("model_name") or "",
+                    json.dumps(src.get("acl") or {}, ensure_ascii=False),
+                    src.get("summary_text") or "",
+                    len(src_msgs),
+                    tenant_id,
+                    eff_owner,
+                    bool(src.get("tainted")),
+                    now,
+                    now,
+                ),
+            )
+            for m in src_msgs:
+                conn.execute(
+                    """
+                    INSERT INTO chat_messages (session_id, tenant_id, owner_user_id, role, content, blocks_json, meta_json, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)
+                    """,
+                    (
+                        new_sid,
+                        tenant_id,
+                        eff_owner,
+                        m["role"],
+                        m["content"],
+                        json.dumps(m.get("blocks") or [], ensure_ascii=False),
+                        json.dumps(m.get("meta") or {}, ensure_ascii=False),
+                        m.get("created_at") or now,
+                    ),
+                )
+                if m["role"] in ("user", "assistant"):
+                    conn.execute(
+                        """
+                        INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        """,
+                        (new_sid, tenant_id, eff_owner, m["role"], str(m["content"])[:2000], m.get("created_at") or now),
+                    )
+            for ev in src_events:
+                conn.execute(
+                    """
+                    INSERT INTO session_events (session_id, tenant_id, owner_user_id, event_type, payload_json, created_at)
+                    VALUES (%s, %s, %s, %s, %s::jsonb, %s)
+                    """,
+                    (
+                        new_sid,
+                        tenant_id,
+                        eff_owner,
+                        ev["event_type"],
+                        json.dumps(ev.get("payload") or {}, ensure_ascii=False),
+                        ev.get("created_at") or now,
+                    ),
+                )
+            conn.execute(
+                """
+                INSERT INTO session_events (session_id, tenant_id, owner_user_id, event_type, payload_json, created_at)
+                VALUES (%s, %s, %s, 'session/forked', %s::jsonb, %s)
+                """,
+                (
+                    new_sid,
+                    tenant_id,
+                    eff_owner,
+                    json.dumps(
+                        {
+                            "parent_session_id": source_session_id,
+                            "inherited_messages": len(src_msgs),
+                            "inherited_events": len(src_events),
+                            "up_to_message_id": up_to_message_id,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    now,
+                ),
+            )
+        forked = self.get_chat_session(new_sid, tenant_id=tenant_id, owner_user_id=eff_owner, role=role) or {
+            "session_id": new_sid,
+            "title": title,
+        }
+        forked["parent_session_id"] = source_session_id
+        forked["inherited_messages"] = len(src_msgs)
+        return forked
 
     # ==================== v4.0 IAM / 多租户 / API Key / 审计 / JWT 吊销 ====================
 

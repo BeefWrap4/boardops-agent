@@ -67,6 +67,8 @@ def register_boardops_domain_plugins(
                 ui_renderer="citations",
                 source_kind="local_adapter",
                 required_scope="rag",
+                is_concurrency_safe=True,
+                timeout_sec=20.0,
             ),
             _search_datasheet,
         )
@@ -175,7 +177,10 @@ def register_boardops_domain_plugins(
             },
             risk_level="read",
             trust_boundary="external",
+            ui_renderer="log_inspection_card",
             source_kind="local_adapter",
+            is_concurrency_safe=True,
+            timeout_sec=15.0,
         ),
         _inspect_logs,
     )
@@ -219,7 +224,10 @@ def register_boardops_domain_plugins(
                 },
             },
             risk_level="read",
+            ui_renderer="issue_triage_card",
             source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=30.0,
         ),
         _triage_ticket,
     )
@@ -285,6 +293,8 @@ def register_boardops_domain_plugins(
             risk_level="read",
             ui_renderer="register_table",
             source_kind="local_adapter",
+            is_concurrency_safe=True,
+            timeout_sec=15.0,
         ),
         _parse_reg,
     )
@@ -378,6 +388,8 @@ def register_boardops_domain_plugins(
                 },
                 risk_level="read",
                 source_kind="local_adapter",
+                is_concurrency_safe=True,
+                timeout_sec=45.0,
             ),
             _run_diag,
         )

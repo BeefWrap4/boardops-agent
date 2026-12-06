@@ -60,6 +60,7 @@ const STATE = {
   oamTopology: null,
   oamBundles: [],
   oamTickets: [],
+  permissionPreset: 'guarded_standard',
 };
 
 const SUPPORTS_FIELD_SIZING = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
@@ -311,7 +312,13 @@ function renderMarkdown(md) {
       continue;
     }
 
-    if (/^### (.+)$/.test(ln)) {
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      closeLists();
+      out.push('<hr class="my-3 border-slate-200/80" />');
+    } else if (/^#### (.+)$/.test(ln)) {
+      closeLists();
+      out.push(`<h4 class="text-[13px] font-semibold text-slate-900 mt-3 mb-1">${renderInlineMarkdown(ln.slice(5))}</h4>`);
+    } else if (/^### (.+)$/.test(ln)) {
       closeLists();
       out.push(`<h3>${renderInlineMarkdown(ln.slice(4))}</h3>`);
     } else if (/^## (.+)$/.test(ln)) {
@@ -1508,6 +1515,7 @@ function switchMainView(viewName = 'chat') {
     refreshSiteOpsData();
   } else if (next === 'insights') {
     renderInspectorConstraints();
+    refreshSessionEventLedger();
   } else {
     syncChatEmptyLayout();
   }
@@ -2199,6 +2207,75 @@ function updateContextInspector(tel) {
     : '<span>模型按需通过 load_skill 读取</span>';
   if (skBox) skBox.innerHTML = skHtml;
   if (insSkBox) insSkBox.innerHTML = skHtml;
+
+  const rtEl = document.getElementById('insights-rtctx-status');
+  if (rtEl) {
+    const rt = tel.runtime_context || {};
+    const autoCnt = Number(tel.auto_compaction_count || 0);
+    const rtTxt = rt.hash
+      ? `${rt.reused ? 'KV 前缀复用' : '尾部差量更新'} · ${rt.hash}${autoCnt > 0 ? ` · 自动压缩 ${autoCnt}次` : ''}`
+      : `L0 稳定复用${autoCnt > 0 ? ` · 自动压缩 ${autoCnt}次` : ''}`;
+    rtEl.textContent = rtTxt;
+  }
+}
+
+async function refreshSessionEventLedger() {
+  const box = document.getElementById('insights-ledger-list');
+  if (!box) return;
+  if (!STATE.sessionId) {
+    box.innerHTML = '<div class="text-slate-400">当前未选中持久化会话，发起对话后可检视完整事件账本。</div>';
+    return;
+  }
+  const resp = await apiFetch(`/chat/sessions/${encodeURIComponent(STATE.sessionId)}/events?limit=80`).catch(() => null);
+  if (!resp || !resp.ok) {
+    box.innerHTML = '<div class="text-slate-400">暂无法加载当前会话事件账本。</div>';
+    return;
+  }
+  const data = await safeJson(resp, { events: [] });
+  const evs = Array.isArray(data.events) ? data.events : [];
+  if (!evs.length) {
+    box.innerHTML = '<div class="text-slate-400">当前会话暂无持久化事件记录。</div>';
+    return;
+  }
+  box.innerHTML = evs.slice().reverse().map(ev => {
+    const pStr = JSON.stringify(ev.payload || {});
+    const tone = String(ev.event_type || '').includes('attempt')
+      ? 'bg-rose-50 text-rose-700'
+      : (String(ev.event_type || '').includes('approval') ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-700');
+    return `
+      <div class="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50/80 border border-slate-200/60">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-slate-400 shrink-0">#${esc(ev.seq)}</span>
+          <span class="px-1.5 py-0.5 rounded text-[10px] shrink-0 ${tone}">${esc(ev.event_type)}</span>
+          <span class="truncate text-slate-600" title="${esc(pStr)}">${esc(pStr.slice(0, 140))}</span>
+        </div>
+        <span class="text-[10px] text-slate-400 shrink-0">${esc(String(ev.created_at || '').slice(11, 19))}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+async function forkCurrentSession() {
+  if (!STATE.sessionId) {
+    showToast('当前尚无持久化会话可分叉', 'info', 2000);
+    return;
+  }
+  const resp = await apiFetch(`/chat/sessions/${encodeURIComponent(STATE.sessionId)}/fork`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  }).catch(() => null);
+  if (!resp || !resp.ok) {
+    const err = resp ? await safeJson(resp, {}) : {};
+    showToast(`分叉会话失败：${formatApiError(err, resp?.status || 500)}`, 'error');
+    return;
+  }
+  const forked = await safeJson(resp, {});
+  await refreshSessions();
+  if (forked.session_id) {
+    await loadSession(forked.session_id);
+    showToast(`已创建分支会话「${forked.title || forked.session_id}」`, 'success', 2600);
+  }
 }
 
 // ==================== 消息渲染（Antigravity Live Focus + 时间线步骤 + Plan 进度 + 统一底部动作栏） ====================
@@ -2270,6 +2347,7 @@ function createAssistantTurn(promptForRegen = '') {
         <div class="turn-steps-body step-timeline mt-2 space-y-1.5 border-t border-slate-200/80 pt-2"></div>
       </details>
       <div class="turn-registers hidden space-y-2"></div>
+      <div class="turn-domain-cards hidden space-y-2"></div>
       <div class="turn-body prose-msg text-sm text-slate-800"></div>
       <div class="turn-error hidden space-y-1.5"></div>
       <div class="turn-citations hidden flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100"></div>
@@ -2299,6 +2377,7 @@ function createAssistantTurn(promptForRegen = '') {
     stepsBadge: wrap.querySelector('.turn-steps-badge'),
     stepsBody: wrap.querySelector('.turn-steps-body'),
     regBox: wrap.querySelector('.turn-registers'),
+    domainCardsBox: wrap.querySelector('.turn-domain-cards'),
     body: wrap.querySelector('.turn-body'),
     errorBox: wrap.querySelector('.turn-error'),
     citesBox: wrap.querySelector('.turn-citations'),
@@ -2494,6 +2573,101 @@ function renderRegisterTables(turn, regs) {
   }
 }
 
+function renderDomainCard(turn, card) {
+  if (!card || !turn.domainCardsBox) return;
+  turn.domainCardsBox.classList.remove('hidden');
+  const kind = String(card.card_kind || '');
+  const box = document.createElement('div');
+  box.className = 'rounded-xl border border-slate-200/90 bg-sidebar/70 overflow-hidden text-xs';
+
+  const spillBtn = card.spill_locator
+    ? `<button type="button" data-spill-path="${esc(card.spill_locator)}" class="spill-open-btn px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-[10px] font-mono text-slate-700 transition">查看落盘全文 ↗</button>`
+    : '';
+
+  if (kind === 'log_inspection') {
+    const risk = String(card.risk_level || 'MEDIUM').toUpperCase();
+    const riskCls = risk === 'HIGH' || risk === 'CRITICAL'
+      ? 'bg-rose-50 text-rose-700 border-rose-200'
+      : (risk === 'MEDIUM' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200');
+    const filesHtml = (card.files || []).map(f => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-600">${esc(f)}</span>`).join('');
+    const rowsHtml = (card.findings || []).slice(0, 5).map(f => `
+      <div class="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200/70">
+        <div class="min-w-0">
+          <span class="font-mono text-[10px] font-semibold ${String(f.severity).toUpperCase() === 'CRITICAL' || String(f.severity).toUpperCase() === 'HIGH' ? 'text-rose-700' : 'text-amber-700'}">[${esc(f.severity)}]</span>
+          <span class="font-mono text-slate-800 ml-1">${esc(f.module || f.category)}</span>
+          <span class="text-slate-600 ml-1">${esc(f.summary)}</span>
+        </div>
+        ${f.source ? `<span class="font-mono text-[10px] text-slate-400 shrink-0">${esc(f.source)}</span>` : ''}
+      </div>
+    `).join('');
+    box.innerHTML = `
+      <div class="px-3 py-2 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-semibold text-slate-900">四类离线日志巡检卡</span>
+          <code class="font-mono text-[11px] text-slate-600">${esc(card.bundle_id)}</code>
+          <span class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold ${riskCls}">${esc(risk)}</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">${spillBtn}<span class="text-[10px] font-mono text-slate-500">${esc(card.total_findings || 0)} 项异常 · ${esc(card.decoded_registers_count || 0)} 寄存器</span></div>
+      </div>
+      <div class="p-3 space-y-2">
+        ${filesHtml ? `<div class="flex flex-wrap gap-1">${filesHtml}</div>` : ''}
+        ${rowsHtml ? `<div class="space-y-1">${rowsHtml}</div>` : '<div class="text-slate-500">未检出高危异常项。</div>'}
+      </div>
+    `;
+  } else if (kind === 'issue_triage') {
+    const hintsHtml = (card.fault_tree_hints || []).map(h => `<li class="text-slate-700">• ${esc(h)}</li>`).join('');
+    box.innerHTML = `
+      <div class="px-3 py-2 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-semibold text-slate-900">问题单多源取证卡</span>
+          <code class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-900 text-white">${esc(card.ticket_id)}</code>
+          <span class="font-mono text-[11px] text-slate-600">${esc(card.target_module)}${card.upstream_module ? ` ← ${esc(card.upstream_module)}` : ''} · ${esc(card.reported_version)}</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">${spillBtn}<span class="text-[10px] font-mono text-slate-500">关联日志 ${esc(card.findings_count || 0)} 异常</span></div>
+      </div>
+      <div class="p-3 space-y-1.5">
+        <div class="text-slate-800 font-medium">${esc(card.title)}</div>
+        ${hintsHtml ? `<ul class="space-y-0.5 pt-1">${hintsHtml}</ul>` : ''}
+      </div>
+    `;
+  } else if (kind === 'oam_upgrade') {
+    const rolled = Boolean(card.rolled_back);
+    const stCls = rolled
+      ? 'bg-amber-50 text-amber-800 border-amber-200'
+      : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    const bankGrid = (card.banks || []).map(b => {
+      const isAct = String(b.bank) === String(card.active_bank);
+      return `
+        <div class="p-2.5 rounded-lg bg-white border ${isAct ? 'border-slate-900' : 'border-slate-200/80'} space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-semibold text-slate-900">Bank ${esc(b.bank)}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono ${isAct ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">${isAct ? 'ACTIVE 主区' : 'STANDBY 备区'}</span>
+          </div>
+          <div class="font-mono text-slate-700">${esc(b.version)} · <span class="text-slate-500">${esc(b.state)}</span></div>
+          <div class="font-mono text-[10px] text-slate-400">boot_count=${esc(b.boot_count)}</div>
+        </div>
+      `;
+    }).join('');
+    box.innerHTML = `
+      <div class="px-3 py-2 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2">
+          <span class="font-semibold text-slate-900">主备区（A/B Bank）版本状态卡</span>
+          <code class="font-mono text-[11px] text-slate-700">${esc(card.module_id)}</code>
+          <span class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold ${stCls}">${esc(card.status)}</span>
+        </div>
+        ${card.approver ? `<span class="text-[10px] font-mono text-slate-500">审批人 ${esc(card.approver)}</span>` : ''}
+      </div>
+      <div class="p-3 space-y-2">
+        ${bankGrid ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${bankGrid}</div>` : ''}
+        ${card.summary ? `<div class="text-slate-600">${esc(card.summary)}</div>` : ''}
+      </div>
+    `;
+  } else {
+    return;
+  }
+  turn.domainCardsBox.appendChild(box);
+}
+
 function renderCitations(turn, citations) {
   if (!citations || !citations.length) return;
   turn.citesBox.classList.remove('hidden');
@@ -2673,6 +2847,8 @@ function hydrateSavedAssistantTurn(turn, msg, resolvedApprovalIds = new Set()) {
       }
     } else if (blk.type === 'register_table') {
       renderRegisterTables(turn, blk.registers);
+    } else if (blk.type === 'domain_card') {
+      renderDomainCard(turn, blk);
     } else if (blk.type === 'citations') {
       renderCitations(turn, blk.citations || blk.items);
     } else if (blk.type === 'approval_card') {
@@ -3050,6 +3226,8 @@ async function processSseFrame(frame, turn, subagentMap, runState) {
     `).join('');
   } else if (evName === 'register_table') {
     renderRegisterTables(turn, ev.registers);
+  } else if (evName === 'domain_card' && ev.card) {
+    renderDomainCard(turn, ev.card);
   } else if (evName === 'citations') {
     renderCitations(turn, ev.citations);
     if (ev.kb_version) {
@@ -3203,6 +3381,7 @@ async function sendMessageDirect(overrideText = null) {
     image_base64: fromComposer ? STATE.pendingImageBase64 : null,
     image_mime: fromComposer ? STATE.pendingImageMime : 'image/png',
     preset_diagram_id: fromComposer ? STATE.pendingPresetId : null,
+    permission_preset: STATE.permissionPreset || 'guarded_standard',
   };
   if (fromComposer) clearAttachments();
 
@@ -3545,6 +3724,15 @@ function buildCommandPaletteItems(query) {
     },
     {
       group: '快捷操作',
+      icon: '⑂',
+      title: '分叉当前会话（假设排障分支）',
+      subtitle: '克隆当前消息历史与事件账本，独立尝试其他排障方案',
+      shortcut: 'Fork',
+      keywords: 'fork branch 分叉 分支 假设',
+      run: () => forkCurrentSession(),
+    },
+    {
+      group: '快捷操作',
       icon: '↓',
       title: '导出当前对话为 Markdown',
       subtitle: '本地打包当前对话流为 .md 文件',
@@ -3779,6 +3967,7 @@ document.getElementById('cmd-palette-list')?.addEventListener('click', e => {
 document.getElementById('session-title-trigger')?.addEventListener('click', () => {
   if (STATE.sessionId) renameSessionFlow(STATE.sessionId, getActiveSessionTitle());
 });
+document.getElementById('fork-session-btn')?.addEventListener('click', forkCurrentSession);
 document.getElementById('export-session-btn')?.addEventListener('click', exportCurrentSessionMarkdown);
 document.getElementById('edit-queued-btn')?.addEventListener('click', () => {
   if (mergeQueuedIntoComposer()) {
@@ -3807,7 +3996,17 @@ document.getElementById('canvas-expand-sidebar-btn')?.addEventListener('click', 
 document.getElementById('nav-view-plugins')?.addEventListener('click', () => switchMainView('plugins'));
 document.getElementById('nav-view-site-ops')?.addEventListener('click', () => switchMainView('site-ops'));
 document.getElementById('nav-view-insights')?.addEventListener('click', () => switchMainView('insights'));
-document.getElementById('mode-context-btn')?.addEventListener('click', () => switchMainView('plugins'));
+document.getElementById('permission-preset-picker')?.addEventListener('change', e => {
+  const val = String(e.target.value || 'guarded_standard');
+  STATE.permissionPreset = val;
+  const labelMap = {
+    guarded_standard: '已切换为「受控运维模式」（写操作强制对话内审批）',
+    readonly_patrol: '已切换为「只读巡检模式」（确定性禁止一切写操作）',
+    lab_auto_review: '已切换为「台架自动审查模式」（隔离工作区报告写入自动放行，设备操作仍须人工审批）',
+  };
+  showToast(labelMap[val] || `已切换权限模式：${val}`, 'info', 2600);
+});
+document.getElementById('insights-ledger-refresh-btn')?.addEventListener('click', refreshSessionEventLedger);
 document.getElementById('toggle-session-search-btn')?.addEventListener('click', () => {
   const wrap = document.getElementById('session-search-wrap');
   if (!wrap) return;
@@ -4136,6 +4335,12 @@ document.getElementById('chat-thread')?.addEventListener('click', e => {
     const idx = Number(citeBtn.dataset.citationIdx);
     const obj = STATE.citationsCatalog[idx];
     if (obj) inspectCitation(obj, idx);
+    return;
+  }
+  const spillBtn = e.target.closest('.spill-open-btn');
+  if (spillBtn && spillBtn.dataset.spillPath) {
+    setInspectorOpen(true, 'artifacts');
+    previewWorkspaceFile(spillBtn.dataset.spillPath);
     return;
   }
   const appBtn = e.target.closest('.approval-action-btn');

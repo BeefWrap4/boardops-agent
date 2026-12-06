@@ -33,6 +33,9 @@ class ToolDescriptor(BaseModel):
     remote_name: str | None = None
     required_scope: str | None = None
     approval_param_defaults: dict[str, Any] = Field(default_factory=dict)
+    # 以下宿主调度与安全元数据严禁透出至 to_openai_tool()
+    is_concurrency_safe: bool = True
+    timeout_sec: float = 30.0
 
     def to_openai_tool(self) -> dict[str, Any]:
         return {

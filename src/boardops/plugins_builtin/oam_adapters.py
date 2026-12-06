@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +30,7 @@ def register_oam_ops_plugin(
     cfg = settings or get_settings()
 
     def _workspace_base() -> Path:
-        base = Path(cfg.workspace_sandbox_dir)
+        base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else Path(cfg.workspace_sandbox_dir)
         base.mkdir(parents=True, exist_ok=True)
         return base
 
@@ -87,6 +89,8 @@ def register_oam_ops_plugin(
             },
             risk_level="read",
             source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=15.0,
         ),
         _query_station_topology,
     )
@@ -118,7 +122,10 @@ def register_oam_ops_plugin(
                 "required": ["module_id"],
             },
             risk_level="read",
+            ui_renderer="oam_upgrade_card",
             source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=15.0,
         ),
         _inspect_module_banks,
     )
@@ -259,7 +266,10 @@ def register_oam_ops_plugin(
                 "required": ["target_device"],
             },
             risk_level="write",
+            ui_renderer="oam_upgrade_card",
             source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=60.0,
             approval_param_defaults={
                 "target_bank": "standby",
                 "target_env": "lab",
@@ -314,26 +324,75 @@ def register_oam_ops_plugin(
         target = resolve_jailed_path(root, rel)
         if target.is_symlink() or not target.exists() or not target.is_file():
             return {"ok": False, "error": f"文件不存在：{rel}"}
+        start_line = args.get("start_line")
+        end_line = args.get("end_line")
+        grep_pat = str(args.get("grep_pattern") or "").strip()
+        # Spill 文件允许按行切片或关键词检索（读取上限放大至 512 KiB 以支持长日志回查，输出仍封顶 8000 字）
+        max_read = 512 * 1024 if (start_line is not None or end_line is not None or grep_pat) else _MAX_WORKSPACE_READ_BYTES
         with target.open("rb") as fh:
-            raw = fh.read(_MAX_WORKSPACE_READ_BYTES)
-        content = raw.decode("utf-8", errors="replace")[:8000]
-        return {"ok": True, "path": rel, "content": content}
+            raw = fh.read(max_read)
+        full_text = raw.decode("utf-8", errors="replace")
+        lines = full_text.splitlines()
+        total_lines = len(lines)
+
+        if grep_pat:
+            matches: list[dict[str, Any]] = []
+            try:
+                compiled = re.compile(grep_pat, re.IGNORECASE)
+            except re.error:
+                compiled = re.compile(re.escape(grep_pat), re.IGNORECASE)
+            for idx, ln in enumerate(lines, start=1):
+                if compiled.search(ln):
+                    matches.append({"line": idx, "text": ln[:300]})
+                    if len(matches) >= 80:
+                        break
+            return {
+                "ok": True,
+                "path": rel,
+                "total_lines": total_lines,
+                "grep_pattern": grep_pat,
+                "match_count": len(matches),
+                "matches": matches,
+            }
+
+        if start_line is not None or end_line is not None:
+            s_ln = max(1, int(start_line or 1))
+            e_ln = min(total_lines, int(end_line or (s_ln + 199)))
+            if e_ln < s_ln:
+                e_ln = min(total_lines, s_ln + 99)
+            e_ln = min(e_ln, s_ln + 249)  # 单次最多返回 250 行防爆窗
+            sliced = [f"{i}: {lines[i - 1]}" for i in range(s_ln, e_ln + 1)]
+            return {
+                "ok": True,
+                "path": rel,
+                "start_line": s_ln,
+                "end_line": e_ln,
+                "total_lines": total_lines,
+                "content": "\n".join(sliced)[:8000],
+            }
+
+        return {"ok": True, "path": rel, "total_lines": total_lines, "content": full_text[:8000]}
 
     tool_hub.register(
         ToolDescriptor(
             full_name="boardops-oam-ops__read_workspace_file",
             plugin="boardops-oam-ops",
             short_name="read_workspace_file",
-            description="读取当前用户隔离工作区内的指定离线日志或报告文件内容。",
+            description="读取当前用户隔离工作区内的指定离线日志、Spill 落盘完整输出或报告文件（支持按行号切片与关键词检索）。",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "工作区相对路径，如 patrol_report.md"},
+                    "path": {"type": "string", "description": "工作区相对路径，如 patrol_report.md 或 spill/inspect_device_logs_xxx.txt"},
+                    "start_line": {"type": "integer", "description": "可选起始行号（1-based）"},
+                    "end_line": {"type": "integer", "description": "可选结束行号（含，单次最多 250 行）"},
+                    "grep_pattern": {"type": "string", "description": "可选关键词或正则过滤（返回匹配行号与内容）"},
                 },
                 "required": ["path"],
             },
             risk_level="read",
             source_kind="local_adapter",
+            is_concurrency_safe=True,
+            timeout_sec=15.0,
         ),
         _read_file,
     )
@@ -377,6 +436,8 @@ def register_oam_ops_plugin(
             },
             risk_level="write",
             source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=20.0,
         ),
         _write_file,
     )

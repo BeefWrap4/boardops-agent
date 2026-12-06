@@ -311,6 +311,16 @@ class TraceAndMemoryStore:
                     version INTEGER NOT NULL DEFAULT 1,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS session_events (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL DEFAULT 'u_oncall',
+                    event_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_events_sid ON session_events(session_id, seq);
                 """
             )
             # 兼容既有 SQLite 文件：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列
@@ -1326,6 +1336,7 @@ class TraceAndMemoryStore:
             cur = self._conn.execute("DELETE FROM chat_sessions WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM conversation_turns WHERE session_id = ?", (session_id,))
+            self._conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
             return cur.rowcount > 0
 
     def append_chat_message(
@@ -1433,6 +1444,204 @@ class TraceAndMemoryStore:
                 "summary_chars": len(summary_text),
                 "summary_text": summary_text,
             }
+
+    def append_session_event(
+        self,
+        session_id: str,
+        event_type: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str | None = None,
+    ) -> int:
+        """追加式写入会话事件账本（turn/start、tool/call、assistant/attempt、approval/* 等），永不覆盖历史。"""
+        _ = role
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                INSERT INTO session_events (session_id, tenant_id, owner_user_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    tenant_id,
+                    owner_user_id,
+                    str(event_type),
+                    json.dumps(payload or {}, ensure_ascii=False, default=str),
+                    now,
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_session_events(
+        self,
+        session_id: str,
+        limit: int = 200,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where_parts = ["session_id = ?"]
+        params: list[Any] = [session_id]
+        if tenant_id is not None:
+            where_parts.append("tenant_id = ?")
+            params.append(tenant_id)
+        if owner_user_id is not None and role != "platform_admin":
+            where_parts.append("owner_user_id = ?")
+            params.append(owner_user_id)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM session_events WHERE {' AND '.join(where_parts)} ORDER BY seq ASC LIMIT ?",
+                (*params, limit),
+            ).fetchall()
+        return [
+            {
+                "seq": int(r["seq"]),
+                "session_id": r["session_id"],
+                "event_type": r["event_type"],
+                "payload": json.loads(r["payload_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def fork_chat_session(
+        self,
+        source_session_id: str,
+        *,
+        new_title: str | None = None,
+        up_to_message_id: int | None = None,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str = "engineer",
+    ) -> dict[str, Any]:
+        """从已有会话分叉创建新会话（严格归属隔离，克隆消息前缀、对话轮次与事件账本并记录 session/forked）。"""
+        src = self.get_chat_session(
+            source_session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if src is None or (role != "platform_admin" and src.get("owner_user_id") != owner_user_id):
+            raise KeyError(f"Session '{source_session_id}' not found or forbidden")
+
+        new_sid = f"sess_fk_{uuid.uuid4().hex[:10]}"
+        now = datetime.now(UTC).isoformat()
+        title = (new_title or "").strip()[:128] or f"{src.get('title', '对话')[:28]} (分支)"
+
+        src_msgs = self.list_chat_messages(
+            source_session_id,
+            limit=500,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if up_to_message_id is not None:
+            src_msgs = [m for m in src_msgs if int(m["id"]) <= int(up_to_message_id)]
+
+        src_events = self.list_session_events(
+            source_session_id,
+            limit=500,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        eff_owner = str(src.get("owner_user_id") or owner_user_id)
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO chat_sessions (
+                    session_id, title, enabled_plugins_json, model_provider, model_name,
+                    acl_json, summary_text, message_count, tenant_id, owner_user_id, tainted, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_sid,
+                    title,
+                    json.dumps(src.get("enabled_plugins") or [], ensure_ascii=False),
+                    src.get("model_provider") or "local",
+                    src.get("model_name") or "",
+                    json.dumps(src.get("acl") or {}, ensure_ascii=False),
+                    src.get("summary_text") or "",
+                    len(src_msgs),
+                    tenant_id,
+                    eff_owner,
+                    1 if src.get("tainted") else 0,
+                    now,
+                    now,
+                ),
+            )
+            for m in src_msgs:
+                self._conn.execute(
+                    """
+                    INSERT INTO chat_messages (session_id, tenant_id, owner_user_id, role, content, blocks_json, meta_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_sid,
+                        tenant_id,
+                        eff_owner,
+                        m["role"],
+                        m["content"],
+                        json.dumps(m.get("blocks") or [], ensure_ascii=False),
+                        json.dumps(m.get("meta") or {}, ensure_ascii=False),
+                        m.get("created_at") or now,
+                    ),
+                )
+                if m["role"] in ("user", "assistant"):
+                    self._conn.execute(
+                        """
+                        INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (new_sid, tenant_id, eff_owner, m["role"], str(m["content"])[:2000], m.get("created_at") or now),
+                    )
+            for ev in src_events:
+                self._conn.execute(
+                    """
+                    INSERT INTO session_events (session_id, tenant_id, owner_user_id, event_type, payload_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_sid,
+                        tenant_id,
+                        eff_owner,
+                        ev["event_type"],
+                        json.dumps(ev.get("payload") or {}, ensure_ascii=False),
+                        ev.get("created_at") or now,
+                    ),
+                )
+            self._conn.execute(
+                """
+                INSERT INTO session_events (session_id, tenant_id, owner_user_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, 'session/forked', ?, ?)
+                """,
+                (
+                    new_sid,
+                    tenant_id,
+                    eff_owner,
+                    json.dumps(
+                        {
+                            "parent_session_id": source_session_id,
+                            "inherited_messages": len(src_msgs),
+                            "inherited_events": len(src_events),
+                            "up_to_message_id": up_to_message_id,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    now,
+                ),
+            )
+        forked = self.get_chat_session(new_sid, tenant_id=tenant_id, owner_user_id=eff_owner, role=role) or {
+            "session_id": new_sid,
+            "title": title,
+        }
+        forked["parent_session_id"] = source_session_id
+        forked["inherited_messages"] = len(src_msgs)
+        return forked
 
     # ==================== v4.0 IAM / 多租户 / API Key / 审计 / JWT 吊销 ====================
 
