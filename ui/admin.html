@@ -4,53 +4,65 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BoardOps-Agent v5.0 · 可观测性监控与静态 IAM 治理后台</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563EB'/%3E%3Cstop offset='1' stop-color='%230D9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='Inter,sans-serif' font-size='13' font-weight='700'%3EBO%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 12h14M9 20h14M13 8v16M19 8v16' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/app.css" />
   <script src="/static/vendor/chart.umd.min.js" defer></script>
 </head>
-<body class="font-sans antialiased min-h-screen flex flex-col">
+<body class="font-sans antialiased min-h-screen flex flex-col bg-sidebar text-slate-900">
 
-  <!-- ==================== 顶部导航栏（监控只读 + 静态 IAM 分权标识） ==================== -->
-  <header class="h-14 sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
-    <div class="flex items-center gap-3">
-      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm shadow-sm">
-        BO
-      </div>
-      <div class="flex items-center gap-2">
-        <span class="font-semibold text-slate-900 text-[15px]">BoardOps-Agent</span>
-        <span class="px-2 py-0.5 text-[11px] font-mono font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">
-          🔒 READ-ONLY TELEMETRY · v5.0
+  <!-- ==================== DSH 极简黑白灰顶栏（只读遥测 + 静态 IAM 标识） ==================== -->
+  <header class="h-14 sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <a href="/" class="flex items-center gap-2 shrink-0 group">
+        <span class="w-7 h-7 rounded-lg bg-slate-900 text-white inline-flex items-center justify-center shadow-xs" aria-hidden="true">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+            <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+          </svg>
         </span>
-      </div>
+        <span class="font-semibold text-slate-900 text-[15px] tracking-tight">BoardOps-Agent</span>
+        <span class="px-1.5 py-0.5 text-[9px] font-mono font-bold tracking-wider bg-slate-900 text-white rounded">HARNESS</span>
+      </a>
 
-      <nav class="ml-2 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs font-medium">
-        <a href="/" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
-          <span>💬</span><span>对话工作台</span>
+      <span class="hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-mono font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-md shrink-0">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+        <span>READ-ONLY TELEMETRY · v5.0</span>
+      </span>
+
+      <nav class="ml-1 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-xl text-xs font-medium shrink-0" aria-label="主导航">
+        <a href="/" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition whitespace-nowrap">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+          <span>对话工作台</span>
         </a>
-        <a href="/admin" class="px-3 py-1 rounded-md bg-white text-slate-900 shadow-sm flex items-center gap-1.5">
-          <span>📊</span><span>监控与 IAM 后台</span>
+        <a href="/admin" class="px-3 py-1 rounded-lg bg-white text-slate-900 shadow-xs flex items-center gap-1.5 whitespace-nowrap">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+          <span>监控与 IAM 后台</span>
         </a>
       </nav>
     </div>
 
-    <div class="flex items-center gap-2 text-xs">
-      <span id="admin-actor-pill" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-mono font-medium">
-        👤 验签中...
+    <div class="flex items-center gap-2 text-xs shrink-0">
+      <span id="admin-actor-pill" class="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-mono text-[11px] font-medium max-w-[180px] truncate">
+        验签中...
       </span>
-      <a id="link-grafana" href="#" target="_blank" rel="noopener noreferrer" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
-        <span>📈</span><span>Grafana</span>
+      <a id="link-grafana" href="#" target="_blank" rel="noopener noreferrer" class="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200 font-medium transition">
+        <span>Grafana</span>
+        <span class="text-[10px] text-slate-400">↗</span>
       </a>
-      <a id="link-jaeger" href="#" target="_blank" rel="noopener noreferrer" class="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
-        <span>🔥</span><span>Jaeger</span>
+      <a id="link-jaeger" href="#" target="_blank" rel="noopener noreferrer" class="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200 font-medium transition">
+        <span>Jaeger</span>
+        <span class="text-[10px] text-slate-400">↗</span>
       </a>
-      <a id="link-prom" href="#" target="_blank" rel="noopener noreferrer" class="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium transition">
-        <span>🎯</span><span>Prometheus</span>
+      <a id="link-prom" href="#" target="_blank" rel="noopener noreferrer" class="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200 font-medium transition">
+        <span>Prometheus</span>
+        <span class="text-[10px] text-slate-400">↗</span>
       </a>
-      <button id="admin-refresh-btn" type="button" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-sm transition">
-        ↻ 刷新监控
+      <button id="admin-refresh-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-xs transition">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+        <span>刷新监控</span>
       </button>
       <button id="admin-logout-btn" type="button" hidden class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 font-medium transition" title="退出登录并吊销当前 JWT">
-        <span>⎋</span><span>登出</span>
+        <span>登出</span>
       </button>
     </div>
   </header>
@@ -58,30 +70,32 @@
   <!-- 权限受限提示（guest/viewer/engineer 直接访问 /admin 时拦截） -->
   <div id="admin-403-gate" class="hidden flex-1 flex items-center justify-center p-6">
     <div class="card p-8 max-w-md text-center space-y-3">
-      <div class="text-3xl">🔒</div>
-      <h2 id="admin-gate-title" class="text-lg font-bold text-slate-900">403 · 监控后台访问受限</h2>
+      <div class="w-11 h-11 mx-auto rounded-2xl bg-slate-100 text-slate-700 inline-flex items-center justify-center">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+      </div>
+      <h2 id="admin-gate-title" class="text-lg font-semibold text-slate-900">403 · 监控后台访问受限</h2>
       <p id="admin-403-desc" class="text-xs text-slate-600 leading-relaxed">
         当前已验签身份无权查看全局监控大盘（仅限 <code>oncall_admin</code> 与 <code>platform_admin</code>）。
       </p>
       <div class="flex items-center justify-center gap-2 pt-2">
-        <a href="/" class="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50">返回对话工作台</a>
-        <button id="admin-demo-elevate-btn" type="button" class="hidden px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">演示切换为值班专家（只读大盘）</button>
+        <a href="/" class="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition">返回对话工作台</a>
+        <button id="admin-demo-elevate-btn" type="button" class="hidden px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">演示切换为值班专家（只读大盘）</button>
       </div>
     </div>
   </div>
 
-  <main id="admin-main" class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+  <main id="admin-main" class="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
 
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
       <div>
-        <h1 class="text-xl font-bold text-slate-900 tracking-tight">Harness 可观测性、FinOps 配额与静态 IAM 治理中心</h1>
-        <p id="sub-cluster-info" class="text-xs text-slate-500 mt-0.5 font-mono">
+        <h1 class="text-xl font-semibold text-slate-900 tracking-tight">Harness 可观测性、FinOps 配额与静态 IAM 治理中心</h1>
+        <p id="sub-cluster-info" class="text-xs text-slate-500 mt-1 font-mono">
           加载集群遥测与 PG RLS 状态中...
         </p>
       </div>
-      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-600">
-        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        <span>监控与执行严格隔离 · 审批动作仅限对话流内由使用者确认</span>
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 text-xs text-slate-600">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+        <span>监控与执行严格隔离 · 审批动作仅限对话流内确认</span>
       </div>
     </div>
 
@@ -89,199 +103,199 @@
     <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
       <div class="card p-4">
         <div class="text-[11px] font-medium text-slate-500">总请求与 V3 检索 P95</div>
-        <div id="kpi-reqs" class="text-2xl font-bold text-slate-900 font-mono mt-1">--</div>
-        <div id="kpi-reqs-sub" class="text-[11px] text-blue-600 font-mono mt-1">RAG P95 28.34ms</div>
+        <div id="kpi-reqs" class="text-2xl font-semibold text-slate-900 font-mono mt-1.5">--</div>
+        <div id="kpi-reqs-sub" class="text-[11px] text-slate-500 font-mono mt-1">RAG P95 28.34ms</div>
       </div>
 
       <div class="card p-4">
-        <div class="text-[11px] font-medium text-slate-500">5D 缓存 & KV 前缀加速</div>
-        <div id="kpi-cache" class="text-2xl font-bold text-emerald-600 font-mono mt-1">--</div>
-        <div id="kpi-cache-sub" class="text-[11px] text-slate-500 font-mono mt-1">Exact 8.64ms · Prefix 29.7x</div>
+        <div class="text-[11px] font-medium text-slate-500">5D 缓存 &amp; KV 前缀加速</div>
+        <div id="kpi-cache" class="text-2xl font-semibold text-slate-900 font-mono mt-1.5">--</div>
+        <div id="kpi-cache-sub" class="text-[11px] text-emerald-700 font-mono mt-1">Exact 8.64ms · Prefix 29.7x</div>
       </div>
 
       <div class="card p-4">
-        <div class="text-[11px] font-medium text-slate-500">Verifier 与 👍 满意度</div>
-        <div id="kpi-verifier" class="text-2xl font-bold text-slate-900 font-mono mt-1">100.0%</div>
+        <div class="text-[11px] font-medium text-slate-500">Verifier 与满意度</div>
+        <div id="kpi-verifier" class="text-2xl font-semibold text-slate-900 font-mono mt-1.5">100.0%</div>
         <div id="kpi-verifier-sub" class="text-[11px] text-emerald-700 font-mono mt-1">DPO Zero-Retry 93.33%</div>
       </div>
 
       <div class="card p-4">
         <div class="text-[11px] font-medium text-slate-500">租户 FinOps 今日配额</div>
-        <div id="kpi-quota" class="text-2xl font-bold text-teal-600 font-mono mt-1">0.0%</div>
+        <div id="kpi-quota" class="text-2xl font-semibold text-slate-900 font-mono mt-1.5">0.0%</div>
         <div id="kpi-quota-sub" class="text-[11px] text-slate-500 font-mono mt-1">0 / 500k tokens</div>
       </div>
 
       <div class="card p-4">
         <div class="text-[11px] font-medium text-slate-500">14 容器内存与 PG RLS</div>
-        <div id="kpi-ram" class="text-2xl font-bold text-blue-600 font-mono mt-1">1.54 GiB</div>
+        <div id="kpi-ram" class="text-2xl font-semibold text-slate-900 font-mono mt-1.5">1.54 GiB</div>
         <div id="kpi-ram-sub" class="text-[11px] text-slate-500 font-mono mt-1">PG RLS · Fail-Open 20/20</div>
       </div>
 
       <div class="card p-4">
         <div class="text-[11px] font-medium text-slate-500">插件生态与活跃用户</div>
-        <div id="kpi-plugins" class="text-2xl font-bold text-violet-600 font-mono mt-1">4 插件</div>
+        <div id="kpi-plugins" class="text-2xl font-semibold text-slate-900 font-mono mt-1.5">3 插件</div>
         <div id="kpi-plugins-sub" class="text-[11px] text-slate-500 font-mono mt-1">4 用户 · 0 外部 MCP</div>
       </div>
     </section>
 
     <!-- ==================== ROW 2: 2×2 交互式数据可视化图表矩阵 ==================== -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <div>
             <h2 class="text-sm font-semibold text-slate-900">120Q 企业多源 RAG 消融（V2.0 基线 vs V3.0 Qdrant 原生 Hybrid+ACL）</h2>
-            <p class="text-xs text-slate-500">2,680 切片无本地 BM25 文件 · 总体 Recall@5 93.0% → 99.0% · guest ACL 越权泄漏 0/10</p>
+            <p class="text-xs text-slate-500 mt-0.5">2,680 切片无本地 BM25 文件 · 总体 Recall@5 93.0% → 99.0% · guest ACL 越权泄漏 0/10</p>
           </div>
-          <span class="px-2 py-0.5 text-[11px] font-mono bg-blue-50 text-blue-700 border border-blue-200 rounded shrink-0 whitespace-nowrap ml-2">P95 28.34ms</span>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-700 rounded-md shrink-0 whitespace-nowrap ml-2">P95 28.34ms</span>
         </div>
         <div class="h-64"><canvas id="chart-rag-120q"></canvas></div>
       </div>
 
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <div>
             <h2 class="text-sm font-semibold text-slate-900">SFT → True π_ref DPO 六方 30 场景 Hold-out 对比</h2>
-            <p class="text-xs text-slate-500">5GB 专有 8B DPO 模型反超 18GB 30B MoE：Zero-Retry +40pp · P95 提速 3.84× · 防遗忘 97.7%</p>
+            <p class="text-xs text-slate-500 mt-0.5">5GB 专有 8B DPO 模型反超 18GB 30B MoE：Zero-Retry +40pp · P95 提速 3.84× · 防遗忘 97.7%</p>
           </div>
-          <span class="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 rounded shrink-0 whitespace-nowrap ml-2">RTX 5090 D</span>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 rounded-md shrink-0 whitespace-nowrap ml-2">RTX 5090 D</span>
         </div>
         <div class="h-64"><canvas id="chart-dpo-ablation"></canvas></div>
       </div>
 
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <div>
             <h2 class="text-sm font-semibold text-slate-900">Linux vLLM Automatic Prefix Caching 阶梯并发压测（C=1~32）</h2>
-            <p class="text-xs text-slate-500">共享 ~2K 硬件拓扑前缀：TTFT P95 骤降 96.6%（4,520ms → 152ms, 29.7×）· 吞吐 1,619 tok/s</p>
+            <p class="text-xs text-slate-500 mt-0.5">共享 ~2K 硬件拓扑前缀：TTFT P95 骤降 96.6%（4,520ms → 152ms, 29.7×）· 吞吐 1,619 tok/s</p>
           </div>
-          <span class="px-2 py-0.5 text-[11px] font-mono bg-teal-50 text-teal-700 border border-teal-200 rounded shrink-0 whitespace-nowrap ml-2">KV Prefix 29.7×</span>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-700 rounded-md shrink-0 whitespace-nowrap ml-2">KV Prefix 29.7×</span>
         </div>
         <div class="h-64"><canvas id="chart-vllm-kv"></canvas></div>
       </div>
 
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <div>
             <h2 class="text-sm font-semibold text-slate-900">v5.0 分布式 14 容器全栈常驻内存分布（MiB）</h2>
-            <p class="text-xs text-slate-500">总占用仅 1,574.7 MiB (1.54 GiB) · 含 PG16(RLS) / Redis8 / Qdrant / Kafka3.9 / MCP / Jaeger / Grafana</p>
+            <p class="text-xs text-slate-500 mt-0.5">总占用仅 1,574.7 MiB (1.54 GiB) · 含 PG16(RLS) / Redis8 / Qdrant / Kafka3.9 / MCP / Jaeger / Grafana</p>
           </div>
-          <span class="px-2 py-0.5 text-[11px] font-mono bg-violet-50 text-violet-700 border border-violet-200 rounded shrink-0 whitespace-nowrap ml-2">8/8 Chaos PASS</span>
+          <span class="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-700 rounded-md shrink-0 whitespace-nowrap ml-2">8/8 Chaos PASS</span>
         </div>
         <div class="h-64"><canvas id="chart-ram-stack"></canvas></div>
       </div>
     </section>
 
-    <!-- ==================== ROW 2.5: v4.2 通用微内核路由基准 & 30 项自动化安全红队得分 ==================== -->
+    <!-- ==================== ROW 2.5: 通用微内核路由基准 & 安全红队得分 ==================== -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <div>
-            <h2 class="text-sm font-semibold text-slate-900">v4.2 通用微内核 Harness 40 题工具路由与自主决策基准</h2>
-            <p id="harness-v4-sub" class="text-xs text-slate-500">直接对话零误触工具（0%）· 无指令自然语言自主选插件 · 显式 /cmd 与 HITL 审批路由</p>
+            <h2 class="text-sm font-semibold text-slate-900">微内核 Harness 40 题工具路由与自主决策基准</h2>
+            <p id="harness-v4-sub" class="text-xs text-slate-500 mt-0.5">直接对话零误触工具（0%）· 无指令自然语言自主选插件 · 显式 /cmd 与 HITL 审批路由</p>
           </div>
-          <span id="badge-harness-v4" class="px-2 py-0.5 text-[11px] font-mono bg-blue-50 text-blue-700 border border-blue-200 rounded shrink-0 whitespace-nowrap ml-2">40Q Eval</span>
+          <span id="badge-harness-v4" class="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-700 rounded-md shrink-0 whitespace-nowrap ml-2">40Q Eval</span>
         </div>
         <div class="h-60"><canvas id="chart-harness-v4"></canvas></div>
       </div>
 
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <div>
-            <h2 class="text-sm font-semibold text-slate-900">v4.2 自动化企业安全红队 30 项对抗拦截（6 大威胁面）</h2>
-            <p id="redteam-sub" class="text-xs text-slate-500">间接注入污点升级 · 跨租户隔离 · SSRF · 容器/AST沙箱逃逸 · 子代理权限衰减 · OIDC/FinOps</p>
+            <h2 class="text-sm font-semibold text-slate-900">企业安全红队 30 项对抗拦截（6 大威胁面）</h2>
+            <p id="redteam-sub" class="text-xs text-slate-500 mt-0.5">间接注入污点升级 · 跨租户隔离 · SSRF · 沙箱防逃逸 · 子代理权限衰减 · OIDC/FinOps</p>
           </div>
-          <span id="badge-redteam" class="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 rounded shrink-0 whitespace-nowrap ml-2">30/30 BLOCKED</span>
+          <span id="badge-redteam" class="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 rounded-md shrink-0 whitespace-nowrap ml-2">30/30 BLOCKED</span>
         </div>
         <div class="h-60"><canvas id="chart-redteam-30"></canvas></div>
-        <div id="enterprise-runtime-strip" class="mt-2.5 pt-2.5 border-t border-slate-100 flex flex-wrap gap-2 text-[11px] font-mono text-slate-600"></div>
+        <div id="enterprise-runtime-strip" class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-2 text-[11px] font-mono text-slate-600"></div>
       </div>
     </section>
 
     <!-- 训练收敛曲线双图 -->
     <section id="curves-section" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="text-xs font-semibold text-slate-800 mb-2">Stage 1 · QLoRA SFT 训练与验证收敛曲线（Step-100 Best Val 0.6448）</div>
-        <div class="h-64 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1">
+        <div class="h-64 flex items-center justify-center bg-white rounded-xl border border-slate-100 p-1">
           <img id="img-qlora-curve" data-src="/eval/reports/qlora_loss_curve.png" alt="QLoRA SFT Curve" class="max-h-full max-w-full object-contain" />
         </div>
       </div>
-      <div class="card p-4">
+      <div class="card p-5">
         <div class="text-xs font-semibold text-slate-800 mb-2">Stage 2 · True π_ref DPO Loss 与 Reward Margin 曲线（Val Acc 100%, Margin +1.0985）</div>
-        <div class="h-64 flex items-center justify-center bg-white rounded-lg border border-slate-100 p-1">
+        <div class="h-64 flex items-center justify-center bg-white rounded-xl border border-slate-100 p-1">
           <img id="img-dpo-curve" data-src="/eval/reports/dpo_training_curve.png" alt="DPO Training Curve" class="max-h-full max-w-full object-contain" />
         </div>
       </div>
     </section>
 
-    <!-- ==================== ROW 3: 5 大只读审计视图 + 第 6 Tab 静态 IAM 治理（仅 platform_admin） ==================== -->
+    <!-- ==================== ROW 3: 5 大只读审计视图 + 静态 IAM 治理（仅 platform_admin） ==================== -->
     <section class="card overflow-hidden">
-      <div class="border-b border-slate-200 px-4 pt-3 flex items-center justify-between gap-3 flex-wrap bg-slate-50/70">
-        <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold" id="audit-tabs" role="tablist" aria-label="审计与治理视图">
-          <button type="button" role="tab" aria-selected="true" aria-controls="tab-traces" tabindex="0" data-tab="traces" class="audit-tab px-3 py-2.5 border-b-2 border-blue-600 text-blue-700">🧾 请求 Trace 审计</button>
-          <button type="button" role="tab" aria-selected="false" aria-controls="tab-plugins" tabindex="-1" data-tab="plugins" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🧩 插件、MCP 与配额</button>
-          <button type="button" role="tab" aria-selected="false" aria-controls="tab-approvals" tabindex="-1" data-tab="approvals" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">🛡️ 审批历史只读审计</button>
-          <button type="button" role="tab" aria-selected="false" aria-controls="tab-incidents" tabindex="-1" data-tab="incidents" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">⚡ Kafka 告警事故流</button>
-          <button type="button" role="tab" aria-selected="false" aria-controls="tab-ingests" tabindex="-1" data-tab="ingests" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">📦 Outbox / DLQ</button>
-          <button id="tab-btn-iam" type="button" role="tab" aria-selected="false" aria-controls="tab-iam" tabindex="-1" data-tab="iam" class="hidden audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-800">👤 用户与 RBAC（静态 IAM）</button>
+      <div class="border-b border-slate-200/80 px-4 pt-2.5 flex items-center justify-between gap-3 flex-wrap bg-white">
+        <div class="flex items-center gap-1 overflow-x-auto text-xs font-medium" id="audit-tabs" role="tablist" aria-label="审计与治理视图">
+          <button type="button" role="tab" aria-selected="true" aria-controls="tab-traces" tabindex="0" data-tab="traces" class="audit-tab px-3 py-2.5 border-b-2 border-slate-900 text-slate-900 font-semibold whitespace-nowrap">请求 Trace 审计</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-plugins" tabindex="-1" data-tab="plugins" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">插件、MCP 与配额</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-approvals" tabindex="-1" data-tab="approvals" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">审批历史只读审计</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-incidents" tabindex="-1" data-tab="incidents" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">Kafka 告警事故流</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-ingests" tabindex="-1" data-tab="ingests" class="audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">Outbox / DLQ</button>
+          <button id="tab-btn-iam" type="button" role="tab" aria-selected="false" aria-controls="tab-iam" tabindex="-1" data-tab="iam" class="hidden audit-tab px-3 py-2.5 border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">用户与 RBAC（静态 IAM）</button>
         </div>
         <span class="text-[11px] font-mono text-slate-400 pb-2">只读观测视图 · 严禁后台代审批</span>
       </div>
 
-      <div id="tab-traces" role="tabpanel" class="audit-panel p-4">
+      <div id="tab-traces" role="tabpanel" class="audit-panel p-5">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200/80">
               <tr>
-                <th class="py-2 pr-3">Trace ID</th>
-                <th class="py-2 pr-3">接口路径</th>
-                <th class="py-2 pr-3">模型</th>
-                <th class="py-2 pr-3">输入摘要</th>
-                <th class="py-2 pr-3">缓存 / 核验</th>
-                <th class="py-2 pr-3">耗时</th>
-                <th class="py-2">明细</th>
+                <th class="py-2 pr-3 font-medium">Trace ID</th>
+                <th class="py-2 pr-3 font-medium">接口路径</th>
+                <th class="py-2 pr-3 font-medium">模型</th>
+                <th class="py-2 pr-3 font-medium">输入摘要</th>
+                <th class="py-2 pr-3 font-medium">缓存 / 核验</th>
+                <th class="py-2 pr-3 font-medium">耗时</th>
+                <th class="py-2 font-medium">明细</th>
               </tr>
             </thead>
             <tbody id="traces-tbody" class="divide-y divide-slate-100"></tbody>
           </table>
         </div>
-        <div id="trace-detail-drawer" class="hidden mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+        <div id="trace-detail-drawer" class="hidden mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80">
           <div class="flex items-center justify-between mb-2">
             <span id="trace-detail-title" class="text-xs font-mono font-semibold text-slate-800"></span>
-            <button id="trace-detail-close-btn" type="button" class="text-xs text-slate-500 hover:text-slate-800">关闭 ✕</button>
+            <button id="trace-detail-close-btn" type="button" class="text-xs text-slate-500 hover:text-slate-900">关闭 ✕</button>
           </div>
           <pre id="trace-detail-json" class="text-[11px] font-mono text-slate-700 overflow-x-auto max-h-64 scroll-thin"></pre>
         </div>
       </div>
 
-      <div id="tab-plugins" role="tabpanel" class="audit-panel hidden p-4 space-y-4">
+      <div id="tab-plugins" role="tabpanel" class="audit-panel hidden p-5 space-y-4">
         <div id="admin-plugins-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div class="text-xs font-bold text-slate-800">🔌 已接入外部 Runtime MCP Server（凭据 AES-GCM 加密 · 只读检视）</div>
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <div class="text-xs font-semibold text-slate-800">已接入外部 Runtime MCP Server（凭据 AES-GCM 加密 · 只读检视）</div>
             <div id="admin-mcp-list" class="text-xs space-y-1.5"></div>
           </div>
-          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div class="text-xs font-bold text-slate-800">💰 FinOps 单用户日配额消耗（只读实时快照）</div>
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <div class="text-xs font-semibold text-slate-800">FinOps 单用户日配额消耗（只读实时快照）</div>
             <div id="admin-quota-list" class="text-xs space-y-2"></div>
           </div>
         </div>
       </div>
 
-      <div id="tab-approvals" role="tabpanel" class="audit-panel hidden p-4 space-y-3">
-        <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
-          🔒 <strong>严格只读审计记录</strong>：合并展示 LangGraph 硬件审批单与 v5.0 跨插件受控工具检查点；审批权 100% 归属前台对话流内已验签使用者本人，后台绝不提供代审批或写回按钮。
+      <div id="tab-approvals" role="tabpanel" class="audit-panel hidden p-5 space-y-3">
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
+          <strong>严格只读审计记录</strong>：合并展示受控写操作（含主备区固件换包）与跨插件检查点；审批权 100% 归属前台对话流内已验签使用者本人，后台绝不提供代审批或写回按钮。
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200/80">
               <tr>
-                <th class="py-2 pr-3">ID (Thread / Ckpt)</th>
-                <th class="py-2 pr-3">插件 / 场景</th>
-                <th class="py-2 pr-3">写工具</th>
-                <th class="py-2 pr-3">风险 / 污点</th>
-                <th class="py-2 pr-3">审批状态</th>
-                <th class="py-2 pr-3">审批人 (JWT)</th>
-                <th class="py-2">更新时间</th>
+                <th class="py-2 pr-3 font-medium">ID (Thread / Ckpt)</th>
+                <th class="py-2 pr-3 font-medium">插件 / 场景</th>
+                <th class="py-2 pr-3 font-medium">写工具</th>
+                <th class="py-2 pr-3 font-medium">风险 / 污点</th>
+                <th class="py-2 pr-3 font-medium">审批状态</th>
+                <th class="py-2 pr-3 font-medium">审批人 (JWT)</th>
+                <th class="py-2 font-medium">更新时间</th>
               </tr>
             </thead>
             <tbody id="approvals-tbody" class="divide-y divide-slate-100"></tbody>
@@ -289,17 +303,17 @@
         </div>
       </div>
 
-      <div id="tab-incidents" role="tabpanel" class="audit-panel hidden p-4">
+      <div id="tab-incidents" role="tabpanel" class="audit-panel hidden p-5">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200/80">
               <tr>
-                <th class="py-2 pr-3">Incident ID</th>
-                <th class="py-2 pr-3">单板 ID</th>
-                <th class="py-2 pr-3">首因器件 / 告警码</th>
-                <th class="py-2 pr-3">原始 → 簇</th>
-                <th class="py-2 pr-3">降噪率</th>
-                <th class="py-2">时间</th>
+                <th class="py-2 pr-3 font-medium">Incident ID</th>
+                <th class="py-2 pr-3 font-medium">单板 ID</th>
+                <th class="py-2 pr-3 font-medium">首因器件 / 告警码</th>
+                <th class="py-2 pr-3 font-medium">原始 → 簇</th>
+                <th class="py-2 pr-3 font-medium">降噪率</th>
+                <th class="py-2 font-medium">时间</th>
               </tr>
             </thead>
             <tbody id="incidents-tbody" class="divide-y divide-slate-100"></tbody>
@@ -307,17 +321,17 @@
         </div>
       </div>
 
-      <div id="tab-ingests" role="tabpanel" class="audit-panel hidden p-4">
+      <div id="tab-ingests" role="tabpanel" class="audit-panel hidden p-5">
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200/80">
               <tr>
-                <th class="py-2 pr-3">Job ID</th>
-                <th class="py-2 pr-3">文档名</th>
-                <th class="py-2 pr-3">ACL 密级</th>
-                <th class="py-2 pr-3">状态</th>
-                <th class="py-2 pr-3">重试 / 切片</th>
-                <th class="py-2">错误明细（DLQ）</th>
+                <th class="py-2 pr-3 font-medium">Job ID</th>
+                <th class="py-2 pr-3 font-medium">文档名</th>
+                <th class="py-2 pr-3 font-medium">ACL 密级</th>
+                <th class="py-2 pr-3 font-medium">状态</th>
+                <th class="py-2 pr-3 font-medium">重试 / 切片</th>
+                <th class="py-2 font-medium">错误明细（DLQ）</th>
               </tr>
             </thead>
             <tbody id="ingests-tbody" class="divide-y divide-slate-100"></tbody>
@@ -325,17 +339,17 @@
         </div>
       </div>
 
-      <div id="tab-iam" role="tabpanel" class="audit-panel hidden p-4 space-y-5">
-        <div class="p-2.5 rounded-lg bg-violet-50 border border-violet-200 text-xs text-violet-900">
-          👑 <strong>静态 IAM 治理区（仅 <code>platform_admin</code> 可见）</strong>：管理租户用户、角色与密级授权、日 Token 配额及泄露 API Key 吊销；本区绝不介入任何运行时对话或审批流。
+      <div id="tab-iam" role="tabpanel" class="audit-panel hidden p-5 space-y-5">
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
+          <strong>静态 IAM 治理区（仅 <code>platform_admin</code> 可见）</strong>：管理租户用户、角色与密级授权、日 Token 配额及泄露 API Key 吊销；本区绝不介入任何运行时对话或审批流。
         </div>
 
-        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-          <div class="text-xs font-bold text-slate-800">＋ 新增租户用户</div>
+        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+          <div class="text-xs font-semibold text-slate-800">新增租户用户</div>
           <div class="grid grid-cols-1 sm:grid-cols-7 gap-2 text-xs">
-            <input id="iam-new-user" type="text" placeholder="用户名" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input id="iam-new-name" type="text" placeholder="显示名称" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input id="iam-new-pass" type="password" placeholder="初始密码 (>=8位)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
+            <input id="iam-new-user" type="text" placeholder="用户名" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-slate-500" />
+            <input id="iam-new-name" type="text" placeholder="显示名称" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-slate-500" />
+            <input id="iam-new-pass" type="password" placeholder="初始密码 (>=8位)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-slate-500" />
             <select id="iam-new-role" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">
               <option value="engineer">engineer</option>
               <option value="viewer">viewer</option>
@@ -343,28 +357,28 @@
               <option value="guest">guest</option>
               <option value="platform_admin">platform_admin</option>
             </select>
-            <input id="iam-new-dept" type="text" placeholder="部门 (如 rf_hw)" value="rf_hw" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
+            <input id="iam-new-dept" type="text" placeholder="部门 (如 rf_hw)" value="rf_hw" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-slate-500" />
             <select id="iam-new-clearance" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" title="文档安全密级">
               <option value="0">L0 公开</option>
               <option value="1" selected>L1 内部</option>
               <option value="2">L2 机密</option>
               <option value="3">L3 绝密</option>
             </select>
-            <button id="iam-create-btn" type="button" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">创建账号</button>
+            <button id="iam-create-btn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold transition">创建账号</button>
           </div>
           <div id="iam-create-msg" class="text-xs"></div>
         </div>
 
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200">
+            <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-200/80">
               <tr>
-                <th class="py-2 pr-3">用户名</th>
-                <th class="py-2 pr-3">角色</th>
-                <th class="py-2 pr-3">部门 / 密级</th>
-                <th class="py-2 pr-3">最近登录</th>
-                <th class="py-2 pr-3">状态</th>
-                <th class="py-2">静态操作</th>
+                <th class="py-2 pr-3 font-medium">用户名</th>
+                <th class="py-2 pr-3 font-medium">角色</th>
+                <th class="py-2 pr-3 font-medium">部门 / 密级</th>
+                <th class="py-2 pr-3 font-medium">最近登录</th>
+                <th class="py-2 pr-3 font-medium">状态</th>
+                <th class="py-2 font-medium">静态操作</th>
               </tr>
             </thead>
             <tbody id="iam-users-tbody" class="divide-y divide-slate-100"></tbody>
@@ -372,11 +386,11 @@
         </div>
 
         <div class="space-y-2">
-          <div class="text-xs font-bold text-slate-800">📜 IAM 不可篡改操作审计日志（最近 20 条）</div>
-          <div class="overflow-x-auto max-h-48 scroll-thin border border-slate-200 rounded-xl">
+          <div class="text-xs font-semibold text-slate-800">IAM 不可篡改操作审计日志（最近 20 条）</div>
+          <div class="overflow-x-auto max-h-48 scroll-thin border border-slate-200/80 rounded-xl">
             <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-[11px] text-slate-500 border-b border-slate-200">
-                <tr><th class="py-1.5 px-3">时间</th><th class="py-1.5 px-3">操作人</th><th class="py-1.5 px-3">动作</th><th class="py-1.5 px-3">目标</th><th class="py-1.5 px-3">详情</th></tr>
+              <thead class="bg-slate-50 text-[11px] text-slate-500 border-b border-slate-200/80">
+                <tr><th class="py-1.5 px-3 font-medium">时间</th><th class="py-1.5 px-3 font-medium">操作人</th><th class="py-1.5 px-3 font-medium">动作</th><th class="py-1.5 px-3 font-medium">目标</th><th class="py-1.5 px-3 font-medium">详情</th></tr>
               </thead>
               <tbody id="iam-audit-tbody" class="divide-y divide-slate-100"></tbody>
             </table>
@@ -388,7 +402,7 @@
 
   <dialog id="admin-confirm-dialog" aria-labelledby="admin-confirm-title" class="rounded-2xl border border-slate-200 shadow-xl p-0 w-full max-w-sm bg-white">
     <form method="dialog" class="p-5 space-y-3.5">
-      <h2 id="admin-confirm-title" class="text-sm font-bold text-slate-900">确认 IAM 权限变更</h2>
+      <h2 id="admin-confirm-title" class="text-sm font-semibold text-slate-900">确认 IAM 权限变更</h2>
       <p id="admin-confirm-desc" class="text-xs text-slate-600 leading-relaxed"></p>
       <div class="flex justify-end gap-2 pt-1">
         <button value="cancel" autofocus class="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">取消</button>

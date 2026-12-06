@@ -55,6 +55,11 @@ const STATE = {
   cmdActiveIdx: 0,
   activeCitationIdx: -1,
   sidebarCollapsedDesktop: false,
+  activeMainView: 'chat',
+  pluginsSubtab: 'installed',
+  oamTopology: null,
+  oamBundles: [],
+  oamTickets: [],
 };
 
 const SUPPORTS_FIELD_SIZING = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
@@ -362,7 +367,7 @@ function renderMarkdown(md) {
 // ==================== Popover 锚点定位回退（不支持 position-area 时自动贴合触发器） ====================
 function setupPopoverAnchorFallbacks() {
   const pairs = [
-    { btnId: 'user-menu-btn', popId: 'user-menu-popover', place: 'below-right' },
+    { btnId: 'user-menu-btn', popId: 'user-menu-popover', place: 'above-left' },
     { btnId: 'attach-menu-btn', popId: 'attach-menu-popover', place: 'above-left' },
     { btnId: 'tools-menu-btn', popId: 'tools-menu-popover', place: 'above-left' },
   ];
@@ -524,8 +529,11 @@ function switchDrawerTab(tabName, { skipRefreshIfSame = false } = {}) {
     const active = item.key === STATE.activeDrawerTab;
     if (item.tab) {
       item.tab.setAttribute('aria-selected', active ? 'true' : 'false');
-      item.tab.classList.toggle('text-blue-700', active);
+      item.tab.classList.toggle('text-slate-900', active);
+      item.tab.classList.toggle('border-slate-900', active);
+      item.tab.classList.toggle('font-semibold', active);
       item.tab.classList.toggle('text-slate-500', !active);
+      item.tab.classList.toggle('border-transparent', !active);
     }
     if (item.panel) {
       item.panel.hidden = !active;
@@ -875,6 +883,7 @@ function syncComposerActionButtons() {
   const stopBtn = document.getElementById('stop-btn');
   const queueBtn = document.getElementById('queue-btn');
   const hasDraft = Boolean(document.getElementById('chat-input')?.value?.trim());
+  const canSend = hasDraft || Boolean(STATE.pendingImageBase64 || STATE.pendingPresetId);
   if (STATE.streaming) {
     sendBtn?.classList.add('hidden');
     stopBtn?.classList.remove('hidden');
@@ -883,6 +892,12 @@ function syncComposerActionButtons() {
     stopBtn?.classList.add('hidden');
     queueBtn?.classList.add('hidden');
     sendBtn?.classList.remove('hidden');
+    if (sendBtn) {
+      sendBtn.classList.toggle('bg-slate-900', canSend);
+      sendBtn.classList.toggle('hover:bg-slate-800', canSend);
+      sendBtn.classList.toggle('bg-blue-200', !canSend);
+      sendBtn.classList.toggle('hover:bg-blue-300', !canSend);
+    }
   }
 }
 
@@ -977,7 +992,7 @@ function syncSidebarAria() {
   const sb = document.getElementById('left-sidebar');
   const btn = document.getElementById('toggle-sidebar-btn');
   if (!sb || !btn) return;
-  if (window.innerWidth >= 1024) {
+  if (window.innerWidth >= 768) {
     sb.classList.add('hidden');
     sb.classList.remove('flex');
     sb.classList.toggle('sidebar-collapsed', Boolean(STATE.sidebarCollapsedDesktop));
@@ -993,7 +1008,7 @@ function toggleLeftSidebar(forceOpen = null) {
   const sb = document.getElementById('left-sidebar');
   const btn = document.getElementById('toggle-sidebar-btn');
   if (!sb) return;
-  if (window.innerWidth >= 1024) {
+  if (window.innerWidth >= 768) {
     const nextCollapsed = forceOpen === null ? !STATE.sidebarCollapsedDesktop : !forceOpen;
     STATE.sidebarCollapsedDesktop = nextCollapsed;
     sb.classList.toggle('sidebar-collapsed', nextCollapsed);
@@ -1088,6 +1103,9 @@ function resetUserWorkspaceUiState({ cancelServer = true } = {}) {
   STATE.plugins = [];
   STATE.runtimeMcps = [];
   STATE.enabledPlugins = [];
+  STATE.oamTopology = null;
+  STATE.oamBundles = [];
+  STATE.oamTickets = [];
   STATE.lastUserPrompt = '';
   STATE.draftsBySession.clear();
   STATE.promptHistory = [];
@@ -1112,6 +1130,8 @@ function resetUserWorkspaceUiState({ cancelServer = true } = {}) {
     welcome.classList.remove('hidden');
     thread.appendChild(welcome);
   }
+  switchMainView('chat');
+  syncChatEmptyLayout();
   updateSessionContextBar();
   const sessBox = document.getElementById('session-list');
   if (sessBox) sessBox.innerHTML = '';
@@ -1235,6 +1255,8 @@ function applyAuthState(data) {
   const p = STATE.principal;
   const role = p?.role || 'guest';
   document.getElementById('insp-role-badge').textContent = role;
+  const insRole = document.getElementById('insights-role-badge');
+  if (insRole) insRole.textContent = role;
 
   const userBtn = document.getElementById('user-menu-btn');
   if (userBtn) {
@@ -1269,7 +1291,9 @@ function applyAuthState(data) {
     const canUpload = Boolean(p && ['engineer', 'oncall_admin', 'platform_admin'].includes(role));
     ragUploadBtn.hidden = !canUpload;
   }
-  document.getElementById('add-mcp-btn').classList.toggle('hidden', !(STATE.policy?.allow_external_mcp_user));
+  const allowMcp = Boolean(STATE.policy?.allow_external_mcp_user);
+  document.getElementById('add-mcp-btn')?.classList.toggle('hidden', !allowMcp);
+  document.getElementById('add-mcp-page-btn')?.classList.toggle('hidden', !allowMcp);
   const canAdmin = Boolean(STATE.policy?.allow_admin_observability);
   const adminLink = document.getElementById('nav-admin-link');
   if (adminLink) adminLink.classList.toggle('opacity-50', !canAdmin);
@@ -1283,9 +1307,18 @@ function updateQuotaInspector(q) {
   const used = Number(q.user_used || 0);
   const lim = Number(q.user_limit || 120000);
   const pct = Math.min(100, Math.round((used / Math.max(1, lim)) * 100));
-  document.getElementById('quota-bar').style.width = `${Math.max(2, pct)}%`;
-  document.getElementById('quota-used-text').textContent = `今日已用 ${used.toLocaleString()} tok`;
-  document.getElementById('quota-limit-text').textContent = `限额 ${Math.round(lim / 1000)}k`;
+  const widthStr = `${Math.max(2, pct)}%`;
+  const usedStr = `今日已用 ${used.toLocaleString()} tok`;
+  const limStr = `限额 ${Math.round(lim / 1000)}k`;
+  document.getElementById('quota-bar').style.width = widthStr;
+  document.getElementById('quota-used-text').textContent = usedStr;
+  document.getElementById('quota-limit-text').textContent = limStr;
+  const insBar = document.getElementById('insights-quota-bar');
+  if (insBar) insBar.style.width = widthStr;
+  const insUsed = document.getElementById('insights-quota-used');
+  if (insUsed) insUsed.textContent = usedStr;
+  const insLim = document.getElementById('insights-quota-limit');
+  if (insLim) insLim.textContent = limStr;
 }
 
 async function onIdentitySwitch(username) {
@@ -1399,21 +1432,26 @@ async function bootstrapAfterAuth() {
     apiFetch('/multimodal/presets').then(r => safeJson(r, [])).catch(() => []),
   ]);
 
-  document.getElementById('insp-instance-pill').textContent = healthRes.instance_id || 'api-local';
+  const instId = healthRes.instance_id || 'api-local';
+  document.getElementById('insp-instance-pill').textContent = instId;
+  const insInst = document.getElementById('insights-instance-pill');
+  if (insInst) insInst.textContent = instId;
   const kbStr = 'v' + (healthRes.kb_version || 1);
   document.getElementById('kv-kbv').textContent = kbStr;
+  const insKbv = document.getElementById('insights-kv-kbv');
+  if (insKbv) insKbv.textContent = kbStr;
   const sbKb = document.getElementById('sidebar-kb-badge');
   if (sbKb) sbKb.textContent = `KB ${kbStr}`;
   const modeDesc = healthRes.demo_mode
-    ? 'BoardOps-Agent v5.0 私有化运维工作台 · JWT 真鉴权 + 三插件聚焦架构'
-    : `分布式私有化 v5.0 通信运维 Agent（${healthRes.instance_id || 'local'} · 四类日志巡检 / 问题定位 / 主备区换包）`;
+    ? '四类离线日志巡检 · 测试与现网问题定位 · 主备区受控换包'
+    : `分布式私有化节点 ${instId} · 四类日志巡检 / 问题定位 / 主备区受控换包`;
   document.getElementById('welcome-status-text').textContent = modeDesc;
 
   populateModelPicker(modelsRes);
 
   STATE.scenarios = Array.isArray(scenRes) ? scenRes : [];
   const sp = document.getElementById('scenario-picker');
-  sp.innerHTML = '<option value="">🎛️ 注入仿真故障场景…</option>';
+  sp.innerHTML = '<option value="">注入仿真故障场景…</option>';
   for (const sc of STATE.scenarios.slice(0, 12)) {
     const o = document.createElement('option');
     o.value = sc.scenario_id;
@@ -1422,7 +1460,7 @@ async function bootstrapAfterAuth() {
   }
   STATE.presets = Array.isArray(presetRes) ? presetRes : [];
   const dp = document.getElementById('preset-diagram-picker');
-  dp.innerHTML = '<option value="">📐 选用内置 TI 时序图…</option>';
+  dp.innerHTML = '<option value="">选用内置 TI 时序图…</option>';
   for (const pr of STATE.presets) {
     const o = document.createElement('option');
     o.value = pr.preset_id;
@@ -1430,69 +1468,333 @@ async function bootstrapAfterAuth() {
     dp.appendChild(o);
   }
 
+  syncChatEmptyLayout();
+  syncComposerActionButtons();
   await reloadPluginsAndSessions();
+  refreshSiteOpsData();
+}
+
+// ==================== DSH 风格主视图切换 & 站级实时态势面板 ====================
+function syncChatEmptyLayout() {
+  const viewChat = document.getElementById('view-chat');
+  const welcome = document.getElementById('welcome-view');
+  if (!viewChat || !welcome) return;
+  const isEmpty = !welcome.classList.contains('hidden');
+  viewChat.dataset.chatEmpty = isEmpty ? 'true' : 'false';
+}
+
+function switchMainView(viewName = 'chat') {
+  const allowed = new Set(['chat', 'plugins', 'site-ops', 'insights']);
+  const next = allowed.has(viewName) ? viewName : 'chat';
+  STATE.activeMainView = next;
+  for (const v of allowed) {
+    const panel = document.getElementById(`view-${v}`);
+    if (panel) panel.hidden = v !== next;
+  }
+  document.querySelectorAll('.sidebar-nav-item[data-main-view]').forEach(btn => {
+    const active = btn.dataset.mainView === next;
+    btn.classList.toggle('is-active', active);
+    if (active) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+  if (next === 'plugins') {
+    renderPlugins();
+    renderRuntimeMcps();
+    renderDynamicStartersAndSlash();
+    const pCache = document.getElementById('plugins-cache-toggle');
+    const uCache = document.getElementById('cache-toggle');
+    if (pCache && uCache) pCache.checked = uCache.checked;
+  } else if (next === 'site-ops') {
+    refreshSiteOpsData();
+  } else if (next === 'insights') {
+    renderInspectorConstraints();
+  } else {
+    syncChatEmptyLayout();
+  }
+  if (window.innerWidth < 768) {
+    toggleLeftSidebar(false);
+  }
+}
+
+function switchPluginsSubtab(tabName = 'installed') {
+  const next = tabName === 'commands' ? 'commands' : 'installed';
+  STATE.pluginsSubtab = next;
+  const pInstalled = document.getElementById('plugins-panel-installed');
+  const pCommands = document.getElementById('plugins-panel-commands');
+  const tInstalled = document.getElementById('plugins-tab-installed');
+  const tCommands = document.getElementById('plugins-tab-commands');
+  if (pInstalled) pInstalled.hidden = next !== 'installed';
+  if (pCommands) pCommands.hidden = next !== 'commands';
+  for (const [key, btn] of [['installed', tInstalled], ['commands', tCommands]]) {
+    if (!btn) continue;
+    const on = key === next;
+    btn.classList.toggle('bg-white', on);
+    btn.classList.toggle('text-slate-900', on);
+    btn.classList.toggle('shadow-xs', on);
+    btn.classList.toggle('text-slate-500', !on);
+  }
+}
+
+function getPluginIconTileHtml(pluginName) {
+  const n = String(pluginName || '');
+  if (n.includes('diagnostics')) {
+    return '<span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-blue-600 shrink-0"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8" /></svg></span>';
+  }
+  if (n.includes('oam')) {
+    return '<span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-amber-600 shrink-0"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="6" rx="1.5" /><rect x="2" y="15" width="20" height="6" rx="1.5" /><path d="M6 6h.01M6 18h.01M12 9v6" /></svg></span>';
+  }
+  if (n.includes('rag')) {
+    return '<span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-emerald-600 shrink-0"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg></span>';
+  }
+  return '<span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v8M8 12h8" /></svg></span>';
+}
+
+async function refreshSiteOpsData() {
+  if (!STATE.principal) return;
+  const [topoRes, bundlesRes, ticketsRes] = await Promise.all([
+    apiFetch('/oam/topology').then(r => (r.ok ? safeJson(r, null) : null)).catch(() => null),
+    apiFetch('/oam/logs/bundles').then(r => (r.ok ? safeJson(r, []) : [])).catch(() => []),
+    apiFetch('/oam/tickets').then(r => (r.ok ? safeJson(r, []) : [])).catch(() => []),
+  ]);
+  STATE.oamTopology = topoRes;
+  STATE.oamBundles = Array.isArray(bundlesRes) ? bundlesRes : [];
+  STATE.oamTickets = Array.isArray(ticketsRes) ? ticketsRes : [];
+  populateSiteContextPicker();
+  renderSiteOpsView();
+}
+
+function populateSiteContextPicker() {
+  const picker = document.getElementById('site-context-picker');
+  if (!picker) return;
+  const siteId = STATE.oamTopology?.data?.site_id || 'SITE-CD-LAB-01';
+  const html = [`<option value="">${esc(siteId)} · 快捷上下文</option>`];
+  if (STATE.oamBundles.length) {
+    html.push('<optgroup label="现网四类离线日志巡检包">');
+    for (const b of STATE.oamBundles) {
+      html.push(`<option value="${esc(`/inspect ${b.bundle_id} 请解析四类日志并输出隐患巡检报告`)}">日志巡检 · ${esc(b.bundle_id)}</option>`);
+    }
+    html.push('</optgroup>');
+  }
+  if (STATE.oamTickets.length) {
+    html.push('<optgroup label="测试与现网问题单定位">');
+    for (const t of STATE.oamTickets) {
+      html.push(`<option value="${esc(`/triage ${t.ticket_id} 请联合离线日志、站级 OAM 与主备版本完成根因定界`)}">问题单 · ${esc(t.ticket_id)} (${esc(t.target_module)})</option>`);
+    }
+    html.push('</optgroup>');
+  }
+  html.push('<optgroup label="站级 OAM 控制面与换包">');
+  html.push('<option value="/oam DSP TOPO 请查询整站 BBU-HUB-RRU 拓扑、在线状态与 WebLMT 并发维护会话池">站级查询 · 整站拓扑与会话池</option>');
+  html.push('<option value="/upgrade 请检查 HUB-01 的主备区版本，列出可用正式版本包并规划安全备区换包流程">主备换包 · HUB-01 备区升级演练</option>');
+  html.push('</optgroup>');
+  picker.innerHTML = html.join('');
+}
+
+function renderSiteOpsView() {
+  const topoGrid = document.getElementById('site-topo-grid');
+  const bundlesBox = document.getElementById('site-bundles-list');
+  const ticketsBox = document.getElementById('site-tickets-list');
+  const poolPill = document.getElementById('site-pool-pill');
+  const siteIdPill = document.getElementById('site-id-pill');
+  const siteDot = document.getElementById('sidebar-site-dot');
+
+  const data = STATE.oamTopology?.data || {};
+  const nodes = Array.isArray(data.topology) ? data.topology : [];
+  const pool = STATE.oamTopology?.session_pool || {};
+
+  if (siteIdPill && data.site_id) siteIdPill.textContent = data.site_id;
+  if (poolPill) {
+    const activeCnt = pool.active_count ?? 0;
+    const maxCnt = pool.max_sessions ?? 3;
+    poolPill.textContent = `WebLMT 槽位 ${activeCnt}/${maxCnt}`;
+  }
+  if (siteDot && nodes.length) {
+    const hasDegraded = nodes.some(n => String(n.status || '').toUpperCase() === 'DEGRADED');
+    const hasWarn = nodes.some(n => String(n.status || '').toUpperCase() === 'WARNING');
+    siteDot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${hasDegraded ? 'bg-rose-500' : (hasWarn ? 'bg-amber-400' : 'bg-emerald-500')}`;
+  }
+
+  if (topoGrid) {
+    if (!nodes.length) {
+      topoGrid.innerHTML = '<div class="p-4 rounded-2xl border border-slate-200/80 bg-slate-50 text-xs text-slate-400">当前角色暂未获取到站级拓扑数据。</div>';
+    } else {
+      topoGrid.innerHTML = nodes.map(n => {
+        const st = String(n.status || 'ONLINE').toUpperCase();
+        const dotCls = st === 'ONLINE' ? 'bg-emerald-500' : (st === 'WARNING' ? 'bg-amber-500' : 'bg-rose-500');
+        const badgeCls = st === 'ONLINE'
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+          : (st === 'WARNING' ? 'bg-amber-50 text-amber-700 border-amber-200/80' : 'bg-rose-50 text-rose-700 border-rose-200/80');
+        const modId = esc(n.module_id || '--');
+        const parentStr = n.parent ? `上联 ${esc(n.parent)}` : '整站根控节点';
+        const childStr = (n.children || []).length ? `下联 ${esc(n.children.join(', '))}` : '终端射频单元';
+        return `
+          <div class="p-4 rounded-2xl border border-slate-200/90 bg-white hover:border-slate-300 transition flex flex-col justify-between gap-3 h-full">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full ${dotCls} shrink-0"></span>
+                  <span class="font-mono font-semibold text-sm text-slate-900">${modId}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]">${esc(n.module_type || '')}</span>
+                </div>
+                <div class="text-[11px] text-slate-500 mt-1">${parentStr} · ${childStr}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-md border text-[10px] font-mono font-medium shrink-0 ${badgeCls}">${esc(st)}</span>
+            </div>
+            <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+              <span class="font-mono text-slate-600">主区 <strong class="text-slate-900">${esc(n.active_version || '--')}</strong></span>
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-site-prompt="${esc(`/oam 请查询 ${n.module_id} 的运行状态(DSP MODSTAT)、光口链路(DSP OPTLINK)及调试回显`)}" class="site-ops-run-btn px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">查状态</button>
+                <button type="button" data-site-prompt="${esc(`/upgrade 请先查看 ${n.module_id} 的主备区版本与健康状态，给出安全备区升级建议`)}" class="site-ops-run-btn px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium transition">主备区</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  if (bundlesBox) {
+    bundlesBox.innerHTML = STATE.oamBundles.length ? STATE.oamBundles.map(b => `
+      <div class="p-4 rounded-2xl border border-slate-200/90 bg-white hover:border-slate-300 transition space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono text-xs font-semibold text-slate-900 truncate">${esc(b.bundle_id)}</span>
+          <button type="button" data-site-prompt="${esc(`/inspect ${b.bundle_id} 请解析全部四类离线日志，识别内存/时钟/光口异常并生成巡检结论`)}" class="site-ops-run-btn px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium shrink-0 transition">发起巡检</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${(b.files || []).map(f => `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[10px]">${esc(f)}</span>`).join('')}
+        </div>
+      </div>
+    `).join('') : '<div class="p-4 rounded-2xl border border-slate-200/80 bg-slate-50 text-xs text-slate-400">暂无内置离线日志包。</div>';
+  }
+
+  if (ticketsBox) {
+    ticketsBox.innerHTML = STATE.oamTickets.length ? STATE.oamTickets.map(t => `
+      <div class="p-4 rounded-2xl border border-slate-200/90 bg-white hover:border-slate-300 transition space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-xs font-semibold text-slate-900">${esc(t.ticket_id)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">${esc(t.target_module)} · ${esc(t.reported_version)}</span>
+          </div>
+          <button type="button" data-site-prompt="${esc(`/triage ${t.ticket_id} 请关联四类日志、站级 OAM 只读脚本与知识库版本说明输出定位报告`)}" class="site-ops-run-btn px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium shrink-0 transition">定位取证</button>
+        </div>
+        <div class="text-xs text-slate-600 leading-relaxed">${esc(t.title)}</div>
+        <div class="text-[10px] text-slate-400 font-mono">来源：${esc(t.source || '反馈单')} · 日志包 ${esc(t.log_bundle_id || '--')}</div>
+      </div>
+    `).join('') : '<div class="p-4 rounded-2xl border border-slate-200/80 bg-slate-50 text-xs text-slate-400">暂无内置问题单。</div>';
+  }
 }
 
 function renderToolsSummaryBadges() {
   const pCount = STATE.enabledPlugins.length;
   const mCount = STATE.runtimeMcps.length;
-  const txt = mCount > 0 ? `插件 ${pCount} + ${mCount} MCP` : `插件 ${pCount}`;
+  const txt = mCount > 0 ? `插件 ${pCount}+${mCount}` : `插件 ${pCount}`;
   const lbl = document.getElementById('tools-menu-label');
   if (lbl) lbl.textContent = txt;
   const sb = document.getElementById('sidebar-tools-summary');
   if (sb) sb.textContent = mCount > 0 ? `${pCount} 插件 · ${mCount} 外部 MCP` : `${pCount} 个已启用插件`;
+  const sbCnt = document.getElementById('sidebar-plugin-count');
+  if (sbCnt) sbCnt.textContent = String(pCount + mCount);
 }
 
 function renderPlugins() {
   const box = document.getElementById('plugin-list');
-  box.innerHTML = '';
+  const pageBox = document.getElementById('plugin-page-list');
+  if (box) box.innerHTML = '';
+  if (pageBox) pageBox.innerHTML = '';
   for (const p of STATE.plugins) {
     const permitted = p.permitted !== false;
     const checked = permitted && STATE.enabledPlugins.includes(p.name);
     const isRO = p.access_mode === 'read-only';
-    const isUniv = p.category === 'universal';
     const badgeCls = !permitted
-      ? 'bg-slate-100 text-slate-500 border-slate-200'
-      : (isRO ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-amber-50 text-amber-700 border-amber-200');
-    const badgeText = !permitted ? '权限受限' : (isUniv ? (isRO ? '通用·只读' : '通用·读写') : (isRO ? '领域·只读' : '领域·读写'));
-    const card = document.createElement('label');
-    card.className = `block p-2 rounded-xl border transition ${
-      !permitted ? 'bg-slate-100/80 border-slate-200/70 opacity-60 cursor-not-allowed'
-      : (checked ? 'bg-white border-slate-200 shadow-sm cursor-pointer' : 'bg-slate-100/60 border-slate-200/60 opacity-65 cursor-pointer')
-    }`;
-    card.innerHTML = `
-      <div class="flex items-start justify-between gap-2">
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5">
-            <span class="text-xs font-mono font-semibold text-slate-800 truncate">${esc(p.name)}</span>
-            <span class="text-[9px] px-1.5 py-0.5 border rounded shrink-0 ${badgeCls}">${badgeText}</span>
+      ? 'bg-slate-100 text-slate-500'
+      : (isRO ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700');
+    const badgeText = !permitted ? '权限受限' : (isRO ? '只读' : '受控读写');
+
+    if (box) {
+      const card = document.createElement('label');
+      card.className = `block p-2.5 rounded-xl border transition ${
+        !permitted ? 'bg-slate-50 border-slate-200/70 opacity-60 cursor-not-allowed'
+        : (checked ? 'bg-white border-slate-200 cursor-pointer' : 'bg-slate-50/80 border-slate-200/60 opacity-70 cursor-pointer')
+      }`;
+      card.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-mono font-semibold text-slate-900 truncate">${esc(p.name)}</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded shrink-0 ${badgeCls}">${badgeText}</span>
+            </div>
+            <div class="text-[10px] text-slate-500 mt-0.5">
+              ${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks
+            </div>
           </div>
-          <div class="text-[10px] text-slate-500 mt-0.5 flex flex-wrap gap-1">
-            <span>${(p.skills || []).length} Skills</span>·<span>${(p.rules || []).length} Rules</span>·<span>${(p.hooks || []).length} Hooks</span>
+          <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb dsh-switch-input" />
+        </div>
+      `;
+      box.appendChild(card);
+    }
+
+    if (pageBox) {
+      const row = document.createElement('label');
+      row.className = `flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl transition ${
+        !permitted ? 'opacity-55 cursor-not-allowed' : 'hover:bg-slate-100/80 cursor-pointer'
+      }`;
+      row.innerHTML = `
+        <div class="flex items-center gap-3.5 min-w-0">
+          ${getPluginIconTileHtml(p.name)}
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-semibold text-slate-900">${esc(p.display_name || p.name)}</span>
+              <span class="text-[10px] font-mono text-slate-400">${esc(p.name)}</span>
+              <span class="px-1.5 py-0.5 text-[10px] font-medium rounded ${badgeCls}">${badgeText}</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5 truncate">${esc(p.description || '')}</p>
+            <div class="text-[10px] font-mono text-slate-400 mt-0.5">${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks</div>
           </div>
         </div>
-        <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb mt-0.5 accent-blue-600 h-3.5 w-3.5 rounded cursor-pointer" />
-      </div>
-    `;
-    box.appendChild(card);
+        <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb dsh-switch-input shrink-0" />
+      `;
+      pageBox.appendChild(row);
+    }
   }
 }
 
 function renderRuntimeMcps() {
   const box = document.getElementById('runtime-mcp-list');
+  const pageBox = document.getElementById('runtime-mcp-page-list');
   if (!STATE.runtimeMcps.length) {
-    box.innerHTML = '';
+    if (box) box.innerHTML = '';
+    if (pageBox) {
+      pageBox.innerHTML = '<div class="px-3.5 py-3 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-400">尚未热接入外部 Streamable HTTP MCP Server，点击右上角「+ 添加外部 MCP」按需接入。</div>';
+    }
     return;
   }
-  box.innerHTML = STATE.runtimeMcps.map(srv => `
-    <div class="p-2 rounded-xl bg-teal-50/40 border border-teal-200/90 flex items-center justify-between gap-2 text-xs">
-      <div class="min-w-0">
-        <div class="font-mono font-semibold text-teal-800 truncate">🔌 ${esc(srv.name)}</div>
-        <div class="text-[10px] text-slate-500 truncate">${esc(srv.owner_scope)} · ${esc(srv.default_risk_level)}</div>
+  if (box) {
+    box.innerHTML = STATE.runtimeMcps.map(srv => `
+      <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+        <div class="min-w-0">
+          <div class="font-mono font-semibold text-slate-800 truncate">${esc(srv.name)}</div>
+          <div class="text-[10px] text-slate-500 truncate">${esc(srv.owner_scope)} · ${esc(srv.default_risk_level)}</div>
+        </div>
+        <button type="button" data-mcp-id="${esc(srv.server_id)}" data-mcp-name="${esc(srv.name)}" class="mcp-disconnect-btn text-[11px] text-rose-600 hover:underline shrink-0">断开</button>
       </div>
-      <button type="button" data-mcp-id="${esc(srv.server_id)}" data-mcp-name="${esc(srv.name)}" class="mcp-disconnect-btn text-[10px] text-rose-600 hover:underline shrink-0">断开</button>
-    </div>
-  `).join('');
+    `).join('');
+  }
+  if (pageBox) {
+    pageBox.innerHTML = STATE.runtimeMcps.map(srv => `
+      <div class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition">
+        <div class="flex items-center gap-3.5 min-w-0">
+          <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0 font-mono text-xs font-semibold">MCP</span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-semibold text-slate-900 font-mono">${esc(srv.name)}</span>
+              <span class="px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-600 rounded">${esc(srv.owner_scope)} · ${esc(srv.default_risk_level)}</span>
+            </div>
+            <p class="text-xs text-slate-500 font-mono mt-0.5 truncate">${esc(srv.url || '')}</p>
+          </div>
+        </div>
+        <button type="button" data-mcp-id="${esc(srv.server_id)}" data-mcp-name="${esc(srv.name)}" class="mcp-disconnect-btn px-2.5 py-1 rounded-lg border border-rose-200 text-xs text-rose-600 hover:bg-rose-50 shrink-0 transition">断开</button>
+      </div>
+    `).join('');
+  }
 }
 
 function togglePlugin(name, on) {
@@ -1537,14 +1839,37 @@ function getDynamicSlashItems() {
 function renderDynamicStartersAndSlash() {
   const activeSpecs = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
   const chipBar = document.getElementById('slash-chip-bar');
+  const cmdGrid = document.getElementById('plugins-commands-grid');
   const chips = [];
+  const cmdCards = [];
   for (const p of activeSpecs) {
     for (const sc of (p.slash_commands || [])) {
-      chips.push(`<button type="button" data-slash-cmd="${esc(sc.command)} " class="slash-chip-btn px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 rounded-md transition">${esc(sc.command)}</button>`);
+      chips.push(`<button type="button" data-slash-cmd="${esc(sc.command)} " class="slash-chip-btn px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md transition">${esc(sc.command)}</button>`);
+      cmdCards.push(`
+        <button type="button" data-slash-cmd="${esc(sc.command)} " class="plugins-cmd-btn text-left p-3.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300 transition space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs font-semibold text-slate-900">${esc(sc.command)}</span>
+            <span class="text-[10px] font-mono text-slate-400">${esc(p.name)}</span>
+          </div>
+          <div class="text-xs text-slate-500">${esc(sc.description || '')}</div>
+        </button>
+      `);
     }
   }
-  chips.push(`<button type="button" data-slash-cmd="/use " class="slash-chip-btn px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-teal-50 text-slate-600 hover:text-teal-700 border border-slate-200 rounded-md transition">/use</button>`);
-  chipBar.innerHTML = chips.join('');
+  chips.push(`<button type="button" data-slash-cmd="/use " class="slash-chip-btn px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md transition">/use</button>`);
+  if (chipBar) chipBar.innerHTML = chips.join('');
+  if (cmdGrid) {
+    cmdCards.push(`
+      <button type="button" data-slash-cmd="/compact" class="plugins-cmd-btn text-left p-3.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300 transition space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono text-xs font-semibold text-slate-900">/compact</span>
+          <span class="text-[10px] font-mono text-slate-400">harness</span>
+        </div>
+        <div class="text-xs text-slate-500">一键压缩当前多轮历史为精炼上下文锚点，释放 Token 预算</div>
+      </button>
+    `);
+    cmdGrid.innerHTML = cmdCards.join('');
+  }
 
   const grid = document.getElementById('starter-grid');
   const starters = [];
@@ -1553,40 +1878,43 @@ function renderDynamicStartersAndSlash() {
   }
   if (!starters.length) {
     starters.push(
-      { icon: '💬', title: '纯净通用工程问答（0 插件模式）', subtitle: '微内核直接推理 · 支持多轮记忆与代码高亮', prompt: '请用简洁架构对比表说明微内核 Agent Harness 与传统硬编码工作流的区别。', plugin: 'builtin' },
-      { icon: '🧠', title: '跨会话长期记忆沉淀与召回', subtitle: 'builtin__memory_save · 按租户与用户 PG RLS 隔离', prompt: '请帮我记住：我习惯所有技术汇报都使用「结论先行 + Markdown 表格」格式。', plugin: 'builtin' }
+      { title: '微内核架构工程问答', subtitle: '0 插件纯净对话模式', prompt: '请用简洁架构对比表说明微内核 Agent Harness 与传统硬编码工作流的区别。', plugin: 'builtin' },
+      { title: '跨会话长期记忆沉淀', subtitle: '按租户与用户 PG RLS 隔离', prompt: '请帮我记住：我习惯所有技术汇报都使用「结论先行 + Markdown 表格」格式。', plugin: 'builtin' }
     );
   }
   STATE.starters = starters.slice(0, 4);
-  grid.innerHTML = STATE.starters.map((st, idx) => `
-    <button type="button" data-starter-idx="${idx}" class="starter-card-btn text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition group">
-      <div class="flex items-center justify-between mb-1.5">
-        <span class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">${esc(st.icon || '⚡')} ${esc(st.plugin)}</span>
-        <span class="text-xs font-mono text-slate-400 group-hover:text-blue-600">运行 →</span>
-      </div>
-      <div class="text-sm font-semibold text-slate-800">${esc(st.title)}</div>
-      <p class="text-xs text-slate-500 mt-1">${esc(st.subtitle || '')}</p>
-    </button>
-  `).join('');
+  if (grid) {
+    grid.innerHTML = STATE.starters.map((st, idx) => `
+      <button type="button" data-starter-idx="${idx}" title="${esc(st.subtitle || st.prompt || '')}" class="starter-card-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-sidebar hover:bg-slate-200/70 border border-slate-200/80 text-xs text-slate-700 hover:text-slate-950 transition">
+        <span class="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0"></span>
+        <span class="truncate max-w-[240px]">${esc(st.title)}</span>
+      </button>
+    `).join('');
+  }
 }
 
 function renderInspectorConstraints() {
   const box = document.getElementById('insp-constraints');
+  const insBox = document.getElementById('insights-constraints');
   const active = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
   if (!active.length) {
-    box.innerHTML = '<div class="text-slate-500">当前仅运行微内核内置原语（纯净通用模式）</div>';
+    const emptyHtml = '<div class="text-slate-500">当前仅运行微内核内置原语（纯净通用模式）</div>';
+    if (box) box.innerHTML = emptyHtml;
+    if (insBox) insBox.innerHTML = emptyHtml;
     return;
   }
   const items = [];
   for (const p of active) {
     for (const r of (p.rules || [])) {
-      items.push(`<div class="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(r.id)}">${esc(r.id)}</span><span class="text-[10px] text-blue-600 shrink-0">Rule</span></div>`);
+      items.push(`<div class="flex items-center justify-between gap-2 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200/80"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(r.id)}">${esc(r.id)}</span><span class="text-[10px] font-mono text-slate-500 shrink-0">Rule</span></div>`);
     }
     for (const h of (p.hooks || [])) {
-      items.push(`<div class="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(h.id)}">${esc(h.id)}</span><span class="text-[10px] text-emerald-700 font-medium shrink-0">${esc(h.event)}</span></div>`);
+      items.push(`<div class="flex items-center justify-between gap-2 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200/80"><span class="font-mono text-slate-700 truncate min-w-0 flex-1" title="${esc(h.id)}">${esc(h.id)}</span><span class="text-[10px] font-mono text-emerald-700 font-medium shrink-0">${esc(h.event)}</span></div>`);
     }
   }
-  box.innerHTML = items.join('');
+  const html = items.join('');
+  if (box) box.innerHTML = html;
+  if (insBox) insBox.innerHTML = html;
 }
 
 function getSessionTimeBucket(sess) {
@@ -1637,18 +1965,20 @@ function renderSessionList() {
       const active = s.session_id === STATE.sessionId;
       const isLive = active && STATE.streaming;
       htmlParts.push(`
-        <div class="session-row group flex items-center justify-between gap-1 px-1.5 py-1 rounded-lg transition ${
-          active ? 'bg-blue-50 text-blue-800 font-medium border border-blue-200/80' : 'hover:bg-slate-100 text-slate-700'
+        <div class="session-row group flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-lg transition ${
+          active ? 'bg-slate-200/80 text-slate-950 font-medium' : 'hover:bg-slate-200/45 text-slate-700'
         }">
-          <button type="button" class="session-select-btn min-w-0 flex-1 text-left px-1 py-1 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" data-session-id="${esc(s.session_id)}" ${active ? 'aria-current="page"' : ''}>
-            <div class="flex items-center gap-1.5 min-w-0">
-              ${isLive ? '<span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse shrink-0" title="运行中"></span>' : ''}
-              <span class="text-xs truncate">${esc(s.title || '新对话')}</span>
+          <button type="button" class="session-select-btn min-w-0 flex-1 text-left px-1.5 py-1.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900" data-session-id="${esc(s.session_id)}" ${active ? 'aria-current="page"' : ''}>
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                ${isLive ? '<span class="w-1.5 h-1.5 rounded-full bg-slate-900 animate-pulse shrink-0" title="运行中"></span>' : ''}
+                <span class="text-[13px] truncate">${esc(s.title || '新对话')}</span>
+              </div>
+              <span class="text-[10px] text-slate-400 font-mono shrink-0 group-hover:hidden">${s.message_count || 0}条</span>
             </div>
-            <div class="text-[10px] text-slate-400 font-mono mt-0.5">${s.message_count || 0} 条消息</div>
           </button>
-          <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition shrink-0">
-            <button type="button" data-rename-session-id="${esc(s.session_id)}" data-session-title="${esc(s.title || '新对话')}" class="session-rename-btn text-slate-400 hover:text-blue-600 px-1 text-[11px]" title="重命名会话" aria-label="重命名会话">✎</button>
+          <div class="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
+            <button type="button" data-rename-session-id="${esc(s.session_id)}" data-session-title="${esc(s.title || '新对话')}" class="session-rename-btn text-slate-400 hover:text-slate-900 px-1 text-[11px]" title="重命名会话" aria-label="重命名会话">✎</button>
             <button type="button" data-delete-session-id="${esc(s.session_id)}" data-session-title="${esc(s.title || '新对话')}" class="session-delete-btn text-slate-400 hover:text-rose-600 px-1 text-xs" title="删除会话" aria-label="删除会话">✕</button>
           </div>
         </div>
@@ -1680,6 +2010,8 @@ function startNewSession() {
   thread.innerHTML = '';
   welcome.classList.remove('hidden');
   thread.appendChild(welcome);
+  switchMainView('chat');
+  syncChatEmptyLayout();
   restoreComposerDraft(null);
   updateSessionContextBar();
   renderSessionList();
@@ -1744,7 +2076,7 @@ async function loadSession(sid) {
   restoreComposerDraft(sid);
 
   // 窄屏下选中会话后自动收起覆盖侧栏
-  if (window.innerWidth < 1024) {
+  if (window.innerWidth < 768) {
     const sb = document.getElementById('left-sidebar');
     if (sb) {
       sb.classList.add('hidden');
@@ -1773,6 +2105,8 @@ async function loadSession(sid) {
   welcome.classList.add('hidden');
   thread.innerHTML = '';
   thread.appendChild(welcome);
+  switchMainView('chat');
+  syncChatEmptyLayout();
   const savedMsgs = data.messages || [];
   const resolvedApprovalIds = new Set();
   for (const m of savedMsgs) {
@@ -1813,54 +2147,81 @@ function updateContextInspector(tel) {
   const l2 = Number(tel.layer2_dynamic_chars ?? l.layer2_dynamic_chars ?? 0);
   const total = Math.max(1, Number(tel.budget_chars || 6400));
   const pct = Number(tel.utilization_pct ?? tel.usage_pct ?? Math.min(100, Math.round(((l0 + l1 + l2) / total) * 1000) / 10));
+  const roundedPct = Math.min(100, Math.round(pct));
   document.getElementById('ctx-pct').textContent = `${pct}%`;
+  const insPct = document.getElementById('insights-ctx-pct');
+  if (insPct) insPct.textContent = `${pct}%`;
+  const sbCtx = document.getElementById('sidebar-ctx-badge');
+  if (sbCtx) sbCtx.textContent = `${roundedPct}%`;
   const ctxPill = document.getElementById('composer-ctx-pill');
   if (ctxPill) {
-    const roundedPct = Math.min(100, Math.round(pct));
     ctxPill.textContent = `${roundedPct}%`;
     const toneCls = roundedPct >= 85
       ? 'bg-rose-100 text-rose-700 font-semibold'
       : (roundedPct >= 65 ? 'bg-amber-100 text-amber-800 font-semibold' : 'bg-slate-100 text-slate-500');
     ctxPill.className = `px-1.5 py-0.5 rounded font-mono text-[10px] ${toneCls}`;
   }
-  document.getElementById('bar-layer0').style.width = `${Math.min(100, (l0 / total) * 100)}%`;
-  document.getElementById('bar-layer1').style.width = `${Math.min(100, (l1 / total) * 100)}%`;
-  document.getElementById('bar-layer2').style.width = `${Math.min(100, (l2 / total) * 100)}%`;
+  const w0 = `${Math.min(100, (l0 / total) * 100)}%`;
+  const w1 = `${Math.min(100, (l1 / total) * 100)}%`;
+  const w2 = `${Math.min(100, (l2 / total) * 100)}%`;
+  document.getElementById('bar-layer0').style.width = w0;
+  document.getElementById('bar-layer1').style.width = w1;
+  document.getElementById('bar-layer2').style.width = w2;
   document.getElementById('ctx-l0').textContent = l0;
   document.getElementById('ctx-l1').textContent = l1;
   document.getElementById('ctx-l2').textContent = l2;
   document.getElementById('ctx-tokens').textContent = `~${tel.estimated_tokens || 0}`;
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  const setW = (id, w) => { const el = document.getElementById(id); if (el) el.style.width = w; };
+  setW('insights-bar-l0', w0);
+  setW('insights-bar-l1', w1);
+  setW('insights-bar-l2', w2);
+  setTxt('insights-ctx-l0', l0);
+  setTxt('insights-ctx-l1', l1);
+  setTxt('insights-ctx-l2', l2);
+  setTxt('insights-ctx-tokens', `~${tel.estimated_tokens || 0}`);
+
   const kv = tel.kv_cache || {};
   const pHash = tel.stable_prefix_hash || kv.stable_prefix_hash;
-  if (pHash) document.getElementById('kv-hash').textContent = pHash;
-  document.getElementById('kv-cached').textContent = `${kv.cached_tokens || 0} (${kv.hit_ratio_pct || 0}%)`;
+  if (pHash) {
+    document.getElementById('kv-hash').textContent = pHash;
+    setTxt('insights-kv-hash', pHash);
+  }
+  const kvStr = `${kv.cached_tokens || 0} (${kv.hit_ratio_pct || 0}%)`;
+  document.getElementById('kv-cached').textContent = kvStr;
+  setTxt('insights-kv-cached', kvStr);
+
   const skBox = document.getElementById('insp-skills');
+  const insSkBox = document.getElementById('insights-skills');
   const sks = tel.loaded_skills || [];
-  skBox.innerHTML = sks.length
-    ? sks.map(s => `<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
+  const skHtml = sks.length
+    ? sks.map(s => `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
     : '<span>模型按需通过 load_skill 读取</span>';
+  if (skBox) skBox.innerHTML = skHtml;
+  if (insSkBox) insSkBox.innerHTML = skHtml;
 }
 
 // ==================== 消息渲染（Antigravity Live Focus + 时间线步骤 + Plan 进度 + 统一底部动作栏） ====================
 function appendUserBubble(text, attachments = []) {
   document.getElementById('welcome-view').classList.add('hidden');
+  syncChatEmptyLayout();
   const thread = document.getElementById('chat-thread');
   const wrap = document.createElement('div');
   wrap.className = 'chat-turn-item group flex flex-col items-end gap-1';
   wrap.dataset.turnRole = 'user';
   wrap.dataset.rawText = String(text || '');
   const attachHtml = (attachments || []).map(a =>
-    `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/30 text-[11px] font-mono">📎 ${esc(a.preset_id || a.name || a.type)}</span>`
+    `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600 text-[11px] font-mono">${esc(a.preset_id || a.name || a.type)}</span>`
   ).join('');
   wrap.innerHTML = `
-    <div class="max-w-[82%] bg-blue-600 text-white rounded-2xl rounded-br-md px-4 py-2.5 shadow-sm space-y-1.5">
+    <div class="max-w-[82%] bg-slate-100 text-slate-900 border border-slate-200/70 rounded-2xl rounded-br-sm px-4 py-2.5 space-y-1.5">
       ${attachHtml ? `<div class="flex flex-wrap gap-1">${attachHtml}</div>` : ''}
       <div class="user-msg-text text-sm whitespace-pre-wrap leading-relaxed">${esc(text)}</div>
     </div>
     <div class="flex items-center gap-1 text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition pr-1">
-      <button type="button" class="copy-user-btn px-1.5 py-0.5 rounded hover:bg-slate-200/70 hover:text-slate-700 transition" title="复制提示词">复制</button>
+      <button type="button" class="copy-user-btn px-1.5 py-0.5 rounded hover:bg-slate-100 hover:text-slate-700 transition" title="复制提示词">复制</button>
       <span class="sr-only" role="status"></span>
-      <button type="button" class="edit-user-btn px-1.5 py-0.5 rounded hover:bg-slate-200/70 hover:text-blue-700 transition" title="载入输入框编辑并重发">✎ 编辑重发</button>
+      <button type="button" class="edit-user-btn px-1.5 py-0.5 rounded hover:bg-slate-100 hover:text-slate-900 transition" title="载入输入框编辑并重发">编辑重发</button>
     </div>
   `;
   wrap.querySelector('.copy-user-btn')?.addEventListener('click', e => {
@@ -1884,21 +2245,22 @@ function appendUserBubble(text, attachments = []) {
 
 function createAssistantTurn(promptForRegen = '') {
   document.getElementById('welcome-view').classList.add('hidden');
+  syncChatEmptyLayout();
   const thread = document.getElementById('chat-thread');
   const wrap = document.createElement('div');
   wrap.className = 'chat-turn-item flex items-start gap-3';
   wrap.dataset.turnRole = 'assistant';
   wrap.dataset.rawText = '';
   wrap.innerHTML = `
-    <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 text-white flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 shadow-sm">BO</div>
-    <div class="flex-1 min-w-0 bg-white border border-slate-200 rounded-2xl rounded-tl-md p-4 shadow-sm space-y-3">
+    <div class="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-[11px] font-mono font-bold shrink-0 mt-0.5 shadow-xs">BO</div>
+    <div class="flex-1 min-w-0 bg-white border border-slate-200/80 rounded-2xl rounded-tl-sm p-4 space-y-3">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="turn-meta flex items-center gap-1.5 flex-wrap text-[11px]"></div>
         <div class="turn-usage-note text-[10px] font-mono text-slate-400"></div>
       </div>
-      <div class="turn-plan hidden rounded-xl bg-blue-50/70 border border-blue-200/80 px-3 py-2.5 text-xs space-y-1.5"></div>
+      <div class="turn-plan hidden rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5 text-xs space-y-1.5"></div>
       <div class="turn-subagents hidden grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
-      <details class="turn-steps hidden rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs">
+      <details class="turn-steps hidden rounded-xl bg-sidebar border border-slate-200/80 px-3 py-2 text-xs">
         <summary class="font-medium text-slate-600 select-none">
           <span class="steps-summary-lead">
             <span class="turn-steps-label truncate">执行步骤与策略 Hooks（0）</span>
@@ -1914,9 +2276,9 @@ function createAssistantTurn(promptForRegen = '') {
       <div class="turn-approval hidden space-y-2"></div>
       <div class="turn-footer flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100 text-[11px] text-slate-400">
         <div class="turn-actions flex items-center gap-1">
-          <button type="button" class="copy-turn-btn min-h-[24px] px-2 py-0.5 rounded-md hover:bg-slate-100 hover:text-slate-700 transition" title="复制完整回答">复制</button>
+          <button type="button" class="copy-turn-btn min-h-[24px] px-2 py-0.5 rounded-md hover:bg-slate-100 hover:text-slate-800 transition" title="复制完整回答">复制</button>
           <span class="sr-only" role="status"></span>
-          ${promptForRegen ? `<button type="button" class="regen-turn-btn min-h-[24px] px-2 py-0.5 rounded-md hover:bg-slate-100 hover:text-blue-700 transition" title="使用当前模型重新生成">↻ 重试</button>` : ''}
+          ${promptForRegen ? `<button type="button" class="regen-turn-btn min-h-[24px] px-2 py-0.5 rounded-md hover:bg-slate-100 hover:text-slate-900 transition" title="使用当前模型重新生成">↻ 重试</button>` : ''}
         </div>
         <div class="turn-feedback hidden flex items-center gap-1">
           <button type="button" class="fb-up px-2 py-0.5 rounded-md border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition" title="记录正向反馈">👍 有帮助</button>
@@ -2513,6 +2875,7 @@ function renderSlashMenu(items, mode = '/') {
 
 function insertSlash(cmd) {
   hidePopoverSafe('tools-menu-popover');
+  switchMainView('chat');
   const inp = document.getElementById('chat-input');
   inp.value = cmd;
   hideSlashMenu();
@@ -2562,10 +2925,12 @@ function applyAutocompleteItem(item) {
 }
 
 function sendStarter(text) {
+  switchMainView('chat');
   sendMessageDirect(text);
 }
 
 function runCompact() {
+  switchMainView('chat');
   sendMessageDirect('/compact');
 }
 
@@ -2585,8 +2950,12 @@ function updateScrollBottomPill() {
 function scrollToBottom(force = false) {
   const sc = document.getElementById('chat-scroll');
   if (!sc) return;
-  if (force || isNearBottom(100)) {
+  if (force || isNearBottom(180)) {
     sc.scrollTop = sc.scrollHeight;
+    requestAnimationFrame(() => {
+      sc.scrollTop = sc.scrollHeight;
+      updateScrollBottomPill();
+    });
   }
   updateScrollBottomPill();
 }
@@ -3139,6 +3508,33 @@ function buildCommandPaletteItems(query) {
       run: () => startNewSession(),
     },
     {
+      group: '视图导航',
+      icon: '◎',
+      title: '打开插件与 MCP 管理页',
+      subtitle: '全屏启用/停用内置插件、配置外部 MCP 与快捷指令',
+      shortcut: 'Plugins',
+      keywords: 'plugins mcp 插件 管理',
+      run: () => switchMainView('plugins'),
+    },
+    {
+      group: '视图导航',
+      icon: '▤',
+      title: '打开站级态势视图',
+      subtitle: '查看 BBU→HUB→RRU 拓扑、离线日志包与问题单快捷入口',
+      shortcut: 'Site Ops',
+      keywords: 'site topology oam bbu hub rru 站级 态势 拓扑 日志',
+      run: () => switchMainView('site-ops'),
+    },
+    {
+      group: '视图导航',
+      icon: '◫',
+      title: '打开上下文洞察视图',
+      subtitle: '查看 L0/L1/L2 预算、KV Cache 前缀与 FinOps 配额',
+      shortcut: 'Insights',
+      keywords: 'context insights kv cache quota 上下文 洞察',
+      run: () => switchMainView('insights'),
+    },
+    {
       group: '快捷操作',
       icon: '🗜️',
       title: '压缩当前上下文 (/compact)',
@@ -3405,9 +3801,61 @@ document.getElementById('workspace-preview-copy')?.addEventListener('click', e =
 });
 document.getElementById('workspace-preview-close')?.addEventListener('click', hideWorkspacePreview);
 document.getElementById('sidebar-open-tools-btn')?.addEventListener('click', () => {
-  const pop = document.getElementById('tools-menu-popover');
-  if (pop && typeof pop.togglePopover === 'function') pop.togglePopover();
+  switchMainView('plugins');
 });
+document.getElementById('canvas-expand-sidebar-btn')?.addEventListener('click', () => toggleLeftSidebar(true));
+document.getElementById('nav-view-plugins')?.addEventListener('click', () => switchMainView('plugins'));
+document.getElementById('nav-view-site-ops')?.addEventListener('click', () => switchMainView('site-ops'));
+document.getElementById('nav-view-insights')?.addEventListener('click', () => switchMainView('insights'));
+document.getElementById('mode-context-btn')?.addEventListener('click', () => switchMainView('plugins'));
+document.getElementById('toggle-session-search-btn')?.addEventListener('click', () => {
+  const wrap = document.getElementById('session-search-wrap');
+  if (!wrap) return;
+  wrap.hidden = !wrap.hidden;
+  if (!wrap.hidden) document.getElementById('session-search-input')?.focus();
+});
+document.getElementById('site-context-picker')?.addEventListener('change', e => {
+  const val = e.target.value;
+  if (!val) return;
+  e.target.value = '';
+  insertSlash(val);
+});
+document.getElementById('plugins-refresh-btn')?.addEventListener('click', async () => {
+  await reloadPluginsAndSessions();
+  showToast('已刷新插件与外部 MCP 目录', 'success', 1800);
+});
+document.getElementById('add-mcp-page-btn')?.addEventListener('click', openMcpModal);
+document.getElementById('plugins-tab-installed')?.addEventListener('click', () => switchPluginsSubtab('installed'));
+document.getElementById('plugins-tab-commands')?.addEventListener('click', () => switchPluginsSubtab('commands'));
+document.getElementById('plugins-cache-toggle')?.addEventListener('change', e => {
+  const uCache = document.getElementById('cache-toggle');
+  if (uCache) uCache.checked = e.target.checked;
+});
+document.getElementById('cache-toggle')?.addEventListener('change', e => {
+  const pCache = document.getElementById('plugins-cache-toggle');
+  if (pCache) pCache.checked = e.target.checked;
+});
+document.getElementById('plugin-page-list')?.addEventListener('change', e => {
+  const cb = e.target.closest('.plugin-toggle-cb');
+  if (cb && cb.dataset.pluginName) togglePlugin(cb.dataset.pluginName, cb.checked);
+});
+document.getElementById('runtime-mcp-page-list')?.addEventListener('click', e => {
+  const btn = e.target.closest('.mcp-disconnect-btn');
+  if (btn && btn.dataset.mcpId) disconnectRuntimeMcp(btn.dataset.mcpId, btn.dataset.mcpName || '');
+});
+document.getElementById('plugins-commands-grid')?.addEventListener('click', e => {
+  const btn = e.target.closest('.plugins-cmd-btn');
+  if (btn && btn.dataset.slashCmd) insertSlash(btn.dataset.slashCmd);
+});
+document.getElementById('site-ops-refresh-btn')?.addEventListener('click', async () => {
+  await refreshSiteOpsData();
+  showToast('已刷新站级拓扑与离线日志目录', 'success', 1800);
+});
+document.getElementById('view-site-ops')?.addEventListener('click', e => {
+  const btn = e.target.closest('.site-ops-run-btn');
+  if (btn && btn.dataset.sitePrompt) sendStarter(btn.dataset.sitePrompt);
+});
+document.getElementById('insights-compact-btn')?.addEventListener('click', runCompact);
 document.getElementById('new-session-btn')?.addEventListener('click', startNewSession);
 document.getElementById('session-search-input')?.addEventListener('input', e => {
   STATE.sessionFilter = e.target.value || '';
@@ -3468,18 +3916,19 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (!document.getElementById('mcp-modal')?.classList.contains('hidden')) closeMcpModal();
   if (!document.getElementById('apikey-modal')?.classList.contains('hidden')) closeApiKeyModal();
-  if (window.innerWidth < 1024 && !document.getElementById('left-sidebar')?.classList.contains('hidden')) {
+  if (window.innerWidth < 768 && !document.getElementById('left-sidebar')?.classList.contains('hidden')) {
     toggleLeftSidebar(false);
   }
 });
 
 window.addEventListener('resize', syncSidebarAria);
 document.addEventListener('click', e => {
-  if (window.innerWidth >= 1024) return;
+  if (window.innerWidth >= 768) return;
   const sb = document.getElementById('left-sidebar');
   if (!sb || sb.classList.contains('hidden')) return;
   const toggleBtn = document.getElementById('toggle-sidebar-btn');
-  if (sb.contains(e.target) || toggleBtn?.contains(e.target)) return;
+  const expandBtn = document.getElementById('canvas-expand-sidebar-btn');
+  if (sb.contains(e.target) || toggleBtn?.contains(e.target) || expandBtn?.contains(e.target)) return;
   toggleLeftSidebar(false);
 });
 

@@ -112,8 +112,9 @@ function switchAuditTab(tabName) {
   document.getElementById(`tab-${tabName}`)?.classList.remove('hidden');
   document.querySelectorAll('.audit-tab').forEach(btn => {
     const active = btn.dataset.tab === tabName;
-    btn.classList.toggle('border-blue-600', active);
-    btn.classList.toggle('text-blue-700', active);
+    btn.classList.toggle('border-slate-900', active);
+    btn.classList.toggle('text-slate-900', active);
+    btn.classList.toggle('font-semibold', active);
     btn.classList.toggle('border-transparent', !active);
     btn.classList.toggle('text-slate-500', !active);
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -176,7 +177,7 @@ function _renderChartsInner(reports) {
             v3Cats.cross_format_multi_hop?.recall_pct ?? 92.3,
             100.0,
           ],
-          backgroundColor: '#2563EB',
+          backgroundColor: '#0F172A',
           borderRadius: 6,
         },
       ],
@@ -210,7 +211,7 @@ function _renderChartsInner(reports) {
           type: 'bar',
           label: '零重试一次通过率 (%)',
           data: ftModels.map(m => m.zero_retry_verifier_pass_pct || 0),
-          backgroundColor: ftModels.map(m => m.model.includes('v2-dpo') ? '#10B981' : '#93C5FD'),
+          backgroundColor: ftModels.map(m => m.model.includes('v2-dpo') ? '#10B981' : '#94A3B8'),
           borderRadius: 6,
           order: 2,
           yAxisID: 'y',
@@ -306,7 +307,7 @@ function _renderChartsInner(reports) {
       datasets: [{
         label: '常驻内存 (MiB)',
         data: ramData.map(c => Number((c.mem_mib || 0).toFixed(1))),
-        backgroundColor: ramData.map(c => (c.mem_mib || 0) > 200 ? '#2563EB' : ((c.mem_mib || 0) > 90 ? '#0D9488' : '#94A3B8')),
+        backgroundColor: ramData.map(c => (c.mem_mib || 0) > 200 ? '#0F172A' : ((c.mem_mib || 0) > 90 ? '#475569' : '#CBD5E1')),
         borderRadius: 5,
       }],
     },
@@ -345,7 +346,7 @@ function _renderChartsInner(reports) {
           hv4Strata.implicit_auto?.accuracy_pct ?? 93.3,
           hv4Strata.explicit_cmd?.accuracy_pct ?? 100,
         ],
-        backgroundColor: ['#0D9488', '#2563EB', '#6366F1'],
+        backgroundColor: ['#0F172A', '#334155', '#10B981'],
         borderRadius: 6,
         maxBarThickness: 52,
       }],
@@ -489,7 +490,7 @@ async function ensureAdminAuth() {
   ADMIN_STATE.principal = me.principal;
   ADMIN_STATE.policy = me.policy;
   ADMIN_STATE.authMode = me.auth_mode;
-  document.getElementById('admin-actor-pill').textContent = `👤 ${me.principal.username} (${me.principal.role})`;
+  document.getElementById('admin-actor-pill').textContent = `${me.principal.username} · ${me.principal.role}`;
   const logoutBtn = document.getElementById('admin-logout-btn');
   if (logoutBtn) {
     logoutBtn.hidden = false;
@@ -571,7 +572,7 @@ async function _loadAllTelemetryInner() {
   document.getElementById('kpi-ram').textContent = `${ramG} GiB`;
   document.getElementById('kpi-ram-sub').textContent = `${overview.pg_rls_enabled ? 'PG RLS FORCE ON' : 'SQLite 隔离'} · Fail-Open 20/20`;
 
-  document.getElementById('kpi-plugins').textContent = `${overview.plugin_count || 4} 插件`;
+  document.getElementById('kpi-plugins').textContent = `${overview.plugin_count || 3} 插件`;
   document.getElementById('kpi-plugins-sub').textContent = `${st.active_users || 4} 用户 · ${st.runtime_mcp_count || 0} 外部 MCP`;
 
   renderCharts(reports);
@@ -649,7 +650,7 @@ async function _loadAllTelemetryInner() {
         <span>${usedTok.toLocaleString()} / ${Math.round(limTok / 1000)}k (${pct}%)</span>
       </div>
       <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-        <div class="quota-user-bar bg-blue-600 h-full" data-pct="${clampedPct}"></div>
+        <div class="quota-user-bar bg-slate-900 h-full" data-pct="${clampedPct}"></div>
       </div>
     </div>
   `;

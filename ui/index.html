@@ -3,310 +3,649 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BoardOps-Agent v5.0 · 通信与嵌入式设备智能运维与研发提效工作台</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563EB'/%3E%3Cstop offset='1' stop-color='%230D9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='white' font-family='Inter,sans-serif' font-size='13' font-weight='700'%3EBO%3C/text%3E%3C/svg%3E" />
+  <title>BoardOps-Agent v5.0 · Harness 对话工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 12h14M9 20h14M13 8v16M19 8v16' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/app.css" />
 </head>
-<body class="font-sans antialiased flex flex-col overflow-hidden">
+<body class="font-sans antialiased flex overflow-hidden bg-white text-slate-900">
 
-  <!-- ==================== 极简顶栏（52px：品牌导航 | 模型 + 抽屉开关 + 用户头像菜单） ==================== -->
-  <header class="h-[52px] shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 z-20">
-    <div class="flex items-center gap-2 min-w-0">
-      <button id="toggle-sidebar-btn" type="button" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" aria-controls="left-sidebar" aria-expanded="true" aria-label="展开或收起会话侧栏" title="展开/收起侧栏 (Ctrl+B)">
-        ☰
+  <!-- ==================== 左侧 DSH 极简浅灰侧栏（#F7F8FA） ==================== -->
+  <aside id="left-sidebar" class="fixed inset-y-0 left-0 z-30 w-[244px] max-w-[85vw] shadow-xl md:static md:inset-auto md:z-auto md:shadow-none shrink-0 bg-sidebar border-r border-slate-200/80 hidden md:flex flex-col min-h-0 select-none">
+
+    <!-- 顶行品牌标识 + 折叠开关 -->
+    <div class="px-3.5 pt-3.5 pb-2.5 flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-6 h-6 rounded-md bg-slate-900 text-white inline-flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+            <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+          </svg>
+        </span>
+        <span class="font-semibold text-[15px] tracking-tight text-slate-900 whitespace-nowrap">BoardOps<span class="sr-only">-Agent</span></span>
+        <span class="px-1.5 py-0.5 text-[9px] font-mono font-bold tracking-wider bg-slate-900 text-white rounded shrink-0">HARNESS</span>
+      </div>
+      <button id="toggle-sidebar-btn" type="button" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition shrink-0" aria-controls="left-sidebar" aria-expanded="true" aria-label="展开或收起会话侧栏" title="收起侧栏 (Ctrl+B)">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M9 4v16" />
+        </svg>
       </button>
-      <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0">
-        BO
-      </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <span class="font-semibold text-slate-900 tracking-tight text-sm">BoardOps-Agent</span>
-        <span class="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded">v5.0</span>
-      </div>
-
-      <nav class="ml-2 hidden sm:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs font-medium shrink-0" aria-label="主视图切换">
-        <a href="/" class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm flex items-center gap-1.5">
-          <span>💬</span><span>对话工作台</span>
-        </a>
-        <a id="nav-admin-link" href="/admin" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition">
-          <span>📊</span><span>监控与 IAM 后台</span>
-        </a>
-      </nav>
     </div>
 
-    <!-- 右侧极简控制组：命令面板 / 智能模型选择器 / 实用双 Tab 抽屉开关 / 用户头像菜单 -->
-    <div class="flex items-center gap-2 min-w-0">
-      <button id="cmd-palette-btn" type="button" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-300 text-xs text-slate-500 hover:text-slate-800 transition shrink-0" title="打开命令面板（快捷跳转会话、切模型、控插件）">
-        <span>⌕</span><span>命令面板</span>
-        <kbd class="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-400">Ctrl+K</kbd>
+    <!-- 新会话白底微阴影主按钮（DSH 标志性设计） -->
+    <div class="px-3 pb-2.5 shrink-0">
+      <button id="new-session-btn" type="button" class="w-full py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 hover:border-slate-300 text-slate-800 text-[13px] font-medium shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex items-center justify-center gap-1.5 transition">
+        <svg class="w-4 h-4 text-slate-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v8M8 12h8" />
+        </svg>
+        <span>新会话</span>
+        <span class="sr-only">对话工作台</span>
+      </button>
+    </div>
+
+    <!-- 4 大核心导航项（切换主画布全屏视图，取代拥挤顶栏） -->
+    <nav class="px-2.5 pb-3 space-y-0.5 shrink-0 text-[13px]" aria-label="主视图切换">
+      <button id="nav-view-plugins" type="button" data-main-view="plugins" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition text-left">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+          </svg>
+          <span class="truncate">插件</span>
+        </span>
+        <span id="sidebar-plugin-count" class="text-[11px] font-mono text-slate-400 shrink-0">3</span>
       </button>
 
-      <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg px-2.5 py-1 min-w-0 transition">
-        <span id="model-status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="模型连接状态"></span>
-        <select id="model-picker" aria-label="选择推理模型" class="bg-transparent text-xs font-mono font-medium text-slate-800 focus:outline-none max-w-[180px] sm:max-w-[230px] truncate cursor-pointer">
-          <option value="local|boardops-qwen3-8b:v2-dpo">加载模型目录…</option>
-        </select>
+      <button id="nav-view-site-ops" type="button" data-main-view="site-ops" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition text-left">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="6" rx="1.5" />
+            <rect x="2" y="15" width="20" height="6" rx="1.5" />
+            <path d="M6 6h.01M6 18h.01M12 9v6" />
+          </svg>
+          <span class="truncate">站级态势</span>
+        </span>
+        <span id="sidebar-site-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="站级网元监控"></span>
+      </button>
+
+      <button id="nav-view-insights" type="button" data-main-view="insights" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition text-left">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M8 15v-3M12 15V9M16 15v-5" />
+          </svg>
+          <span class="truncate">上下文洞察</span>
+        </span>
+        <span id="sidebar-ctx-badge" class="text-[11px] font-mono text-slate-400 shrink-0">0%</span>
+      </button>
+
+      <a id="nav-admin-link" href="/admin" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+          <span class="truncate">监控与 IAM</span>
+        </span>
+        <svg class="w-3 h-3 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 17L17 7M8 7h9v9" />
+        </svg>
+      </a>
+    </nav>
+
+    <!-- 历史会话区（对齐 DSH 工作区分组列表） -->
+    <div class="flex-1 flex flex-col min-h-0 border-t border-slate-200/70 pt-2.5">
+      <div class="px-3.5 pb-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+          <span>历史会话</span>
+          <span id="session-count-badge" class="font-mono text-[10px] text-slate-400">0</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button id="toggle-session-search-btn" type="button" class="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition" aria-label="搜索历史会话" title="搜索历史会话">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+          </button>
+          <button id="sidebar-open-tools-btn" type="button" class="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition" aria-label="快速配置插件" title="配置已启用插件">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h16M4 17h16M9 4v6M15 14v6" />
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <button id="toggle-inspector-btn" type="button" aria-expanded="false" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 transition shrink-0" title="展开/收起右侧引用、工作区与遥测抽屉 (Ctrl+.)">
-        <span>📑</span><span class="hidden sm:inline">抽屉</span>
-        <span id="drawer-badge-count" hidden class="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-mono leading-tight">0</span>
+      <div id="session-search-wrap" hidden class="px-3 pb-2 shrink-0">
+        <div class="relative">
+          <input id="session-search-input" type="search" placeholder="筛选历史会话..." aria-label="搜索历史会话" class="w-full pl-7 pr-2.5 py-1.5 rounded-lg bg-white border border-slate-200 focus:border-slate-400 focus:outline-none text-xs text-slate-700 placeholder:text-slate-400 transition" />
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto scroll-thin px-2 pb-2 min-h-0">
+        <div id="session-list" class="space-y-0.5"></div>
+      </div>
+    </div>
+
+    <!-- 左下角固定账号区（完全对齐 DSH 底部账号栏） -->
+    <div class="p-2.5 border-t border-slate-200/70 shrink-0 space-y-1.5">
+      <div class="px-2 flex items-center justify-between text-[10px] text-slate-400 font-mono">
+        <span id="sidebar-tools-summary" class="truncate">加载插件…</span>
+        <span id="sidebar-kb-badge" class="shrink-0">KB v1</span>
+      </div>
+
+      <button id="user-menu-btn" type="button" hidden popovertarget="user-menu-popover" aria-haspopup="menu" aria-expanded="false" class="hidden w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-xs font-medium text-slate-700 transition" title="账号、API Keys、缓存与会话设置">
+        <span class="flex items-center gap-2 min-w-0">
+          <span id="user-avatar-initials" class="w-6 h-6 rounded-full bg-slate-900 text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0">U</span>
+          <span id="user-menu-label" class="truncate text-[13px] text-slate-700">未登录</span>
+        </span>
+        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 15l6-6 6 6" />
+        </svg>
       </button>
 
-      <!-- 用户头像菜单触发按钮 -->
-      <button id="user-menu-btn" type="button" hidden popovertarget="user-menu-popover" aria-haspopup="menu" aria-expanded="false" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 transition shrink-0" title="账号、API Keys、缓存与会话设置">
-        <span id="user-avatar-initials" class="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">U</span>
-        <span id="user-menu-label" class="hidden md:inline max-w-[110px] truncate">未登录</span>
-        <span class="text-slate-400 text-[10px]" aria-hidden="true">▾</span>
-      </button>
-
-      <!-- 原生 Top-Layer Light-Dismiss 用户菜单 -->
-      <div id="user-menu-popover" popover="auto" class="ui-popover w-72 text-xs">
+      <!-- 原生 Top-Layer Light-Dismiss 用户菜单（向上展开） -->
+      <div id="user-menu-popover" popover="auto" class="ui-popover w-64 text-xs">
         <div class="p-3 border-b border-slate-100 bg-slate-50/80 rounded-t-xl space-y-1">
           <div class="flex items-center justify-between gap-2">
             <span id="user-popover-name" class="font-semibold text-slate-900 truncate">--</span>
-            <span id="user-popover-role" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 shrink-0">guest</span>
+            <span id="user-popover-role" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-white shrink-0">guest</span>
           </div>
           <div id="user-popover-meta" class="text-[11px] text-slate-500 font-mono truncate">JWT 已验签</div>
         </div>
 
-        <!-- 仅 demo_impersonate 模式展示的身份切换，生产 AUTH_MODE=required 自动隐藏 -->
         <div id="identity-picker-wrap" hidden class="p-2.5 border-b border-slate-100 space-y-1">
           <label for="identity-picker" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">演示身份切换</label>
-          <select id="identity-picker" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-400 cursor-pointer">
-            <option value="oncall_lead">🛡️ 值班专家 · L2</option>
+          <select id="identity-picker" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-slate-400 cursor-pointer">
+            <option value="oncall_lead">值班专家 · L2</option>
           </select>
         </div>
 
         <div class="p-1.5 space-y-0.5">
           <button id="apikey-btn" type="button" hidden class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-700 text-left transition">
-            <span class="flex items-center gap-2"><span>🔑</span><span>个人 Scoped API Keys</span></span>
+            <span class="flex items-center gap-2">
+              <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
+              <span>个人 Scoped API Keys</span>
+            </span>
             <span class="text-[10px] text-slate-400">管理</span>
           </button>
 
           <label class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer select-none transition">
-            <span class="flex items-center gap-2"><span>⚡</span><span>5D 语义加速缓存</span></span>
-            <input id="cache-toggle" type="checkbox" checked class="accent-blue-600 rounded h-3.5 w-3.5" />
+            <span class="flex items-center gap-2">
+              <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+              <span>5D 语义加速缓存</span>
+            </span>
+            <input id="cache-toggle" type="checkbox" checked class="dsh-switch-input" />
           </label>
 
           <a id="menu-admin-link" href="/admin" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-700 transition">
-            <span class="flex items-center gap-2"><span>📊</span><span>监控与静态 IAM 后台</span></span>
+            <span class="flex items-center gap-2">
+              <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+              <span>监控与静态 IAM 后台</span>
+            </span>
             <span class="text-[10px] text-slate-400">↗</span>
           </a>
 
           <hr class="my-1 border-slate-100" />
 
           <button id="logout-btn" type="button" hidden class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-rose-50 text-rose-600 font-medium text-left transition">
-            <span>⎋</span><span>退出登录并吊销 JWT</span>
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg>
+            <span>退出登录并吊销 JWT</span>
           </button>
         </div>
       </div>
     </div>
-  </header>
+  </aside>
 
-  <!-- ==================== 主体三栏（左：专注历史会话 | 中：极简对话流 | 右：按需双 Tab 抽屉） ==================== -->
-  <div class="flex-1 flex min-h-0 overflow-hidden relative">
+  <!-- ==================== 右侧主工作区（纯白画布 + 右侧按需抽屉） ==================== -->
+  <div class="flex-1 flex min-w-0 min-h-0 overflow-hidden relative bg-white">
 
-    <!-- 左栏：100% 专注会话管理（窄屏覆盖式抽屉，大屏常驻左侧），底部仅留一行紧凑插件/集群摘要 -->
-    <aside id="left-sidebar" class="fixed inset-y-[52px] left-0 z-30 w-64 max-w-[85vw] shadow-xl lg:static lg:inset-auto lg:z-auto lg:shadow-none shrink-0 bg-white border-r border-slate-200 hidden lg:flex flex-col min-h-0">
-      <div class="p-2.5 border-b border-slate-100 space-y-2">
-        <button id="new-session-btn" type="button" class="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm flex items-center justify-center gap-1.5 transition">
-          <span>＋</span><span>新建对话</span>
-        </button>
-        <div class="relative">
-          <input id="session-search-input" type="search" placeholder="搜索历史会话..." aria-label="搜索历史会话" class="w-full pl-7 pr-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-400 focus:outline-none text-xs text-slate-700 placeholder:text-slate-400 transition" />
-          <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400 pointer-events-none" aria-hidden="true">⌕</span>
-        </div>
-      </div>
+    <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-white relative">
 
-      <div class="flex-1 overflow-y-auto scroll-thin px-2 py-2 min-h-0">
-        <div class="flex items-center justify-between px-2 mb-1.5">
-          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">本人历史会话</span>
-          <span id="session-count-badge" class="text-[10px] font-mono text-slate-400">0</span>
-        </div>
-        <div id="session-list" class="space-y-1"></div>
-      </div>
-
-      <!-- 底部紧凑状态条：点击直接打开输入框工具/插件弹层 -->
-      <div class="p-2.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 text-[11px]">
-        <button id="sidebar-open-tools-btn" type="button" class="flex items-center gap-1.5 text-slate-600 hover:text-blue-700 font-medium truncate transition" title="配置已启用插件与外部 MCP">
-          <span>🧩</span>
-          <span id="sidebar-tools-summary" class="truncate">加载插件…</span>
-        </button>
-        <span id="sidebar-kb-badge" class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] text-slate-500 shrink-0">KB v1</span>
-      </div>
-    </aside>
-
-    <!-- 中栏：会话上下文顶条 + 内容优先多轮对话流 + 标杆级悬浮输入框 -->
-    <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-canvas relative">
-      <!-- Antigravity 风格会话上下文条（有活跃会话或运行中时自动浮现） -->
-      <div id="session-context-bar" hidden class="shrink-0 h-10 px-4 sm:px-8 bg-white/90 backdrop-blur border-b border-slate-200/80 flex items-center justify-between gap-2 text-xs z-10">
+      <!-- 极简浮动顶角控制栏（无厚重边框，保留 DSH 呼吸感） -->
+      <div class="h-12 shrink-0 px-3.5 sm:px-5 flex items-center justify-between gap-2 z-20 bg-white/95 backdrop-blur">
         <div class="flex items-center gap-2 min-w-0">
-          <button id="session-title-trigger" type="button" class="font-semibold text-slate-800 hover:text-blue-700 truncate max-w-[240px] sm:max-w-[380px] text-left transition" title="点击重命名当前会话">当前对话</button>
-          <span id="session-live-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono shrink-0">就绪</span>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="export-session-btn" type="button" class="px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11px] font-medium transition" title="将当前对话记录导出为 Markdown 文件">↓ 导出 MD</button>
-        </div>
-      </div>
-
-      <div id="chat-scroll" class="flex-1 overflow-y-auto scroll-thin px-4 sm:px-8 py-6">
-        <div id="chat-thread" class="max-w-[820px] mx-auto space-y-5">
-          <div id="welcome-view" class="pt-6 pb-4">
-            <div class="text-center mb-6">
-              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-sm text-xs text-slate-600 mb-3">
-                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span id="welcome-status-text">嵌入式与通信设备运维 Agent 就绪 · 四类日志巡检 / 问题单定位 / 主备区受控换包</span>
-              </div>
-              <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">今天需要完成什么任务？</h1>
-              <p class="text-sm text-slate-500 mt-2">
-                直接提问由模型自主决策；支持 <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">/</code> 指令、<code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">@</code> 引用文件/插件、<code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">Ctrl+K</code> 命令面板或 <code class="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded text-blue-700">Ctrl+V</code> 贴图。
-              </p>
-            </div>
-            <div id="starter-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 底部极简悬浮输入框（支持运行中排队、粘贴/拖拽、键盘 / 与 @ 菜单、原生 Popover 附件与插件弹层） -->
-      <div class="shrink-0 px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas to-transparent">
-        <div class="max-w-[820px] mx-auto relative">
-          <!-- 向上阅读时出现的轻量「回到底部」悬浮按钮（锚定于输入框正上方，不被高输入框或排队条遮挡） -->
-          <button id="scroll-bottom-btn" type="button" hidden class="absolute -top-10 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-white/95 border border-slate-200 shadow-md hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1 transition">
-            <span>↓</span><span>回到底部</span>
+          <button id="canvas-expand-sidebar-btn" type="button" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition md:hidden" aria-label="展开侧边栏" title="展开侧边栏 (Ctrl+B)">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+            </svg>
           </button>
 
-          <!-- Antigravity 风格：流式运行中排队消息条 -->
-          <div id="queued-prompt-bar" hidden class="mb-2 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-2 text-xs">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-mono font-semibold shrink-0">已排队</span>
-              <span id="queued-prompt-text" class="text-blue-900 truncate"></span>
+          <!-- 会话上下文轻量标题条（对话进行时自动显现） -->
+          <div id="session-context-bar" hidden class="flex items-center gap-2 min-w-0 text-xs">
+            <button id="session-title-trigger" type="button" class="font-medium text-slate-800 hover:text-slate-950 truncate max-w-[200px] sm:max-w-[360px] text-left transition" title="点击重命名当前会话">当前对话</button>
+            <span id="session-live-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono shrink-0">就绪</span>
+            <button id="export-session-btn" type="button" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 text-[11px] transition" title="将当前对话记录导出为 Markdown 文件">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
+              <span>导出</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="cmd-palette-btn" type="button" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 text-xs transition" title="打开命令面板 (Ctrl+K)">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <kbd class="font-mono text-[10px] text-slate-400">Ctrl K</kbd>
+          </button>
+
+          <button id="toggle-inspector-btn" type="button" aria-expanded="false" class="relative p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition" title="展开/收起右侧引用与产物抽屉 (Ctrl+.)" aria-label="展开或收起右侧抽屉">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M15 4v16" />
+            </svg>
+            <span id="drawer-badge-count" hidden class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-slate-900 text-white text-[9px] font-mono inline-flex items-center justify-center leading-none">0</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ==================== VIEW 1: 对话工作台（DSH 图1 居中空白态 + 对话流） ==================== -->
+      <section id="view-chat" data-chat-empty="true" class="main-view flex-1 flex flex-col min-h-0 relative">
+
+        <div id="chat-scroll" class="flex-1 overflow-y-auto scroll-thin px-4 sm:px-8">
+          <div id="chat-thread" class="max-w-[780px] mx-auto space-y-6 py-4">
+            <!-- DSH 图1 极简居中欢迎头 -->
+            <div id="welcome-view" class="pt-14 sm:pt-20 pb-3 text-center">
+              <div class="inline-flex items-center justify-center gap-2.5 mb-2">
+                <span class="w-8 h-8 rounded-xl bg-slate-900 text-white inline-flex items-center justify-center shadow-sm" aria-hidden="true">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="6" y="6" width="12" height="12" rx="2" />
+                    <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+                  </svg>
+                </span>
+                <h1 class="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">BoardOps 运维工作台</h1>
+                <span class="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-600 rounded-md">v5.0</span>
+              </div>
+              <p id="welcome-status-text" class="text-xs text-slate-400">四类离线日志巡检 · 测试与现网问题定位 · 站级 BBU/HUB/RRU 主备区受控换包</p>
             </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button id="edit-queued-btn" type="button" class="px-2 py-0.5 rounded hover:bg-blue-100 text-blue-700 font-medium transition">编辑</button>
-              <button id="cancel-queued-btn" type="button" class="px-1.5 py-0.5 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-700 transition" aria-label="取消排队消息" title="取消排队">✕</button>
+          </div>
+        </div>
+
+        <!-- 底部悬浮输入框（空白态居中承接欢迎头，对话态贴底） -->
+        <div id="composer-shell" class="shrink-0 px-4 sm:px-8 pb-5 pt-2 bg-white">
+          <div class="max-w-[780px] mx-auto relative">
+
+            <!-- 向上阅读时的轻量「回到底部」按钮 -->
+            <button id="scroll-bottom-btn" type="button" hidden class="absolute -top-11 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-white border border-slate-200 shadow-md hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1 transition">
+              <span>↓</span><span>回到底部</span>
+            </button>
+
+            <!-- DSH 风格：输入框正上方两个紧凑情境下拉（站点快捷上下文 + 运行模式） -->
+            <div id="composer-context-strip" class="mb-2 flex items-center gap-3 flex-wrap text-xs text-slate-600 px-1">
+              <label class="inline-flex items-center gap-1.5 hover:text-slate-900 transition cursor-pointer">
+                <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+                <select id="site-context-picker" aria-label="站点与日志快捷上下文" class="bg-transparent text-xs font-medium text-slate-700 hover:text-slate-950 focus:outline-none cursor-pointer pr-1">
+                  <option value="">SITE-CD-LAB-01 · 快捷上下文</option>
+                </select>
+              </label>
+
+              <button id="mode-context-btn" type="button" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition" title="点击进入插件与策略配置页">
+                <svg class="w-3.5 h-3.5 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+                <span>受控标准模式</span>
+                <svg class="w-3 h-3 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+              </button>
+            </div>
+
+            <!-- 运行中排队消息条 -->
+            <div id="queued-prompt-bar" hidden class="mb-2 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-mono font-semibold shrink-0">已排队</span>
+                <span id="queued-prompt-text" class="text-slate-800 truncate"></span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button id="edit-queued-btn" type="button" class="px-2 py-0.5 rounded hover:bg-slate-200 text-slate-700 font-medium transition">编辑</button>
+                <button id="cancel-queued-btn" type="button" class="px-1.5 py-0.5 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-700 transition" aria-label="取消排队消息" title="取消排队">✕</button>
+              </div>
+            </div>
+
+            <div id="composer-attachments" class="hidden mb-2 flex items-center gap-2 flex-wrap"></div>
+            <div id="slash-menu" role="listbox" aria-label="快捷指令与上下文菜单" class="hidden absolute bottom-full left-0 mb-2 w-96 max-w-full bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 max-h-64 overflow-y-auto scroll-thin"></div>
+
+            <!-- DSH 核心白底浮起输入框 -->
+            <div id="composer-box" class="dsh-composer bg-white border border-slate-200/90 rounded-2xl transition">
+              <textarea id="chat-input" rows="2" role="combobox" aria-autocomplete="list" aria-controls="slash-menu" aria-expanded="false" placeholder="描述你想诊断的问题或执行的运维任务，/ 调用指令，@ 引用文件或插件…" class="w-full px-4 pt-3.5 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-44"></textarea>
+
+              <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+              <input id="rag-doc-file-input" type="file" accept=".pdf,.md,.txt,.docx,.xlsx,.csv,.yaml,.yml,.json" class="hidden" />
+
+              <div class="px-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
+                <!-- 左侧工具组：圆形 + 附件按钮 + 插件策略按钮 + /compact 占比 -->
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button id="attach-menu-btn" type="button" popovertarget="attach-menu-popover" aria-expanded="false" class="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="上传示波器图片、入库知识文档或注入仿真场景" aria-label="附件与场景">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  </button>
+                  <div id="attach-menu-popover" popover="auto" class="ui-popover w-72 p-2 text-xs space-y-1.5">
+                    <div class="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">多模态与知识库</div>
+                    <button id="slot-image-btn" type="button" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-700 hover:text-slate-950 text-left transition">
+                      <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" /></svg>
+                      <div class="min-w-0">
+                        <div class="font-medium">上传示波器 / 原理图图片</div>
+                        <div class="text-[10px] text-slate-400">PNG/JPG/WEBP/GIF ≤10MB（支持 Ctrl+V）</div>
+                      </div>
+                    </button>
+                    <button id="rag-upload-btn" type="button" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-slate-100 text-slate-700 hover:text-slate-950 text-left transition">
+                      <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3" /></svg>
+                      <div class="min-w-0">
+                        <div class="font-medium">上传文档入知识库（异步索引）</div>
+                        <div class="text-[10px] text-slate-400">PDF / Markdown / DOCX / XLSX / CSV / YAML</div>
+                      </div>
+                    </button>
+
+                    <div id="hardware-slots-section" class="pt-1.5 border-t border-slate-100 space-y-1.5">
+                      <div class="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">硬件与时序快捷入口</div>
+                      <select id="preset-diagram-picker" aria-label="内置芯片时序图" class="hidden w-full px-2.5 py-1.5 rounded-lg text-xs text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer">
+                        <option value="">选用内置 TI 时序图…</option>
+                      </select>
+                      <select id="scenario-picker" aria-label="注入单板故障场景" class="hidden w-full px-2.5 py-1.5 rounded-lg text-xs text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer">
+                        <option value="">注入仿真故障场景…</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <!-- 快捷插件弹层入口（保持向后兼容，也可去左侧全屏插件页） -->
+                  <button id="tools-menu-btn" type="button" popovertarget="tools-menu-popover" aria-expanded="false" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-slate-100 text-xs text-slate-600 hover:text-slate-900 transition" title="快捷开关插件与查看快捷指令">
+                    <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+                    <span id="tools-menu-label">插件 3</span>
+                    <svg class="w-3 h-3 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+                  </button>
+                  <div id="tools-menu-popover" popover="auto" class="ui-popover w-80 max-h-[70vh] overflow-y-auto scroll-thin p-3 text-xs space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[11px] font-semibold text-slate-600">已启用插件与外部 MCP</span>
+                      <button id="add-mcp-btn" type="button" class="text-[11px] font-medium text-white bg-slate-900 hover:bg-slate-800 px-2 py-0.5 rounded-md transition">
+                        ＋ 外部 MCP
+                      </button>
+                    </div>
+                    <div id="plugin-list" class="space-y-1.5"></div>
+                    <div id="runtime-mcp-list" class="space-y-1.5"></div>
+                    <div class="pt-2 border-t border-slate-100">
+                      <div class="text-[10px] font-medium text-slate-400 mb-1.5">快捷指令（点击填入输入框）</div>
+                      <div id="slash-chip-bar" class="flex flex-wrap gap-1"></div>
+                    </div>
+                  </div>
+
+                  <!-- /compact 上下文压缩微指示器 -->
+                  <button id="compact-composer-btn" type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition" title="压缩当前多轮历史为上下文锚点（/compact）">
+                    <span class="hidden sm:inline">压缩</span>
+                    <span id="composer-ctx-pill" class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]">0%</span>
+                  </button>
+                </div>
+
+                <!-- 右侧：完整无截断模型选择器（DSH 标志性下沉） + 圆形发送/停止按钮 -->
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="composer-hint" class="sr-only">/ 指令 · @ 引用 · Ctrl+K</span>
+
+                  <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-slate-100 transition min-w-0">
+                    <span id="model-status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="模型连接状态"></span>
+                    <select id="model-picker" aria-label="选择推理模型" class="bg-transparent text-xs font-mono text-slate-600 hover:text-slate-900 focus:outline-none max-w-[200px] sm:max-w-[300px] truncate cursor-pointer">
+                      <option value="local|boardops-qwen3-8b:v2-dpo">加载模型目录…</option>
+                    </select>
+                  </div>
+
+                  <button id="queue-btn" type="button" class="hidden px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition" title="加入下一轮排队，本轮完成后自动发送">
+                    排队 ↵
+                  </button>
+                  <button id="stop-btn" type="button" class="hidden w-8 h-8 rounded-full bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center shadow-sm transition shrink-0" title="停止当前生成" aria-label="停止当前生成">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+                  </button>
+                  <button id="send-btn" type="button" class="w-8 h-8 rounded-full bg-slate-900 hover:bg-slate-800 disabled:bg-blue-200 disabled:text-white text-white inline-flex items-center justify-center shadow-sm transition shrink-0" title="发送消息 (Enter)" aria-label="发送消息">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 空白态下方 4 枚极简轻提示芯片（替代厚重卡片墙） -->
+            <div id="starter-grid" class="mt-3.5 flex flex-wrap items-center justify-center gap-2"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: DSH 图2 全屏插件与 MCP 管理页 ==================== -->
+      <section id="view-plugins" hidden class="main-view flex-1 overflow-y-auto scroll-thin">
+        <div class="max-w-[820px] mx-auto px-5 sm:px-10 py-6 space-y-6">
+          <div class="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <h2 class="text-2xl font-semibold text-slate-900 tracking-tight">插件</h2>
+              <p class="text-xs text-slate-500 mt-1">安装、启用和配置通信设备离线日志诊断、站级 OAM 与知识库插件</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="plugins-refresh-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+                <span>刷新</span>
+              </button>
+              <button id="add-mcp-page-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-sm transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                <span>添加外部 MCP</span>
+              </button>
             </div>
           </div>
 
-          <div id="composer-attachments" class="hidden mb-2 flex items-center gap-2 flex-wrap"></div>
-          <div id="slash-menu" role="listbox" aria-label="快捷指令与上下文菜单" class="hidden absolute bottom-full left-0 mb-2 w-96 max-w-full bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 max-h-64 overflow-y-auto scroll-thin"></div>
+          <!-- DSH 胶囊分段标签 -->
+          <div class="inline-flex items-center p-1 rounded-xl bg-slate-100 text-xs font-medium">
+            <button id="plugins-tab-installed" type="button" class="plugins-subtab px-4 py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition">已安装</button>
+            <button id="plugins-tab-commands" type="button" class="plugins-subtab px-4 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition">快捷指令</button>
+          </div>
 
-          <div id="composer-box" class="bg-white border border-slate-200 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 rounded-2xl shadow-sm transition">
-            <textarea id="chat-input" rows="2" role="combobox" aria-autocomplete="list" aria-controls="slash-menu" aria-expanded="false" placeholder="直接提问，输入 / 指令或 @ 引用文件/插件（↑↓选择、Enter发送、运行中Enter排队、Ctrl+K命令面板）..." class="w-full px-4 pt-3 pb-2 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none max-h-44"></textarea>
+          <!-- 子页 1：已安装插件列表（DSH 图2 风格行 + 纯黑开关） -->
+          <div id="plugins-panel-installed" class="space-y-6">
+            <div class="space-y-2">
+              <div class="text-xs font-semibold text-slate-500 px-1">内置运维插件配置</div>
+              <div id="plugin-page-list" class="space-y-1"></div>
+            </div>
 
-            <!-- 隐藏文件选择器：图片多模态 & 知识库文档上传 -->
-            <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
-            <input id="rag-doc-file-input" type="file" accept=".pdf,.md,.txt,.docx,.xlsx,.csv,.yaml,.yml,.json" class="hidden" />
-
-            <div class="px-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <!-- 1. 「＋ 附件与场景」原生 Popover -->
-                <button id="attach-menu-btn" type="button" popovertarget="attach-menu-popover" aria-expanded="false" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition" title="上传图片、上传知识库文档、选用时序图或故障场景">
-                  <span>＋</span><span class="hidden sm:inline">附件</span>
-                </button>
-                <div id="attach-menu-popover" popover="auto" class="ui-popover w-72 p-2 text-xs space-y-1.5">
-                  <div class="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">多模态与知识库</div>
-                  <button id="slot-image-btn" type="button" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-left transition">
-                    <span>📎</span>
-                    <div class="min-w-0">
-                      <div class="font-medium">上传示波器 / 原理图图片</div>
-                      <div class="text-[10px] text-slate-400">PNG/JPG/WEBP/GIF ≤10MB（亦支持 Ctrl+V）</div>
-                    </div>
-                  </button>
-                  <button id="rag-upload-btn" type="button" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-teal-50 text-slate-700 hover:text-teal-700 text-left transition">
-                    <span>📄</span>
-                    <div class="min-w-0">
-                      <div class="font-medium">上传文档入知识库（异步索引）</div>
-                      <div class="text-[10px] text-slate-400">PDF / Markdown / DOCX / XLSX / CSV / YAML</div>
-                    </div>
-                  </button>
-
-                  <div id="hardware-slots-section" class="pt-1.5 border-t border-slate-100 space-y-1.5">
-                    <div class="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">硬件领域快捷入口</div>
-                    <select id="preset-diagram-picker" aria-label="内置芯片时序图" class="hidden w-full px-2.5 py-1.5 rounded-lg text-xs text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer">
-                      <option value="">📐 选用内置 TI 时序图…</option>
-                    </select>
-                    <select id="scenario-picker" aria-label="注入单板故障场景" class="hidden w-full px-2.5 py-1.5 rounded-lg text-xs text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 focus:outline-none cursor-pointer">
-                      <option value="">🎛️ 注入仿真故障场景…</option>
-                    </select>
-                  </div>
-                </div>
-
-                <!-- 2. 「🧩 插件与外部 MCP」原生 Popover -->
-                <button id="tools-menu-btn" type="button" popovertarget="tools-menu-popover" aria-expanded="false" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition" title="管理内置插件、热接入外部 MCP 与快捷指令">
-                  <span>🧩</span><span id="tools-menu-label">插件</span>
-                </button>
-                <div id="tools-menu-popover" popover="auto" class="ui-popover w-80 max-h-[70vh] overflow-y-auto scroll-thin p-3 text-xs space-y-2.5">
-                  <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">插件与外部 MCP</span>
-                    <button id="add-mcp-btn" type="button" class="text-[10px] font-mono font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded transition">
-                      ＋ 外部 MCP
-                    </button>
-                  </div>
-                  <div id="plugin-list" class="space-y-1.5"></div>
-                  <div id="runtime-mcp-list" class="space-y-1.5"></div>
-                  <div class="pt-2 border-t border-slate-100">
-                    <div class="text-[10px] font-medium text-slate-400 mb-1.5">快捷指令（点击填入输入框）</div>
-                    <div id="slash-chip-bar" class="flex flex-wrap gap-1"></div>
-                  </div>
-                </div>
-
-                <!-- 3. 单一入口 /compact + 实时上下文占比微指示器 -->
-                <button id="compact-composer-btn" type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-600 hover:bg-amber-50 hover:text-amber-700 transition" title="压缩当前多轮历史为上下文锚点（/compact）">
-                  <span>🗜️</span><span class="hidden sm:inline">压缩</span>
-                  <span id="composer-ctx-pill" class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]">0%</span>
-                </button>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-semibold text-slate-500">外部 Runtime MCP 与运行时策略</span>
+                <span class="text-[11px] text-slate-400">AES-256-GCM 加密 · SSRF 防护</span>
               </div>
+              <div id="runtime-mcp-page-list" class="space-y-1"></div>
 
+              <!-- 运行时开关行（同步 5D 语义缓存 + 不可变安全边界） -->
+              <label class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition cursor-pointer">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-semibold text-slate-900">5D 语义加速缓存</span>
+                      <span class="px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-600 rounded">运行时</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5 truncate">按租户、密级、模型、插件集合与知识库版本五维隔离命中，Exact 延迟 8.64ms</p>
+                  </div>
+                </div>
+                <input id="plugins-cache-toggle" type="checkbox" checked class="dsh-switch-input shrink-0" />
+              </label>
+
+              <div class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" /></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-semibold text-slate-900">外源日志污点隔离与 HITL 审批门禁</span>
+                      <span class="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 rounded">强制开启</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5 truncate">离线日志与外部工具输出自动包裹不可信边界，高危换包与写操作强制在对话流内二次确认</p>
+                  </div>
+                </div>
+                <span class="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-mono shrink-0">ACTIVE</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 子页 2：快捷指令目录 -->
+          <div id="plugins-panel-commands" hidden class="space-y-3">
+            <div class="text-xs text-slate-500">点击任一指令立即切回对话工作台并自动填入输入框：</div>
+            <div id="plugins-commands-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: 站级态势（BBU-HUB-RRU 实时拓扑 / 离线日志包 / 问题单） ==================== -->
+      <section id="view-site-ops" hidden class="main-view flex-1 overflow-y-auto scroll-thin">
+        <div class="max-w-[900px] mx-auto px-5 sm:px-10 py-6 space-y-6">
+          <div class="flex items-start justify-between gap-4 flex-wrap">
+            <div>
               <div class="flex items-center gap-2">
-                <span id="composer-hint" class="text-[11px] font-mono text-slate-400 hidden md:inline">/ 指令 · @ 引用 · Ctrl+K</span>
-                <button id="queue-btn" type="button" class="hidden px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center gap-1 transition" title="加入下一轮排队，本轮完成后自动发送">
-                  <span>⏳</span><span>排队 ↵</span>
-                </button>
-                <button id="stop-btn" type="button" class="hidden px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1 transition">
-                  <span>⏹</span><span>停止</span>
-                </button>
-                <button id="send-btn" type="button" class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 transition">
-                  <span>发送</span><span>↵</span>
-                </button>
+                <h2 class="text-2xl font-semibold text-slate-900 tracking-tight">站级态势</h2>
+                <span id="site-id-pill" class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px]">SITE-CD-LAB-01</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-1">BBU → HUB → RRU 三级控制面实时视图、WebLMT 并发维护槽位与现网巡检入口</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="site-pool-pill" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-mono text-[11px]">WebLMT 槽位 0/3</span>
+              <button id="site-ops-refresh-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+                <span>刷新态势</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <div class="text-xs font-semibold text-slate-500">网元三级拓扑与主区版本（点击发起查询或换包）</div>
+            <div id="site-topo-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div class="p-4 rounded-2xl border border-slate-200/80 bg-slate-50 text-xs text-slate-400">正在加载站级拓扑…</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div class="space-y-2.5">
+              <div class="text-xs font-semibold text-slate-500">现网四类离线日志巡检包（run / alarm / blackbox / os）</div>
+              <div id="site-bundles-list" class="space-y-2">
+                <div class="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50 text-xs text-slate-400">加载离线日志包…</div>
+              </div>
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="text-xs font-semibold text-slate-500">测试与现网反馈问题单（一键多源定位取证）</div>
+              <div id="site-tickets-list" class="space-y-2">
+                <div class="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50 text-xs text-slate-400">加载问题单目录…</div>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
+
+      <!-- ==================== VIEW 4: DSH「上下文洞察」全屏视图 ==================== -->
+      <section id="view-insights" hidden class="main-view flex-1 overflow-y-auto scroll-thin">
+        <div class="max-w-[820px] mx-auto px-5 sm:px-10 py-6 space-y-6">
+          <div class="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <h2 class="text-2xl font-semibold text-slate-900 tracking-tight">上下文洞察</h2>
+              <p class="text-xs text-slate-500 mt-1">三层上下文窗口预算（L0 稳定前缀 / L1 压缩锚点 / L2 动态检索）、KV Cache 复用与生效策略</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="insights-instance-pill" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-mono text-[11px]">api-local</span>
+              <button id="insights-compact-btn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-sm transition">
+                立即执行 /compact
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-slate-900">上下文窗口预算</span>
+                <span id="insights-ctx-pct" class="font-mono text-sm font-semibold text-slate-900">0%</span>
+              </div>
+              <div class="h-2 rounded-full bg-slate-100 overflow-hidden flex">
+                <div id="insights-bar-l0" class="bg-slate-900 h-full transition-all w-[15%]"></div>
+                <div id="insights-bar-l1" class="bg-blue-500 h-full transition-all w-0"></div>
+                <div id="insights-bar-l2" class="bg-emerald-500 h-full transition-all w-0"></div>
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-[11px] font-mono text-slate-500">
+                <div><span class="inline-block w-2 h-2 rounded-full bg-slate-900 mr-1"></span>L0 <span id="insights-ctx-l0">0</span>字</div>
+                <div><span class="inline-block w-2 h-2 rounded-full bg-blue-500 mr-1"></span>L1 <span id="insights-ctx-l1">0</span>字</div>
+                <div><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1"></span>L2 <span id="insights-ctx-l2">0</span>字</div>
+              </div>
+              <div class="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
+                <span>估算 Token：<strong id="insights-ctx-tokens" class="font-mono text-slate-900">~0</strong></span>
+                <span class="text-[10px] font-mono text-slate-400">3-Layer Budget</span>
+              </div>
+            </div>
+
+            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-slate-900">FinOps 配额与身份验签</span>
+                <span id="insights-role-badge" class="text-[10px] font-mono bg-slate-900 text-white px-2 py-0.5 rounded">guest</span>
+              </div>
+              <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
+                <div id="insights-quota-bar" class="bg-slate-900 h-full transition-all w-[2%]"></div>
+              </div>
+              <div class="flex justify-between text-xs font-mono text-slate-500">
+                <span id="insights-quota-used">今日已用 0 tok</span>
+                <span id="insights-quota-limit">限额 120k</span>
+              </div>
+              <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+                <span>KV Prefix Hash</span>
+                <code id="insights-kv-hash" class="font-mono text-slate-900">--</code>
+              </div>
+              <div class="text-[11px] text-slate-500 flex items-center justify-between">
+                <span>KV Cached / KB Version</span>
+                <span class="font-mono text-slate-900"><code id="insights-kv-cached">0</code> · <code id="insights-kv-kbv">v1</code></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
+              <div class="text-sm font-semibold text-slate-900">生效约束（Rules &amp; Hooks）</div>
+              <div id="insights-constraints" class="space-y-1.5 text-xs"></div>
+            </div>
+            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
+              <div class="text-sm font-semibold text-slate-900">渐进披露 Skills</div>
+              <div id="insights-skills" class="flex flex-wrap gap-1.5 text-xs text-slate-500">
+                <span>模型按需通过 load_skill 读取</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
-    <!-- 右栏：默认折叠的实用双 Tab 抽屉（桌面端 xl:relative 锚定调宽拖拽柄，窄屏 fixed 覆盖浮层） -->
-    <aside id="inspector-rail" hidden class="fixed inset-y-[52px] right-0 z-30 w-80 max-w-[90vw] shadow-xl xl:relative xl:inset-auto xl:z-auto xl:shadow-none shrink-0 bg-white border-l border-slate-200 hidden flex-col min-h-0 overflow-hidden">
+    <!-- 右栏：默认折叠的按需双 Tab 抽屉（桌面端 xl:relative 锚定调宽拖拽柄，窄屏 fixed 覆盖浮层） -->
+    <aside id="inspector-rail" hidden class="fixed inset-y-0 right-0 z-30 w-80 max-w-[90vw] shadow-xl xl:relative xl:inset-auto xl:z-auto xl:shadow-none shrink-0 bg-sidebar border-l border-slate-200/80 hidden flex-col min-h-0 overflow-hidden">
       <div id="inspector-resize-handle" class="drawer-resize-handle hidden xl:block absolute inset-y-0 left-0 w-1.5 z-20 transition" title="拖拽调整右侧抽屉宽度" aria-hidden="true"></div>
-      <div class="px-3 pt-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-        <div role="tablist" aria-label="右侧辅助面板" class="flex items-center gap-3 text-xs font-semibold">
-          <button id="drawer-tab-artifacts" type="button" role="tab" aria-selected="true" class="pb-2 text-slate-600 hover:text-slate-900 transition">
-            📑 引用与产物
+      <div class="h-12 px-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0 bg-sidebar">
+        <div role="tablist" aria-label="右侧辅助面板" class="flex items-center gap-3.5 text-xs font-medium h-full">
+          <button id="drawer-tab-artifacts" type="button" role="tab" aria-selected="true" class="h-full border-b-2 border-slate-900 text-slate-900 font-semibold transition">
+            引用与产物
           </button>
-          <button id="drawer-tab-telemetry" type="button" role="tab" aria-selected="false" class="pb-2 text-slate-500 hover:text-slate-900 transition">
-            🧭 Harness 遥测
+          <button id="drawer-tab-telemetry" type="button" role="tab" aria-selected="false" class="h-full border-b-2 border-transparent text-slate-500 hover:text-slate-900 transition">
+            运行遥测
           </button>
         </div>
-        <button id="close-inspector-btn" type="button" class="pb-2 text-slate-400 hover:text-slate-700 text-xs" aria-label="收起右侧抽屉" title="收起抽屉">✕</button>
+        <button id="close-inspector-btn" type="button" class="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 text-xs transition" aria-label="收起右侧抽屉" title="收起抽屉">✕</button>
       </div>
 
-      <!-- Tab Panel 1：引用原文溯源 + 沙箱工作区文件 + 知识库上传状态 -->
+      <!-- Tab Panel 1：引用原文溯源 + 工作区文件 + 知识库上传状态 -->
       <div id="drawer-panel-artifacts" role="tabpanel" aria-labelledby="drawer-tab-artifacts" class="flex-1 overflow-y-auto scroll-thin p-3 space-y-3">
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2">
           <div class="flex items-center justify-between text-xs">
-            <span class="font-semibold text-slate-700">📄 引用原文溯源</span>
+            <span class="font-semibold text-slate-800">引用原文溯源</span>
             <span id="citation-count-pill" class="text-[10px] font-mono text-slate-400">0 条</span>
           </div>
           <div id="citation-list-strip" hidden class="flex flex-wrap gap-1"></div>
           <div id="citation-viewer" class="text-xs text-slate-500 leading-relaxed">
-            点击对话中的 <code class="font-mono text-blue-700">📄 手册页码</code> 徽章，即可在此查看完整切片原文与出处元数据。
+            点击对话中的文档引用徽章，即可在此查看完整切片原文与出处元数据。
           </div>
         </section>
 
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2">
           <div class="flex items-center justify-between text-xs">
-            <span class="font-semibold text-slate-700">📁 隔离工作区文件</span>
-            <button id="refresh-workspace-btn" type="button" class="text-[11px] text-blue-600 hover:underline font-medium">↻ 刷新</button>
+            <span class="font-semibold text-slate-800">会话工作区文件</span>
+            <button id="refresh-workspace-btn" type="button" class="text-[11px] text-slate-600 hover:text-slate-900 font-medium">刷新</button>
           </div>
           <div id="workspace-files-list" class="space-y-1.5 text-xs text-slate-500">
             当前会话工作区暂无产物文件。
@@ -324,47 +663,47 @@
           </div>
         </section>
 
-        <section id="rag-ingest-section" hidden class="p-2.5 rounded-xl bg-teal-50/60 border border-teal-200/80 space-y-1.5">
-          <div class="text-xs font-semibold text-teal-900">📥 知识库文档入库队列</div>
+        <section id="rag-ingest-section" hidden class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
+          <div class="text-xs font-semibold text-slate-800">知识库文档入库队列</div>
           <div id="rag-ingest-list" class="space-y-1.5 text-xs"></div>
         </section>
       </div>
 
-      <!-- Tab Panel 2：工程级 Harness 遥测（默认收入第二 Tab，减少非开发者视觉噪音） -->
+      <!-- Tab Panel 2：实时运行遥测（与全屏上下文洞察双向同步） -->
       <div id="drawer-panel-telemetry" role="tabpanel" aria-labelledby="drawer-tab-telemetry" hidden class="flex-1 overflow-y-auto scroll-thin p-3 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-800">实时运行遥测</span>
-          <span id="insp-instance-pill" class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">api-local</span>
+        <div class="flex items-center justify-between px-0.5">
+          <span class="text-xs font-semibold text-slate-800">实时运行遥测</span>
+          <span id="insp-instance-pill" class="text-[10px] font-mono bg-white border border-slate-200 text-slate-600 px-1.5 py-0.5 rounded">api-local</span>
         </div>
 
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
           <div class="flex items-center justify-between text-xs">
             <span class="font-semibold text-slate-700">上下文窗口预算</span>
-            <span id="ctx-pct" class="font-mono font-semibold text-blue-600">0%</span>
+            <span id="ctx-pct" class="font-mono font-semibold text-slate-900">0%</span>
           </div>
-          <div class="h-2 rounded-full bg-slate-200 overflow-hidden flex">
-            <div id="bar-layer0" class="bg-blue-500 h-full transition-all w-[15%]"></div>
-            <div id="bar-layer1" class="bg-teal-500 h-full transition-all w-0"></div>
-            <div id="bar-layer2" class="bg-amber-400 h-full transition-all w-0"></div>
+          <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
+            <div id="bar-layer0" class="bg-slate-900 h-full transition-all w-[15%]"></div>
+            <div id="bar-layer1" class="bg-blue-500 h-full transition-all w-0"></div>
+            <div id="bar-layer2" class="bg-emerald-500 h-full transition-all w-0"></div>
           </div>
           <div class="grid grid-cols-3 gap-1 text-[10px] font-mono text-slate-500">
-            <div><span class="inline-block w-2 h-2 rounded-full bg-blue-500 mr-1"></span>L0 <span id="ctx-l0">0</span>字</div>
-            <div><span class="inline-block w-2 h-2 rounded-full bg-teal-500 mr-1"></span>L1 <span id="ctx-l1">0</span>字</div>
-            <div><span class="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1"></span>L2 <span id="ctx-l2">0</span>字</div>
+            <div>L0 <span id="ctx-l0">0</span>字</div>
+            <div>L1 <span id="ctx-l1">0</span>字</div>
+            <div>L2 <span id="ctx-l2">0</span>字</div>
           </div>
-          <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
-            <span>估算 Token：<strong id="ctx-tokens" class="font-mono text-slate-700">~0</strong></span>
-            <span class="text-[10px] font-mono text-slate-400">3-Layer Budget</span>
+          <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+            <span>估算 Token：<strong id="ctx-tokens" class="font-mono text-slate-800">~0</strong></span>
+            <span class="text-[10px] font-mono text-slate-400">3-Layer</span>
           </div>
         </section>
 
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
           <div class="flex items-center justify-between text-xs">
-            <span class="font-semibold text-slate-700">FinOps 配额 & 验签</span>
-            <span id="insp-role-badge" class="text-[10px] font-mono bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded">guest</span>
+            <span class="font-semibold text-slate-700">FinOps 配额 &amp; 验签</span>
+            <span id="insp-role-badge" class="text-[10px] font-mono bg-slate-900 text-white px-1.5 py-0.5 rounded">guest</span>
           </div>
-          <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-            <div id="quota-bar" class="bg-emerald-500 h-full transition-all w-[2%]"></div>
+          <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div id="quota-bar" class="bg-slate-900 h-full transition-all w-[2%]"></div>
           </div>
           <div class="flex justify-between text-[10px] font-mono text-slate-500">
             <span id="quota-used-text">今日已用 0 tok</span>
@@ -372,25 +711,25 @@
           </div>
         </section>
 
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
           <div class="flex items-center justify-between text-xs">
             <span class="font-semibold text-slate-700">KV Cache 稳定前缀</span>
-            <span class="text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">字节不可变</span>
+            <span class="text-[10px] font-mono bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded">不可变</span>
           </div>
           <div class="text-[11px] space-y-1 text-slate-600">
-            <div class="flex justify-between"><span>Prefix Hash</span><code id="kv-hash" class="font-mono text-blue-700">--</code></div>
+            <div class="flex justify-between"><span>Prefix Hash</span><code id="kv-hash" class="font-mono text-slate-900">--</code></div>
             <div class="flex justify-between"><span>KB Version</span><code id="kv-kbv" class="font-mono text-slate-800">v1</code></div>
             <div class="flex justify-between"><span>Cached Tokens</span><code id="kv-cached" class="font-mono text-emerald-700">0</code></div>
-            <div class="flex justify-between"><span>防间接注入</span><span class="text-emerald-700 font-medium">外源边界隔离 ON</span></div>
+            <div class="flex justify-between"><span>防间接注入</span><span class="text-emerald-700 font-medium">外源隔离 ON</span></div>
           </div>
         </section>
 
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-          <div class="text-xs font-semibold text-slate-700">生效约束（Rules & Hooks）</div>
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
+          <div class="text-xs font-semibold text-slate-700">生效约束（Rules &amp; Hooks）</div>
           <div id="insp-constraints" class="space-y-1 text-[11px]"></div>
         </section>
 
-        <section class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+        <section class="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
           <div class="text-xs font-semibold text-slate-700">渐进披露 Skills</div>
           <div id="insp-skills" class="flex flex-wrap gap-1 text-[11px] text-slate-500">
             <span>模型按需通过 load_skill 读取</span>
@@ -400,13 +739,13 @@
     </aside>
   </div>
 
-  <!-- ==================== 原生非侵入 Toast 通知区域 ==================== -->
+  <!-- ==================== 非侵入 Toast 通知区域 ==================== -->
   <div id="toast-region" role="region" aria-label="系统通知" aria-live="polite" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
-  <!-- ==================== 原生 <dialog> 确认框（防误删会话 / 防误断 MCP） ==================== -->
+  <!-- ==================== 原生 <dialog> 确认框 ==================== -->
   <dialog id="confirm-dialog" aria-labelledby="confirm-dialog-title" class="rounded-2xl border border-slate-200 shadow-xl p-0 w-full max-w-sm bg-white">
     <form method="dialog" class="p-5 space-y-3.5">
-      <h2 id="confirm-dialog-title" class="text-sm font-bold text-slate-900">确认操作</h2>
+      <h2 id="confirm-dialog-title" class="text-sm font-semibold text-slate-900">确认操作</h2>
       <p id="confirm-dialog-desc" class="text-xs text-slate-600 leading-relaxed"></p>
       <div class="flex justify-end gap-2 pt-1">
         <button value="cancel" autofocus class="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">取消</button>
@@ -418,22 +757,22 @@
   <!-- ==================== 原生 <dialog> 会话重命名 ==================== -->
   <dialog id="rename-dialog" aria-labelledby="rename-dialog-title" class="rounded-2xl border border-slate-200 shadow-xl p-0 w-full max-w-sm bg-white">
     <form method="dialog" class="p-5 space-y-3.5">
-      <h2 id="rename-dialog-title" class="text-sm font-bold text-slate-900">重命名对话</h2>
-      <input id="rename-session-input" type="text" maxlength="128" autofocus placeholder="输入新的对话标题" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-blue-400 text-xs" />
+      <h2 id="rename-dialog-title" class="text-sm font-semibold text-slate-900">重命名对话</h2>
+      <input id="rename-session-input" type="text" maxlength="128" autofocus placeholder="输入新的对话标题" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-slate-500 text-xs" />
       <div class="flex justify-end gap-2 pt-1">
         <button id="rename-dialog-cancel" type="button" class="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition">取消</button>
-        <button type="submit" value="confirm" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">保存</button>
+        <button type="submit" value="confirm" class="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">保存</button>
       </div>
     </form>
   </dialog>
 
-  <!-- ==================== 原生 <dialog> Antigravity 命令面板 (Ctrl+K) ==================== -->
+  <!-- ==================== 原生 <dialog> 命令面板 (Ctrl+K) ==================== -->
   <dialog id="cmd-palette-dialog" closedby="any" aria-labelledby="cmd-palette-title" class="rounded-2xl border border-slate-200 shadow-2xl p-0 bg-white overflow-hidden">
     <div class="flex flex-col max-h-[72vh]">
       <div class="px-3.5 py-2.5 border-b border-slate-200 flex items-center gap-2">
-        <span class="text-slate-400 text-sm" aria-hidden="true">⌕</span>
+        <svg class="w-4 h-4 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
         <h2 id="cmd-palette-title" class="sr-only">命令面板</h2>
-        <input id="cmd-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-controls="cmd-palette-list" aria-expanded="true" autofocus placeholder="搜索会话、切换模型、启停插件或执行指令…" aria-label="搜索命令面板" class="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none" />
+        <input id="cmd-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-controls="cmd-palette-list" aria-expanded="true" autofocus placeholder="搜索会话、切换视图、切模型、控插件或执行指令…" aria-label="搜索命令面板" class="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none" />
         <button id="cmd-palette-close" type="button" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-mono text-slate-500 transition">ESC</button>
       </div>
       <div id="cmd-palette-list" role="listbox" aria-label="可用命令" class="flex-1 overflow-y-auto scroll-thin p-2 space-y-1 text-xs"></div>
@@ -448,18 +787,18 @@
   <div id="mcp-modal" role="dialog" aria-modal="true" aria-label="热接入外部 MCP Server" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 space-y-3.5">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-bold text-slate-900">🔌 热接入外部 MCP Server（Streamable HTTP）</h3>
+        <h3 class="text-sm font-semibold text-slate-900">热接入外部 MCP Server（Streamable HTTP）</h3>
         <button id="mcp-modal-close" type="button" class="text-slate-400 hover:text-slate-700 text-sm" aria-label="关闭弹窗">✕</button>
       </div>
       <p class="text-xs text-slate-500">服务端将先做 SSRF 防护校验并探测 <code class="font-mono">tools/list</code>，鉴权头使用 AES-256-GCM 信封加密落盘。</p>
       <div class="space-y-2.5 text-xs">
         <div>
           <label for="mcp-name" class="block text-slate-600 font-medium mb-1">名称</label>
-          <input id="mcp-name" type="text" placeholder="例如：github-ops 或 docs-mcp" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-blue-400" />
+          <input id="mcp-name" type="text" placeholder="例如：github-ops 或 docs-mcp" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-slate-500" />
         </div>
         <div>
           <label for="mcp-url" class="block text-slate-600 font-medium mb-1">Endpoint URL</label>
-          <input id="mcp-url" type="url" placeholder="https://example.com/mcp" class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-blue-400" />
+          <input id="mcp-url" type="url" placeholder="https://example.com/mcp" class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-slate-500" />
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
@@ -479,13 +818,13 @@
         </div>
         <div>
           <label for="mcp-token" class="block text-slate-600 font-medium mb-1">可选 Bearer Token（AES-GCM 加密存储）</label>
-          <input id="mcp-token" type="password" placeholder="可选，留空表示无需认证头" class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-blue-400" />
+          <input id="mcp-token" type="password" placeholder="可选，留空表示无需认证头" class="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-slate-500" />
         </div>
         <div id="mcp-modal-msg" class="text-xs"></div>
       </div>
       <div class="flex justify-end gap-2 pt-1">
         <button id="mcp-modal-cancel" type="button" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">取消</button>
-        <button id="mcp-modal-submit" type="button" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">探测并接入</button>
+        <button id="mcp-modal-submit" type="button" class="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">探测并接入</button>
       </div>
     </div>
   </div>
@@ -494,16 +833,16 @@
   <div id="apikey-modal" role="dialog" aria-modal="true" aria-label="个人 Scoped API Key 管理" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-3.5">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-bold text-slate-900">🔑 个人 Scoped API Key 管理</h3>
+        <h3 class="text-sm font-semibold text-slate-900">个人 Scoped API Key 管理</h3>
         <button id="apikey-modal-close" type="button" class="text-slate-400 hover:text-slate-700 text-sm" aria-label="关闭弹窗">✕</button>
       </div>
       <div class="flex gap-2">
-        <input id="new-apikey-name" type="text" placeholder="Key 名称（如 ci-script）" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs" />
+        <input id="new-apikey-name" type="text" placeholder="Key 名称（如 ci-script）" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-slate-500" />
         <select id="new-apikey-scope" aria-label="API Key 权限范围" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white">
           <option value="read">只读（chat,rag,tools:read）</option>
           <option value="write">读写受控（含 tools:write）</option>
         </select>
-        <button id="apikey-create-btn" type="button" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">签发</button>
+        <button id="apikey-create-btn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">签发</button>
       </div>
       <div id="new-apikey-banner" class="hidden p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-mono break-all"></div>
       <div id="apikey-list" class="max-h-56 overflow-y-auto scroll-thin divide-y divide-slate-100 text-xs"></div>
@@ -511,18 +850,23 @@
   </div>
 
   <!-- ==================== 弹窗 3：生产强登录框（AUTH_MODE=required） ==================== -->
-  <div id="login-modal" role="dialog" aria-modal="true" aria-label="登录 BoardOps-Agent" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="login-modal" role="dialog" aria-modal="true" aria-label="登录 BoardOps-Agent" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-6 space-y-4">
-      <div class="text-center">
-        <div class="w-10 h-10 mx-auto rounded-xl bg-gradient-to-br from-blue-600 to-teal-500 flex items-center justify-center text-white font-bold text-sm mb-2">BO</div>
-        <h3 class="text-base font-bold text-slate-900">登录 BoardOps-Agent v5.0</h3>
-        <p class="text-xs text-slate-500 mt-0.5">当前集群已开启生产强鉴权（AUTH_MODE=required）</p>
+      <div class="text-center space-y-1.5">
+        <div class="w-10 h-10 mx-auto rounded-xl bg-slate-900 flex items-center justify-center text-white shadow-sm" aria-hidden="true">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+            <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+          </svg>
+        </div>
+        <h3 class="text-base font-semibold text-slate-900">登录 BoardOps-Agent v5.0</h3>
+        <p class="text-xs text-slate-500">私有化强鉴权模式（HttpOnly JWT）</p>
       </div>
       <form id="login-form" class="space-y-2.5 text-xs">
-        <input id="login-user" type="text" autocomplete="username" placeholder="用户名（如 admin / oncall_lead）" class="w-full px-3 py-2 rounded-lg border border-slate-200" />
-        <input id="login-pass" type="password" autocomplete="current-password" placeholder="密码" class="w-full px-3 py-2 rounded-lg border border-slate-200" />
+        <input id="login-user" type="text" autocomplete="username" placeholder="用户名（如 admin / oncall_lead）" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-slate-500" />
+        <input id="login-pass" type="password" autocomplete="current-password" placeholder="密码" class="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-slate-500" />
         <div id="login-err" class="text-rose-600 text-xs"></div>
-        <button type="submit" class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold">登录并签发 JWT</button>
+        <button type="submit" class="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold transition">登录并签发 JWT</button>
       </form>
     </div>
   </div>

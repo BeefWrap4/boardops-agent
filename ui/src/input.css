@@ -8,10 +8,11 @@
 
 html {
   height: 100%;
+  color-scheme: light;
 }
 
 body {
-  background: #F8FAFC;
+  background: #FFFFFF;
   color: #0F172A;
 }
 
@@ -21,9 +22,9 @@ body.overflow-hidden {
 
 .card {
   background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  border-radius: 0.875rem;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  border: 1px solid #E5E7EB;
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 .scroll-thin::-webkit-scrollbar {
@@ -32,10 +33,117 @@ body.overflow-hidden {
 }
 
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: #D1D5DB;
   border-radius: 9999px;
 }
 
+.scroll-thin::-webkit-scrollbar-thumb:hover {
+  background: #9CA3AF;
+}
+
+/* ==================== DSH (DeepSeek Harness) Centered Empty State vs Conversation ==================== */
+#view-chat[data-chat-empty="true"] {
+  justify-content: center;
+  padding-bottom: 9vh;
+}
+
+#view-chat[data-chat-empty="true"] #chat-scroll {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+#view-chat[data-chat-empty="true"] #chat-thread {
+  padding-top: 0;
+  padding-bottom: 0.75rem;
+}
+
+#view-chat[data-chat-empty="true"] #welcome-view {
+  padding-top: 0;
+  padding-bottom: 0.5rem;
+}
+
+#view-chat[data-chat-empty="true"] #composer-shell {
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top: none;
+}
+
+#view-chat[data-chat-empty="false"] #composer-context-strip,
+#view-chat[data-chat-empty="false"] #starter-grid {
+  display: none !important;
+}
+
+#view-chat[data-chat-empty="false"] #composer-shell {
+  border-top: 1px solid #F1F5F9;
+}
+
+/* DSH Elevated Floating Composer Card */
+.dsh-composer {
+  box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.dsh-composer:focus-within {
+  border-color: #94A3B8;
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.09), 0 0 0 1px rgba(15, 23, 42, 0.05);
+}
+
+/* DSH Pure-Black Pill Toggle Switch */
+.dsh-switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 9999px;
+  background-color: #D1D5DB;
+  cursor: pointer;
+  transition: background-color 0.18s ease;
+  flex-shrink: 0;
+}
+
+.dsh-switch-input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.24);
+  transition: transform 0.18s ease;
+}
+
+.dsh-switch-input:checked {
+  background-color: #0F172A;
+}
+
+.dsh-switch-input:checked::after {
+  transform: translateX(16px);
+}
+
+.dsh-switch-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dsh-switch-input:focus-visible {
+  outline: 2px solid #0F172A;
+  outline-offset: 2px;
+}
+
+/* DSH Active Sidebar Nav State */
+.sidebar-nav-item.is-active {
+  background-color: #E8EBEF;
+  color: #0F172A;
+  font-weight: 500;
+}
+
+.sidebar-nav-item.is-active svg {
+  color: #0F172A;
+}
+
+/* Markdown Typography */
 .prose-msg h1,
 .prose-msg h2,
 .prose-msg h3 {
@@ -59,7 +167,7 @@ body.overflow-hidden {
 
 .prose-msg p {
   margin: 0.35rem 0;
-  line-height: 1.65;
+  line-height: 1.68;
 }
 
 .prose-msg ul,
@@ -77,26 +185,26 @@ body.overflow-hidden {
 
 .prose-msg li {
   margin: 0.15rem 0;
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .prose-msg code {
   font-family: "JetBrains Mono", "Consolas", ui-monospace, monospace;
   font-size: 0.84em;
-  background: #F1F5F9;
+  background: #F3F4F6;
   padding: 0.1rem 0.35rem;
   border-radius: 0.3rem;
   color: #0F172A;
 }
 
 .prose-msg pre {
-  background: #0F172A;
-  color: #F8FAFC;
-  padding: 0.75rem 0.9rem;
-  border-radius: 0.65rem;
+  background: #111827;
+  color: #F9FAFB;
+  padding: 0.8rem 0.95rem;
+  border-radius: 0.75rem;
   overflow-x: auto;
   font-size: 0.8rem;
-  margin: 0.5rem 0;
+  margin: 0.55rem 0;
 }
 
 .prose-msg pre code {
@@ -108,24 +216,24 @@ body.overflow-hidden {
 .prose-msg table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.5rem 0;
+  margin: 0.55rem 0;
   font-size: 0.82rem;
 }
 
 .prose-msg th,
 .prose-msg td {
-  border: 1px solid #E2E8F0;
-  padding: 0.4rem 0.55rem;
+  border: 1px solid #E5E7EB;
+  padding: 0.45rem 0.6rem;
   text-align: left;
 }
 
 .prose-msg th {
-  background: #F8FAFC;
+  background: #F9FAFB;
   font-weight: 600;
 }
 
 .prose-msg blockquote {
-  border-left: 3px solid #2563EB;
+  border-left: 3px solid #0F172A;
   padding-left: 0.75rem;
   color: #475569;
   margin: 0.45rem 0;
@@ -143,16 +251,16 @@ details > summary::-webkit-details-marker {
 dialog:modal {
   margin: auto;
   padding: 0;
-  border: 1px solid #E2E8F0;
+  border: 1px solid #E5E7EB;
   border-radius: 1rem;
-  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18);
   max-width: min(92vw, 28rem);
   width: 100%;
   overscroll-behavior: contain;
 }
 
 dialog::backdrop {
-  background: rgba(15, 23, 42, 0.42);
+  background: rgba(15, 23, 42, 0.38);
   backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -175,7 +283,7 @@ dialog::backdrop {
   }
 }
 
-/* Modern Web Guidance: accessible animated details disclosure for Antigravity step timeline */
+/* Accessible animated details disclosure for step timeline */
 details.turn-steps > summary {
   display: flex;
   align-items: center;
@@ -235,7 +343,7 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
   top: 0.45rem;
   bottom: 0.45rem;
   width: 1px;
-  background: #E2E8F0;
+  background: #E5E7EB;
 }
 
 .step-timeline-row {
@@ -253,8 +361,8 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
 }
 
 .cmd-item.is-active {
-  background-color: #EFF6FF;
-  color: #1D4ED8;
+  background-color: #F1F5F9;
+  color: #0F172A;
 }
 
 .drawer-resize-handle {
@@ -264,20 +372,23 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
 
 .drawer-resize-handle:hover,
 .drawer-resize-handle.is-dragging {
-  background-color: rgba(37, 99, 235, 0.28);
+  background-color: rgba(15, 23, 42, 0.22);
 }
 
-/* Desktop collapsible left sidebar */
-@media (min-width: 1024px) {
+/* Desktop collapsible left sidebar + auto-reveal expand button */
+@media (min-width: 768px) {
   #left-sidebar.sidebar-collapsed {
     display: none !important;
+  }
+  #left-sidebar.sidebar-collapsed + div #canvas-expand-sidebar-btn {
+    display: inline-flex;
   }
 }
 
 .ui-popover[popover] {
   margin: 0;
   padding: 0;
-  border: 1px solid #E2E8F0;
+  border: 1px solid #E5E7EB;
   border-radius: 0.875rem;
   background: #FFFFFF;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
@@ -300,35 +411,38 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
 @supports (position-area: block-end) {
   #user-menu-popover {
     position-anchor: --user-menu-anchor;
-    position-area: block-end span-inline-start;
-    margin-top: 0.375rem;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-bottom: 0.5rem;
   }
 
   #attach-menu-popover {
     position-anchor: --attach-menu-anchor;
     position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
     margin-bottom: 0.5rem;
   }
 
   #tools-menu-popover {
     position-anchor: --tools-menu-anchor;
     position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
     margin-bottom: 0.5rem;
   }
 }
 
 [role="tab"][aria-selected="true"] {
-  color: #1D4ED8;
-  border-bottom-color: #2563EB;
+  color: #0F172A;
+  border-bottom-color: #0F172A;
   font-weight: 600;
 }
 
 .composer-dragover {
-  border-color: #2563EB !important;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18) !important;
-  background-color: #EFF6FF !important;
+  border-color: #0F172A !important;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.1) !important;
+  background-color: #F9FAFB !important;
 }
 
 .slash-menu-btn.is-active {
-  background-color: #EFF6FF;
+  background-color: #F1F5F9;
 }
