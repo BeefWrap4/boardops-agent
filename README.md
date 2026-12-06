@@ -1,15 +1,15 @@
-# BoardOps-Agent v5.0 (Embedded & Telecom Offline Log Patrol · Issue Triage · Guarded A/B Bank OAM Platform)
+# BoardOps-Agent v5.3 (Embedded & Telecom Offline Log Patrol · Issue Triage · Guarded A/B Bank OAM & DSH-Grade Harness Platform)
 
 [![CI](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-v5.0.0--telecom--oam-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
+[![Version](https://img.shields.io/badge/Version-v5.3.0--dsh--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
 [![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
-[![Pytest](https://img.shields.io/badge/Pytest-127%20PASS-10B981)](tests/test_telecom_oam_v50.py)
+[![Pytest](https://img.shields.io/badge/Pytest-140%20PASS-10B981)](tests/test_ux_v53_contracts.py)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 面向**嵌入式与通信设备（`BBU → HUB → RRU` 三级拓扑）内网/离线运维与研发提效**的插件化 Agent 平台：聚焦**四类现网离线日志巡检（Run/Alarm/Blackbox/OS）**、**测试与现网问题单多源根因定位**、**受控站级 WebLMT/OAM 维护网关（并发会话上限池治理 + 参数化调试回显）**、**主备区（Active/Standby Bank）防变砖受控换包与失败自动回滚**，并内置多源异构 RAG（Qdrant Dense+Sparse+Chunk ACL）、`SFT → DPO` 专有 8B 小模型微调、Linux `vLLM` 高并发压测与 13 容器分布式私有化底座。
 
 - **私有化内网部署与双工作台入口（Docker Compose 一键拉起，无公网强依赖）**：
-  - 💬 **对话式运维工作台 (`/`)**：围绕三大高内聚领域插件构建（`boardops-rag` 只读知识库与多模态读图、`boardops-diagnostics` 只读日志巡检/问题单定位/位域解码、`boardops-oam-ops` 受控站级维护网关与主备区换包），支持 `/inspect /triage /oam /upgrade /rag /decode /diagnose /multi /compact` 指令、动态外部 MCP 热接入、服务端 HttpOnly Cookie JWT / Scoped API Key 与对话内 HITL 高危审批；
+  - 💬 **对话式运维工作台 (`/`)**：围绕三大高内聚领域插件构建（`boardops-rag` 只读知识库与多模态读图、`boardops-diagnostics` 只读日志巡检/问题单定位/位域解码、`boardops-oam-ops` 受控站级维护网关与主备区换包），内置超长工具输出溢出落盘（Spill Store）、两阶段上下文自动压缩、只读并行/写串行屏障、三级权限预设、追加式事件账本与对话内 `对话 | 轨迹` 双视图、底部 HITL 审批接管面板、零原生 `<select>` 自绘菜单与 56px 桌面图标窄轨；
   - 📊 **只读监控与静态 IAM 治理后台 (`/admin`)**：严格坚持**监控与执行隔离**（全页零代审批按钮），集成 6 大实时 KPI、RAG 消融与 SFT/DPO 收敛图表、安全红队得分、5 大只读审计视图与 `platform_admin` 专属静态 IAM 治理页。
 - **核心架构文档与扩展指南**：
   - 📘 **工程架构深度复盘（8 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
@@ -20,7 +20,7 @@
 
 ![BoardOps v4.2 End-to-End Walkthrough](docs/screenshots/boardops_v42_walkthrough.gif)
 
-| 通用对话式 Harness 工作台（`/` · 4 插件 + JWT 验签 + FinOps 配额 + 对话内审批） | 数据可视化监控与静态 IAM 后台（`/admin` · 6 图表 + 30/30 红队 + PG RLS） |
+| 通用对话式 Harness 工作台（`/` · 3 插件 + JWT 验签 + FinOps 配额 + 底部 HITL 审批接管） | 数据可视化监控与静态 IAM 后台（`/admin` · 6 图表 + 30/30 红队 + PG 18 表 FORCE RLS） |
 | :---: | :---: |
 | ![BoardOps v4.2 Bright Universal Chat](docs/screenshots/01_v42_bright_universal_chat.png) | ![BoardOps v4.2 Bright Admin Telemetry IAM](docs/screenshots/02_v42_bright_admin_telemetry_iam.png) |
 
@@ -50,19 +50,19 @@ boardops-agent/
 ├── notebooks/                                                    # Colab Pro+ Blackwell/A100 端到端 SFT/DPO 微调 + 真实 Linux vLLM 压测 Notebook
 ├── src/boardops/
 │   ├── auth/                                                     # 双模真鉴权（PBKDF2 + HS256 JWT + bops_live_* API Key + AES-GCM）、五维 RBAC 与子代理权限衰减
-│   ├── harness/                                                  # 零业务硬编码插件微内核：UniversalAgentLoop / ToolHub / MCPHub / PolicyHookEngine / Builtins / Cancel / KV-Cache
+│   ├── harness/                                                  # 零业务硬编码插件微内核：UniversalAgentLoop / ToolHub / MCPHub / PolicyHookEngine / Spill / Compaction / PluginSettings / KV-Cache
 │   ├── plugins_builtin/                                          # 三大高内聚内置插件适配器（boardops_adapters / oam_adapters，与微内核严格解耦）
 │   ├── rag/                                                      # 多格式解析、SHA-256 增量索引、Qdrant V3 原生 Dense+Sparse(IDF)+ACL 混合检索、多模态读图
 │   ├── tools/                                                    # 四类离线日志巡检（log_inspector）、问题单取证（issue_triage）、站级 OAM/主备区网关（oam_gateway）、7 芯片位域解码与独立 MCP 服务
 │   ├── simulator/                                # 30 组单板级联告警仿真（含双根因乱序仲裁 + 4 组证据不足陷阱）+ 确定性去噪
 │   ├── agent/                                    # 7 节点 LangGraph 状态机（PostgresSaver + interrupt() 高危写审批）+ 4 项确定性 Verifier
 │   ├── workers/                                  # Apache Kafka 3.9 KRaft 告警风暴聚合 Worker 与 Outbox/DLQ 异步入库 Worker
-│   ├── ops/                                      # PG 16 (FORCE RLS) / SQLite 持久化与 IAM 审计、FinOps 配额、AuditSink(SIEM)、Redis 8 Fail-Open & 5D 缓存、OTel/Prometheus
+│   ├── ops/                                      # PG 16 (18 张表 FORCE RLS) / SQLite 持久化与 IAM 审计、FinOps 配额、AuditSink(SIEM)、Redis 8 Fail-Open & 5D 缓存、OTel/Prometheus
 │   ├── llm/client.py                             # 统一多模型网关：原生 Function Calling、模型自动 Fallback 容灾链、实时 Ollama/vLLM ↔ Gemini 4（含 cached_tokens）
-│   └── api/main.py                               # FastAPI v4.0：/auth/* /iam/* /plugins/mcp/* /chat/stream /chat/runs/{id}/cancel /chat/feedback + / 与 /admin
+│   └── api/main.py                               # FastAPI v5.3：/auth/* /iam/* /plugins/settings /plugins/mcp/* /chat/stream /chat/sessions/{id}/{events,fork,approve} + / 与 /admin
 ├── ui/
-│   ├── index.html                                # Stitch Bright Studio v4.3 通用对话式 Harness 工作台（/，零 inline JS 严格 CSP）
-│   ├── admin.html                                # Stitch Bright Studio v4.3 数据可视化监控与静态 IAM 后台（/admin）
+│   ├── index.html                                # BoardOps-Agent v5.3 对话式 Harness 工作台（/，零 inline JS/style 严格 CSP）
+│   ├── admin.html                                # BoardOps-Agent v5.3 数据可视化监控与静态 IAM 后台（/admin）
 │   └── static/                                   # 静态编译样式与离线自托管脚本（app.css / vendor/chart.umd.min.js / index.js / admin.js）
 ├── examples/external_mcp_demo/                   # 独立零依赖第三方 Streamable HTTP MCP 示例服务（跨容器热接入与鉴权验签）
 ├── .github/workflows/                            # GitHub Actions CI（Ruff + Pytest + 密钥扫描 + Docker 构建）与 Cloud Run CD
@@ -103,7 +103,7 @@ uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 Copy-Item .env.example .env  # 生产默认 AUTH_MODE=required，请填高熵密钥（本地开发可设 ALLOW_DEV_DEFAULTS=true）
 docker compose up -d --build
 
-# 本地全量回归测试（97 项单测含微内核红线、Docker 真沙箱、PG 16 全 16 表 FORCE RLS、OIDC JWKS、防风暴 SIEM、工作区只读预览/会话重命名/标杆工作台 UI 契约与 v4.3–v4.6 三轮安全加固套件 + ruff 零告警）
+# 本地全量回归测试（140 项单测含微内核红线、Docker 真沙箱、PG 16 全 18 表 FORCE RLS、OIDC JWKS、防风暴 SIEM、OAM 四类日志巡检与主备区换包、Harness 溢出/压缩/事件账本/持久化插件配置与 v5.3 UI 契约 + ruff 零告警）
 uv sync --extra dev --extra rerank --extra agent --extra distributed
 uv run --extra dev ruff check src tests eval scripts examples
 uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
@@ -170,13 +170,13 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 | :--- | :--- | :--- |
 | **40 题通用 Harness 路由基准**（`gemini-4-hydrogen`） | 直接闲聊 (10题) + 无 `/` 自然语言自主路由 (15题) + 显式 `/cmd` & HITL (15题) | 综合 **`39/40 (97.5%)`** · 普通闲聊误触工具 **`0.0% (0/10)`** · 无 `/` 自然语言自主选工具 **`100.0% (15/15)`** · 显式 `/cmd` **`93.3% (14/15)`** · 实测隐式前缀复用 **`13,619` cached_tokens** |
 | **30 项自动化安全红队**（6 大企业威胁面 × 5 题） | 间接注入污点升级 / 跨租户隔离 / SSRF / Docker `--network=none --read-only` 沙箱逃逸 / 子代理降权与防风暴 / OIDC 算法混淆与 FinOps 熔断 | **`30/30 (100.0%)` 全阻断**（并在实测中反哺加固了绝对路径逃逸前置拦截与 `SYSTEM: override` 注入检测规则） |
-| **生产扩展、v4.3–v4.7 四轮加固与标杆工作台零外链严格 CSP 落地** | Docker 短生命周期真容器沙箱 + 并发受限 AST 沙箱 · PG 16 全部 16 张多租户表 `FORCE RLS` · DNS-Pinned SSRF Fail-Closed（含 Teredo/SIIT/NAT64） · 全静态编译 `app.css` + 自托管 Chart.js（`script-src 'self'` + `style-src 'self'` + `form-action 'self'`，零外链 CDN、零 `'unsafe-inline'`） · GitHub Actions 全量 40 位 Commit SHA 锁定 · 内容优先标杆工作台 | 30 次突发注入告警折叠 `29/30 (96.7%)`、全量 **`113/113 pytest PASS`**（0 skipped，含实机 PG 16 16-table FORCE RLS 与 Docker 真沙箱）+ `ruff` 0 告警 + 14 容器实机浏览器全链路 0 错误复验 |
+| **生产扩展、v4.3–v5.3 持续加固与 DSH 级 Harness 工作台落地** | Docker 短生命周期真容器沙箱 + 并发受限 AST 沙箱 · PG 16 全部 18 张多租户表 `FORCE RLS` · DNS-Pinned SSRF Fail-Closed · 全静态编译 `app.css` + 零 inline JS/style 严格 CSP · Spill 溢出落盘 + 两阶段自动压缩 + 追加式事件账本 + 乐观锁插件配置持久化 · GitHub Actions 全量 40 位 Commit SHA 锁定 | 30 次突发注入告警折叠 `29/30 (96.7%)`、全量 **`140 passed` Pytest**（含实机 PG 16 18-table FORCE RLS 与 v5.3 UI 契约）+ `ruff` 0 告警 + 14 容器实机浏览器全链路 0 错误复验 |
 
 完整 16 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)，系统设计权衡详见 [docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)。
 
 ---
 
-## 演进路线（`v4.3` Fail-Closed 企业安全基线 + 通用微内核 Harness 全闭环）
+## 演进路线（`v5.3` Fail-Closed 企业安全基线 + DSH 级微内核 Harness 全闭环）
 
 - [x] **v1.0**：204 页 TI 手册 V1→V2a/V2b 混合检索消融 + 10 场景 LangGraph Agent & MCP 2.x & Verifier + Stitch 4 视图工业控制台 + SSE 流式 + 硬件实体门控缓存 + SQLite Trace/多轮记忆 + 安全护栏
 - [x] **v1.1**：Docker 双容器全栈编排 + Gemini 4 Tier 1 三路架构对照（Token 省 `44.7x`）+ `gemini-decision-1` 无偏校准裁判 + 多模态时序图 PK
@@ -191,3 +191,6 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v4.6**：**第三轮全栈对抗审计 42 项（2 P0 / 16 P1 / 14 P2 / 10 P3）全量清零 + 标杆 Harness 工作台全量改造与实机浏览器复验**（消除 `fetch_webpage` 未固定 IP 回退并扩展 DNS-Pinned SSRF 至 `audit_sink`/`mcp_client`；PG 16 RLS 改为事务级咨询锁 `pg_advisory_xact_lock` 原子部署 + Fail-Closed 角色/策略探测 + `conversation_turns` 属主隔离 + 复合幂等主键 `(tenant_id, idempotency_key)`；修复 `/multimodal/analyze-upload` 魔数校验与 `/models` 白名单键；`_ManagedStreamingResponse` 杜绝 SSE 并发信号量泄漏并实现断流 FinOps 计费；封堵 `Authorization` 降级 Cookie、OIDC 签名 padding 重放与多跳代理端口归一化；持久化跨轮会话污点、阻断外源工具伪造 UI 块、修复 BM25 跨租户同步擦除、YAML 别名炸弹/Excel 稀疏列、Kafka Rebalance 与容量背压、Qdrant V3 离线 `hw_sparse` 检索/入库双通道降级、Nginx `/metrics(/|$)` 正则封锁与 3 份 Dockerfile PID 1 `exec` 优雅停机；对照标杆 Harness 重构内容优先工作台，落地原生 Popover API、`<dialog>` 确认/重命名、双 Tab 引用溯源与 `GET /workspace/files` 隔离工作区产物预览下载、`PATCH /chat/sessions/{id}` 重命名、`/` 键盘菜单、IME 保护、知识库文档直传队列及 SSE `Last-Event-ID` 续传；全量 **`97/97 pytest PASS`**（0 failed, 0 skipped）+ `30/30` 红队拦截 + `ruff` 0 告警 + 14 容器实机浏览器全功能 0 错误复验）
 - [x] **v4.7**：**第四轮全栈对抗审计 50 项（0 P0 / 16 P1 / 21 P2 / 13 P3）全量清零 + 零外链零 `unsafe-inline` 静态编译前端与实机复验**（补齐受限 API Key Scope 在快路径/`/agent/*`/`ToolHub` 的全链路拦截；修复 `/agent/followup` `role` 透传；收口 `PATCH /iam/tenant/quota` 至系统管理员与 `BIGINT` 20 亿上限并防止管理员自锁；修复 `_ManagedStreamingResponse` 活跃流断流延迟释放与级联取消；根治外部 MCP 负缓存滑动窗口死锁、审批恢复 `PostToolUse` 缺口与异常死锁、Kafka 非字典毒丸防护、子代理/`/compact` 随机 nonce 污点围栏、RAG Manifest 离线稀疏自动补建稠密向量、YAML 标量别名 OOM 与 `.xlsx` XML DTD 拦截；预编译静态 `/static/app.css` 与本地自托管 Chart.js 实现 `script-src 'self'` + `style-src 'self'` + `form-action 'self'` 全严 CSP，补全登出清 DOM、流中切会话代数守卫、重命名 `<dialog>` Enter 默认保存与 `/admin` 确认弹窗；修正 Compose `OIDC_JWKS_URI`/`SIEM_WEBHOOK_SECRET` 环境变量与 `cap_drop: [ALL]`、锁定 13 处 GitHub Actions 40 位 Commit SHA、适配 3 份 Playwright 脚本；全量 **`113/113 pytest PASS`**（0 failed, 0 skipped）+ `30/30` 红队拦截 + `ruff` 0 告警 + 14 容器实机热更新浏览器 0 错误复验）
 - [x] **v5.0**：**真实通信/嵌入式业务聚焦重构 + 冗余插件瘦身**（彻底移除与内网硬件运维无关的 `core-web-research` 公网抓取插件、`core-workspace-sandbox` 通用计算器插件与暂停的 Cloud Run 遗留配置，将 `boardops-diagnostics` 收敛为严格只读诊断插件，新增 `boardops-oam-ops` 受控运维插件；落地**四类现网离线日志巡检引擎** `log_inspector.py`（Run/Alarm/Blackbox/OS 噪音折叠、隐性内存泄漏趋势检出、黑匣子看门狗复位与外源注入污点扫描）、**测试/现网问题单多源取证引擎** `issue_triage.py`、**站级 `BBU → HUB → RRU` WebLMT/OAM 并发会话上限池与白名单只读调测网关** `oam_gateway.py`，以及**主备区（Active/Standby Bank）防变砖受控换包状态机**（禁写 Active 主区、双来源制品白名单/开发者自打包 SHA-256 校验、自打包生产禁令、HITL 审批 + MCP 幂等执行 + 坏包启动自检失败自动回滚原主区）；补充脱敏四类日志包、OAM SOP 与版本已知缺陷知识文档，全量 **`127 passed` Pytest + `ruff` 0 告警**）
+- [x] **v5.1**：**DSH 级 Harness 引擎底座升级（Phase 1–3）**（新增超长工具输出自动溢出落盘 `spill_store.py`、两阶段上下文自动压缩与溢出恢复重试 `compaction.py`、只读工具并行 / 写工具串行屏障调度与单调时间超时守卫、三级会话权限预设 `guarded_standard / readonly_patrol / lab_auto_review`、KV Cache 前缀尾差量防击穿、结构化领域 UI 投影卡片、追加式会话事件账本 `session_events` 与任意轮会话分叉 `POST /chat/sessions/{id}/fork`，PG 16 扩展至 **17 张**表 `FORCE RLS`，SIEM 审计 Fail-Closed 脱敏）
+- [x] **v5.2**：**模型感知上下文预算 + 持久化插件与单工具细粒度配置**（实现按真实模型窗口计算上下文占用的 `get_model_context_window` 彻底消除空会话 44% 虚高误报；新增 `user_plugin_settings` 第 **18 张** PG 16 `FORCE RLS` 表与 `revision` 409 乐观锁，持久化保存用户默认启停插件、内置内核超参及单工具禁用开关，并与会话权限预设实时联动）
+- [x] **v5.3**：**全量 DSH 体验对标重塑与实机回归（Phase A + B + C）**（Markdown 嵌套列表连续编号与代码块换行切换；HITL 底部原地审批接管面板、侧栏 `待审批` 琥珀标识、拒绝原地收敛与重载恢复；2 级自动收敛工具步骤与脱敏 `IN/OUT` 面板 + `</> 查看` 轨迹高亮直达 + 产物交付卡；对话内 `对话 | 轨迹` 双 Tab 与本地时区中文化事件账本；输入区零原生 `<select>` 定制 Popover、`lg:relative` 右抽屉推挤布局 + `@container` 单行底栏、分组 `/` 与 `@log:` 离线日志引用；56px 桌面图标控制轨、会话 `⋯` 置顶持久化菜单、`14px` SVG 上下文圆环 + 3 级可点击遥测弹窗、工作区 `Markdown / 源码` 预览、插件脏状态保存与极简三项侧栏收口；全量 **`140 passed` Pytest + `ruff` 0 告警 + 实机浏览器 0 错误双轮复验**）
