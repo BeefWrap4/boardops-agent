@@ -548,12 +548,12 @@ def test_v51_dsh_frontend_contracts() -> None:
 
     assert 'id="permission-preset-picker"' in idx_html
     assert 'id="fork-session-btn"' in idx_html
-    assert 'id="insights-ledger-list"' in idx_html
+    assert 'id="session-trajectory-list"' in idx_html
     assert "backdrop-blur" not in idx_html
     assert "backdrop-filter: blur" not in in_css
     assert "ui-monospace, monospace" not in tw_cfg
     assert "ui-monospace, monospace" not in in_css
     assert "function renderDomainCard" in idx_js
     assert "function forkCurrentSession" in idx_js
-    assert "function refreshSessionEventLedger" in idx_js
+    assert "function refreshSessionTrajectory" in idx_js
     assert "permission_preset:" in idx_js

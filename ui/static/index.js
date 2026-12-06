@@ -1066,7 +1066,7 @@ function updateSessionContextBar({ focusLabel = '', awaitingApproval = false } =
   const pill = document.getElementById('session-live-pill');
   const welcomeHidden = document.getElementById('welcome-view')?.classList.contains('hidden');
   if (!bar) return;
-  // 非对话全屏视图（插件 / 站级态势 / 上下文洞察）自动隐藏对话上下文标题栏，杜绝上下文串台
+  // 非对话全屏视图（插件 / 站级态势）自动隐藏对话上下文标题栏，杜绝上下文串台
   const shouldShow = STATE.activeMainView === 'chat' && Boolean(STATE.sessionId || STATE.streaming || welcomeHidden);
   bar.hidden = !shouldShow;
   if (!shouldShow) return;
@@ -1475,8 +1475,6 @@ function applyAuthState(data) {
   const p = STATE.principal;
   const role = p?.role || 'guest';
   document.getElementById('insp-role-badge').textContent = role;
-  const insRole = document.getElementById('insights-role-badge');
-  if (insRole) insRole.textContent = role;
 
   const userBtn = document.getElementById('user-menu-btn');
   if (userBtn) {
@@ -1534,12 +1532,6 @@ function updateQuotaInspector(q) {
   document.getElementById('quota-bar').style.width = widthStr;
   document.getElementById('quota-used-text').textContent = usedStr;
   document.getElementById('quota-limit-text').textContent = limStr;
-  const insBar = document.getElementById('insights-quota-bar');
-  if (insBar) insBar.style.width = widthStr;
-  const insUsed = document.getElementById('insights-quota-used');
-  if (insUsed) insUsed.textContent = usedStr;
-  const insLim = document.getElementById('insights-quota-limit');
-  if (insLim) insLim.textContent = limStr;
 }
 
 async function onIdentitySwitch(username) {
@@ -1662,12 +1654,8 @@ async function bootstrapAfterAuth() {
 
   const instId = healthRes.instance_id || 'api-local';
   document.getElementById('insp-instance-pill').textContent = instId;
-  const insInst = document.getElementById('insights-instance-pill');
-  if (insInst) insInst.textContent = instId;
   const kbStr = 'v' + (healthRes.kb_version || 1);
   document.getElementById('kv-kbv').textContent = kbStr;
-  const insKbv = document.getElementById('insights-kv-kbv');
-  if (insKbv) insKbv.textContent = kbStr;
   const sbKb = document.getElementById('sidebar-kb-badge');
   if (sbKb) sbKb.textContent = `KB ${kbStr}`;
   const modeDesc = healthRes.demo_mode
@@ -1722,7 +1710,7 @@ function syncChatEmptyLayout() {
 }
 
 function switchMainView(viewName = 'chat') {
-  const allowed = new Set(['chat', 'plugins', 'site-ops', 'insights']);
+  const allowed = new Set(['chat', 'plugins', 'site-ops']);
   const next = allowed.has(viewName) ? viewName : 'chat';
   STATE.activeMainView = next;
   for (const v of allowed) {
@@ -1746,9 +1734,6 @@ function switchMainView(viewName = 'chat') {
     if (pCache && uCache) pCache.checked = uCache.checked;
   } else if (next === 'site-ops') {
     refreshSiteOpsData();
-  } else if (next === 'insights') {
-    renderInspectorConstraints();
-    refreshSessionEventLedger();
   } else {
     syncChatEmptyLayout();
   }
@@ -2458,12 +2443,10 @@ function renderDynamicStartersAndSlash() {
 
 function renderInspectorConstraints() {
   const box = document.getElementById('insp-constraints');
-  const insBox = document.getElementById('insights-constraints');
   const active = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
   if (!active.length) {
     const emptyHtml = '<div class="text-slate-500">当前仅运行微内核内置原语（纯净通用模式）</div>';
     if (box) box.innerHTML = emptyHtml;
-    if (insBox) insBox.innerHTML = emptyHtml;
     return;
   }
   const items = [];
@@ -2477,7 +2460,6 @@ function renderInspectorConstraints() {
   }
   const html = items.join('');
   if (box) box.innerHTML = html;
-  if (insBox) insBox.innerHTML = html;
 }
 
 function getSessionTimeBucket(sess) {
@@ -2860,23 +2842,14 @@ function resetContextTelemetryUI() {
   setTxt('ctx-pop-l2', '~0');
   setTxt('ctx-pop-kv', '0%');
   setTxt('ctx-pct', '0%');
-  setTxt('insights-ctx-pct', '0%');
-  setTxt('sidebar-ctx-badge', '0%');
   setW('bar-layer0', '0%');
   setW('bar-layer1', '0%');
   setW('bar-layer2', '0%');
-  setW('insights-bar-l0', '0%');
-  setW('insights-bar-l1', '0%');
-  setW('insights-bar-l2', '0%');
   setTxt('ctx-l0', '0');
   setTxt('ctx-l1', '0');
   setTxt('ctx-l2', '0');
-  setTxt('insights-ctx-l0', '0');
-  setTxt('insights-ctx-l1', '0');
-  setTxt('insights-ctx-l2', '0');
   setTxt('ctx-tokens', '~0');
-  setTxt('insights-ctx-tokens', '~0');
-  setTxt('insights-rtctx-status', '新会话待初始化');
+  setTxt('insp-rtctx-status', '新会话待初始化');
 }
 
 function updateContextInspector(tel, { hasMessages = true } = {}) {
@@ -2899,8 +2872,6 @@ function updateContextInspector(tel, { hasMessages = true } = {}) {
   const setW = (id, w) => { const el = document.getElementById(id); if (el) el.style.width = w; };
 
   setTxt('ctx-pct', `${pct}%`);
-  setTxt('insights-ctx-pct', `${pct}%`);
-  setTxt('sidebar-ctx-badge', pillLabel);
   const compactBtn = document.getElementById('compact-composer-btn');
   if (compactBtn) {
     compactBtn.hidden = !hasMessages;
@@ -2940,36 +2911,25 @@ function updateContextInspector(tel, { hasMessages = true } = {}) {
   setTxt('ctx-l1', l1);
   setTxt('ctx-l2', l2);
   setTxt('ctx-tokens', `~${estTok}`);
-  setW('insights-bar-l0', w0);
-  setW('insights-bar-l1', w1);
-  setW('insights-bar-l2', w2);
-  setTxt('insights-ctx-l0', l0);
-  setTxt('insights-ctx-l1', l1);
-  setTxt('insights-ctx-l2', l2);
-  setTxt('insights-ctx-tokens', `~${estTok}`);
 
   const kv = tel.kv_cache || {};
   const pHash = tel.stable_prefix_hash || kv.stable_prefix_hash;
   if (pHash) {
     setTxt('kv-hash', pHash);
-    setTxt('insights-kv-hash', pHash);
   }
   const hitRatio = kv.hit_ratio_pct || 0;
   const kvStr = `${kv.cached_tokens || 0} (${hitRatio}%)`;
   setTxt('kv-cached', kvStr);
-  setTxt('insights-kv-cached', kvStr);
   setTxt('ctx-pop-kv', `${hitRatio}%`);
 
   const skBox = document.getElementById('insp-skills');
-  const insSkBox = document.getElementById('insights-skills');
   const sks = tel.loaded_skills || [];
   const skHtml = sks.length
     ? sks.map(s => `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
     : '<span>模型按需通过 load_skill 读取</span>';
   if (skBox) skBox.innerHTML = skHtml;
-  if (insSkBox) insSkBox.innerHTML = skHtml;
 
-  const rtEl = document.getElementById('insights-rtctx-status');
+  const rtEl = document.getElementById('insp-rtctx-status');
   if (rtEl) {
     const rt = tel.runtime_context || {};
     const autoCnt = Number(tel.auto_compaction_count || 0);
@@ -3089,23 +3049,6 @@ function renderHumanEventLedger(events, container, { highlightCallId = '', chron
     const hitEl = container.querySelector('.ledger-row-highlight');
     hitEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
-}
-
-async function refreshSessionEventLedger() {
-  const box = document.getElementById('insights-ledger-list');
-  if (!box) return;
-  if (!STATE.sessionId) {
-    box.innerHTML = '<div class="text-slate-400">当前未选中持久化会话，发起对话后可检视完整事件账本。</div>';
-    return;
-  }
-  const resp = await apiFetch(`/chat/sessions/${encodeURIComponent(STATE.sessionId)}/events?limit=100`).catch(() => null);
-  if (!resp || !resp.ok) {
-    box.innerHTML = '<div class="text-slate-400">暂无法加载当前会话事件账本。</div>';
-    return;
-  }
-  const data = await safeJson(resp, { events: [] });
-  const evs = Array.isArray(data.events) ? data.events : [];
-  renderHumanEventLedger(evs, box, { chronological: false });
 }
 
 async function refreshSessionTrajectory(highlightCallId = '') {
@@ -4890,11 +4833,20 @@ function buildCommandPaletteItems(query) {
     {
       group: '视图导航',
       icon: '◫',
-      title: '打开上下文洞察视图',
-      subtitle: '查看 L0/L1/L2 预算、KV Cache 前缀与 FinOps 配额',
-      shortcut: 'Insights',
-      keywords: 'context insights kv cache quota 上下文 洞察',
-      run: () => switchMainView('insights'),
+      title: '展开右侧运行遥测抽屉',
+      subtitle: '查看 L0/L1/L2 预算、KV Cache 前缀、FinOps 配额与生效约束',
+      shortcut: 'Telemetry',
+      keywords: 'context telemetry kv cache quota 运行 遥测 预算',
+      run: () => setInspectorOpen(true, 'telemetry'),
+    },
+    {
+      group: '视图导航',
+      icon: '≡',
+      title: '查看当前会话执行轨迹',
+      subtitle: '按本地时间检视工具调用、审批决策与运行态快照账本',
+      shortcut: '轨迹',
+      keywords: 'trajectory ledger events 轨迹 账本',
+      run: () => openSessionTrajectory(),
     },
     {
       group: '快捷操作',
@@ -5147,7 +5099,8 @@ document.getElementById('rail-expand-btn')?.addEventListener('click', () => togg
 document.getElementById('rail-new-session-btn')?.addEventListener('click', startNewSession);
 document.getElementById('rail-plugins-btn')?.addEventListener('click', () => switchMainView('plugins'));
 document.getElementById('rail-site-ops-btn')?.addEventListener('click', () => switchMainView('site-ops'));
-document.getElementById('rail-insights-btn')?.addEventListener('click', () => switchMainView('insights'));
+document.getElementById('drawer-open-trajectory-btn')?.addEventListener('click', () => openSessionTrajectory());
+document.getElementById('drawer-compact-btn')?.addEventListener('click', runCompact);
 document.getElementById('rail-search-btn')?.addEventListener('click', () => {
   toggleLeftSidebar(true);
   const wrap = document.getElementById('session-search-wrap');
@@ -5248,8 +5201,6 @@ document.getElementById('sidebar-open-tools-btn')?.addEventListener('click', () 
 document.getElementById('canvas-expand-sidebar-btn')?.addEventListener('click', () => toggleLeftSidebar(true));
 document.getElementById('nav-view-plugins')?.addEventListener('click', () => switchMainView('plugins'));
 document.getElementById('nav-view-site-ops')?.addEventListener('click', () => switchMainView('site-ops'));
-document.getElementById('nav-view-insights')?.addEventListener('click', () => switchMainView('insights'));
-document.getElementById('insights-ledger-refresh-btn')?.addEventListener('click', refreshSessionEventLedger);
 document.getElementById('toggle-session-search-btn')?.addEventListener('click', () => {
   const wrap = document.getElementById('session-search-wrap');
   if (!wrap) return;
@@ -5337,7 +5288,6 @@ document.getElementById('view-site-ops')?.addEventListener('click', e => {
   const btn = e.target.closest('.site-ops-run-btn');
   if (btn && btn.dataset.sitePrompt) sendStarter(btn.dataset.sitePrompt);
 });
-document.getElementById('insights-compact-btn')?.addEventListener('click', runCompact);
 document.getElementById('new-session-btn')?.addEventListener('click', startNewSession);
 document.getElementById('session-search-input')?.addEventListener('input', e => {
   STATE.sessionFilter = e.target.value || '';

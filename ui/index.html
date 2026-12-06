@@ -32,9 +32,6 @@
         <button id="rail-site-ops-btn" type="button" class="w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="站级态势" aria-label="站级态势">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="6" rx="1.5" /><rect x="2" y="15" width="20" height="6" rx="1.5" /><path d="M6 6h.01M6 18h.01M12 9v6" /></svg>
         </button>
-        <button id="rail-insights-btn" type="button" class="w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="上下文洞察" aria-label="上下文洞察">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M8 15v-3M12 15V9M16 15v-5" /></svg>
-        </button>
         <button id="rail-search-btn" type="button" class="w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="搜索历史会话" aria-label="搜索历史会话">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
         </button>
@@ -77,7 +74,7 @@
       </button>
     </div>
 
-    <!-- 4 大核心导航项（切换主画布全屏视图，取代拥挤顶栏） -->
+    <!-- 3 大核心导航项（DSH 极简主侧栏：插件 · 站级态势 · 监控与 IAM） -->
     <nav class="px-2.5 pb-3 space-y-0.5 shrink-0 text-[13px]" aria-label="主视图切换">
       <button id="nav-view-plugins" type="button" data-main-view="plugins" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition text-left">
         <span class="flex items-center gap-2.5 min-w-0">
@@ -99,17 +96,6 @@
           <span class="truncate">站级态势</span>
         </span>
         <span id="sidebar-site-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="站级网元监控"></span>
-      </button>
-
-      <button id="nav-view-insights" type="button" data-main-view="insights" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition text-left">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" rx="2" />
-            <path d="M8 15v-3M12 15V9M16 15v-5" />
-          </svg>
-          <span class="truncate">上下文洞察</span>
-        </span>
-        <span id="sidebar-ctx-badge" class="text-[11px] font-mono text-slate-400 shrink-0">0%</span>
       </button>
 
       <a id="nav-admin-link" href="/admin" class="sidebar-nav-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 hover:text-slate-900 transition">
@@ -671,100 +657,6 @@
           </div>
         </div>
       </section>
-
-      <!-- ==================== VIEW 4: DSH「上下文洞察」全屏视图 ==================== -->
-      <section id="view-insights" hidden class="main-view flex-1 overflow-y-auto scroll-thin">
-        <div class="max-w-[820px] mx-auto px-5 sm:px-10 py-6 space-y-6">
-          <div class="flex items-start justify-between gap-4 flex-wrap">
-            <div>
-              <h2 class="text-2xl font-semibold text-slate-900 tracking-tight">上下文洞察</h2>
-              <p class="text-xs text-slate-500 mt-1">三层上下文窗口预算（L0 稳定前缀 / L1 压缩锚点 / L2 动态检索）、KV Cache 复用与生效策略</p>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <span id="insights-instance-pill" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 font-mono text-[11px]">api-local</span>
-              <button id="insights-compact-btn" type="button" class="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-sm transition">
-                立即执行 /compact
-              </button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-semibold text-slate-900">上下文窗口预算</span>
-                <span id="insights-ctx-pct" class="font-mono text-sm font-semibold text-slate-900">0%</span>
-              </div>
-              <div class="h-2 rounded-full bg-slate-100 overflow-hidden flex">
-                <div id="insights-bar-l0" class="bg-slate-900 h-full transition-all w-[15%]"></div>
-                <div id="insights-bar-l1" class="bg-blue-500 h-full transition-all w-0"></div>
-                <div id="insights-bar-l2" class="bg-emerald-500 h-full transition-all w-0"></div>
-              </div>
-              <div class="grid grid-cols-3 gap-2 text-[11px] font-mono text-slate-500">
-                <div><span class="inline-block w-2 h-2 rounded-full bg-slate-900 mr-1"></span>L0 <span id="insights-ctx-l0">0</span>字</div>
-                <div><span class="inline-block w-2 h-2 rounded-full bg-blue-500 mr-1"></span>L1 <span id="insights-ctx-l1">0</span>字</div>
-                <div><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1"></span>L2 <span id="insights-ctx-l2">0</span>字</div>
-              </div>
-              <div class="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
-                <span>估算 Token：<strong id="insights-ctx-tokens" class="font-mono text-slate-900">~0</strong></span>
-                <span class="text-[10px] font-mono text-slate-400">3-Layer Budget</span>
-              </div>
-            </div>
-
-            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-semibold text-slate-900">FinOps 配额与身份验签</span>
-                <span id="insights-role-badge" class="text-[10px] font-mono bg-slate-900 text-white px-2 py-0.5 rounded">guest</span>
-              </div>
-              <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div id="insights-quota-bar" class="bg-slate-900 h-full transition-all w-[2%]"></div>
-              </div>
-              <div class="flex justify-between text-xs font-mono text-slate-500">
-                <span id="insights-quota-used">今日已用 0 tok</span>
-                <span id="insights-quota-limit">限额 120k</span>
-              </div>
-              <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-                <span>KV Prefix Hash</span>
-                <code id="insights-kv-hash" class="font-mono text-slate-900">--</code>
-              </div>
-              <div class="text-[11px] text-slate-500 flex items-center justify-between">
-                <span>KV Cached / KB Version</span>
-                <span class="font-mono text-slate-900"><code id="insights-kv-cached">0</code> · <code id="insights-kv-kbv">v1</code></span>
-              </div>
-              <div class="text-[11px] text-slate-500 flex items-center justify-between">
-                <span>PromptContext 尾差量</span>
-                <code id="insights-rtctx-status" class="font-mono text-emerald-700">L0 稳定复用</code>
-              </div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
-              <div class="text-sm font-semibold text-slate-900">生效约束（Rules &amp; Hooks）</div>
-              <div id="insights-constraints" class="space-y-1.5 text-xs"></div>
-            </div>
-            <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
-              <div class="text-sm font-semibold text-slate-900">渐进披露 Skills</div>
-              <div id="insights-skills" class="flex flex-wrap gap-1.5 text-xs text-slate-500">
-                <span>模型按需通过 load_skill 读取</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Phase 3：追加式会话事件账本（Event Ledger） -->
-          <div class="p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <div class="text-sm font-semibold text-slate-900">会话事件账本（Append-Only Ledger）</div>
-                <div class="text-[11px] text-slate-400">持久记录 turn / tool / approval / compaction / assistant attempt 与会话分叉轨迹</div>
-              </div>
-              <button id="insights-ledger-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs text-slate-700 transition">刷新账本</button>
-            </div>
-            <div id="insights-ledger-list" class="max-h-56 overflow-y-auto scroll-thin space-y-1 text-[11px] font-mono text-slate-600">
-              <div class="text-slate-400">当前未选中持久化会话，发起对话后可检视完整事件账本。</div>
-            </div>
-          </div>
-        </div>
-      </section>
     </main>
 
     <!-- 右栏：默认折叠的按需双 Tab 抽屉（桌面端 lg:relative 推挤主画布并锚定调宽拖拽柄，窄屏 fixed 覆盖浮层） -->
@@ -826,7 +718,7 @@
         </section>
       </div>
 
-      <!-- Tab Panel 2：实时运行遥测（与全屏上下文洞察双向同步） -->
+      <!-- Tab Panel 2：实时运行遥测（按需展开，集中呈现预算/配额/KV/约束/Skills） -->
       <div id="drawer-panel-telemetry" role="tabpanel" aria-labelledby="drawer-tab-telemetry" hidden class="flex-1 overflow-y-auto scroll-thin p-3 space-y-2.5">
         <div class="flex items-center justify-between px-0.5">
           <span class="text-xs font-semibold text-slate-800">实时运行遥测</span>
@@ -877,6 +769,7 @@
             <div class="flex justify-between"><span>Prefix Hash</span><code id="kv-hash" class="font-mono text-slate-900">--</code></div>
             <div class="flex justify-between"><span>KB Version</span><code id="kv-kbv" class="font-mono text-slate-800">v1</code></div>
             <div class="flex justify-between"><span>Cached Tokens</span><code id="kv-cached" class="font-mono text-emerald-700">0</code></div>
+            <div class="flex justify-between gap-2"><span>PromptContext</span><code id="insp-rtctx-status" class="font-mono text-emerald-700 truncate">L0 稳定复用</code></div>
             <div class="flex justify-between"><span>防间接注入</span><span class="text-emerald-700 font-medium">外源隔离 ON</span></div>
           </div>
         </section>
@@ -892,6 +785,11 @@
             <span>模型按需通过 load_skill 读取</span>
           </div>
         </section>
+
+        <div class="grid grid-cols-2 gap-2 pt-0.5">
+          <button id="drawer-open-trajectory-btn" type="button" class="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-700 transition">查看执行轨迹 →</button>
+          <button id="drawer-compact-btn" type="button" class="px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-[11px] font-medium text-white transition">立即 /compact</button>
+        </div>
       </div>
     </aside>
   </div>

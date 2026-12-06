@@ -260,8 +260,12 @@ def test_v53_frontend_css_and_manifest_contracts() -> None:
     idx_css = (PROJECT_ROOT / "ui" / "src" / "input.css").read_text(encoding="utf-8")
     idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
 
-    # 严格 CSP：index.html 零内联 style= 属性
+    # 严格 CSP：index.html 零内联 style= 属性；已精简重复的「上下文洞察」一级侧栏视图
     assert 'style="' not in idx_html
+    assert 'id="nav-view-insights"' not in idx_html
+    assert 'id="view-insights"' not in idx_html
+    assert 'id="insp-rtctx-status"' in idx_html
+    assert 'id="drawer-open-trajectory-btn"' in idx_html
     assert "v5.3" in idx_html
 
     # 输入区（composer-shell）内零原生 <select>
