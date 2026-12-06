@@ -10,6 +10,17 @@ from boardops.ops.trace_store import MemoryTurn
 
 CONTEXT_BUDGET_CHARS = 6400
 
+
+def get_model_context_window(model: str = "", provider: str = "") -> int:
+    """根据推理模型与 Provider 返回实际上下文窗口估算值（tokens），避免用固定小字符分母误报新对话占用率。"""
+    low_m = (model or "").strip().lower()
+    low_p = (provider or "").strip().lower()
+    if "gemini" in low_m or low_p == "gemini":
+        return 128_000
+    if any(k in low_m for k in ("qwen3", "qwen2.5", "boardops", "deepseek", "llama-3")):
+        return 32_768
+    return 32_768
+
 # 短指代 / 承接上文的追问特征：命中且存在历史轮次时自动旁路单轮 Exact/Semantic 缓存，避免答非所问
 _FOLLOWUP_COREF_RE = re.compile(
     r"(?:它|这个|那个|上面|刚才|继续|进一步|那如果|如果读|怎么修|帮我解锁|帮我复位|执行修复|下一步|为什么会这样|展开说说|再详细)",
@@ -67,7 +78,10 @@ def build_context_telemetry(
     history: list[MemoryTurn],
     loaded_skills: list[str],
     dynamic_chars: int = 0,
-    budget_chars: int = CONTEXT_BUDGET_CHARS,
+    budget_chars: int | None = None,
+    model: str = "",
+    provider: str = "",
+    context_window_tokens: int | None = None,
     cached_tokens: int = 0,
     input_tokens: int = 0,
     runtime_context_hash: str = "",
@@ -75,13 +89,22 @@ def build_context_telemetry(
     auto_compaction_count: int = 0,
     permission_preset: str = "guarded_standard",
 ) -> dict[str, Any]:
-    """计算供右侧 Harness 实时检视器展示的三层上下文构成与 KV Cache 复用遥测。"""
+    """计算供上下文洞察与输入区展示的三层上下文构成、真实模型窗口占用率与 KV Cache 复用遥测。"""
     layer0_chars = len(stable_prefix)
     anchor_chars = sum(len(t.content) for t in history if t.role == "system_context")
     dialog_chars = sum(len(t.content) for t in history if t.role != "system_context")
     used_chars = layer0_chars + anchor_chars + dialog_chars + dynamic_chars
-    utilization_pct = min(100.0, round(used_chars / max(1, budget_chars) * 100.0, 1))
-    est_tokens = max(1, round(used_chars / 2.6))
+    est_tokens = max(1, round(used_chars / 2.6)) if used_chars > 0 else 0
+    if budget_chars is not None:
+        eff_budget_chars = max(1, int(budget_chars))
+        eff_window_tokens = int(context_window_tokens or max(1, round(eff_budget_chars / 2.6)))
+        effective_tokens = max(est_tokens, int(input_tokens)) if input_tokens > 0 else est_tokens
+        utilization_pct = min(100.0, round(used_chars / eff_budget_chars * 100.0, 1))
+    else:
+        eff_window_tokens = int(context_window_tokens or get_model_context_window(model, provider))
+        eff_budget_chars = max(1, round(eff_window_tokens * 2.6))
+        effective_tokens = max(est_tokens, int(input_tokens)) if input_tokens > 0 else est_tokens
+        utilization_pct = min(100.0, round(effective_tokens / max(1, eff_window_tokens) * 100.0, 1))
     kv_hit_ratio = (
         round(cached_tokens / input_tokens * 100.0, 1)
         if input_tokens > 0 and cached_tokens > 0
@@ -93,9 +116,11 @@ def build_context_telemetry(
         "layer1_history_chars": dialog_chars,
         "layer2_dynamic_chars": dynamic_chars,
         "total_chars": used_chars,
-        "budget_chars": budget_chars,
+        "budget_chars": eff_budget_chars,
+        "context_window_tokens": eff_window_tokens,
         "utilization_pct": utilization_pct,
-        "estimated_tokens": est_tokens,
+        "estimated_tokens": effective_tokens,
+        "model": model,
         "history_turns_count": len(history),
         "stable_prefix_hash": stable_prefix_hash,
         "loaded_skills": loaded_skills,

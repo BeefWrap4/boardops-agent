@@ -1178,6 +1178,8 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
     """动态枚举可选模型目录（本地 Ollama 在线检测 + 云端 Gemini 配置清单），供对话台 Model Picker 使用。"""
     import httpx
 
+    from boardops.harness.context import get_model_context_window
+
     cfg = settings or get_settings()
     local_models: list[dict[str, Any]] = []
     ollama_reachable = False
@@ -1203,6 +1205,7 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
                                 "label": mname,
                                 "size_gb": size_gb,
                                 "badge": tag,
+                                "context_window_tokens": get_model_context_window(mname, "local"),
                                 "available": True,
                             }
                         )
@@ -1217,6 +1220,7 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
                 "label": cfg.local_llm_model,
                 "size_gb": 5.0,
                 "badge": "默认本地模型",
+                "context_window_tokens": get_model_context_window(cfg.local_llm_model, "local"),
                 "available": ollama_reachable,
             }
         ]
@@ -1236,6 +1240,7 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
             "label": cfg.gemini_model,
             "size_gb": None,
             "badge": "云端旗舰 + 多模态",
+            "context_window_tokens": get_model_context_window(cfg.gemini_model, "gemini"),
             "available": bool(cfg.gemini_api_key),
         },
         {
@@ -1244,6 +1249,7 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
             "label": cfg.gemini_judge_model,
             "size_gb": None,
             "badge": "云端轻量快速",
+            "context_window_tokens": get_model_context_window(cfg.gemini_judge_model, "gemini"),
             "available": bool(cfg.gemini_api_key),
         },
     ]

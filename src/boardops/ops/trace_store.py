@@ -321,6 +321,17 @@ class TraceAndMemoryStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_session_events_sid ON session_events(session_id, seq);
+
+                CREATE TABLE IF NOT EXISTS user_plugin_settings (
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL,
+                    default_enabled_plugins_json TEXT,
+                    disabled_tools_json TEXT NOT NULL DEFAULT '[]',
+                    plugin_configs_json TEXT NOT NULL DEFAULT '{}',
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, owner_user_id)
+                );
                 """
             )
             # 兼容既有 SQLite 文件：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列
@@ -1642,6 +1653,129 @@ class TraceAndMemoryStore:
         forked["parent_session_id"] = source_session_id
         forked["inherited_messages"] = len(src_msgs)
         return forked
+
+    def get_user_plugin_settings(
+        self,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str | None = None,
+    ) -> dict[str, Any]:
+        """读取用户级持久化插件默认开关、细粒度禁用工具与参数配置（含 revision 版本号）。"""
+        _ = role
+        from boardops.harness.plugin_settings import (
+            normalize_disabled_tools,
+            normalize_plugin_configs,
+        )
+
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT default_enabled_plugins_json, disabled_tools_json, plugin_configs_json, revision, updated_at
+                FROM user_plugin_settings
+                WHERE tenant_id = ? AND owner_user_id = ?
+                """,
+                (tenant_id, owner_user_id),
+            ).fetchone()
+        if not row:
+            return {
+                "default_enabled_plugins": None,
+                "disabled_tools": [],
+                "plugin_configs": normalize_plugin_configs(None),
+                "revision": 0,
+                "updated_at": "",
+            }
+        raw_enabled = json.loads(row["default_enabled_plugins_json"]) if row["default_enabled_plugins_json"] is not None else None
+        raw_disabled = json.loads(row["disabled_tools_json"] or "[]")
+        raw_cfgs = json.loads(row["plugin_configs_json"] or "{}")
+        return {
+            "default_enabled_plugins": [str(x) for x in raw_enabled] if isinstance(raw_enabled, list) else None,
+            "disabled_tools": normalize_disabled_tools(raw_disabled),
+            "plugin_configs": normalize_plugin_configs(raw_cfgs),
+            "revision": int(row["revision"] or 1),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def save_user_plugin_settings(
+        self,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str | None = None,
+        default_enabled_plugins: Any = None,
+        update_default_enabled: bool = False,
+        disabled_tools: list[str] | None = None,
+        plugin_configs: dict[str, Any] | None = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """保存用户级插件默认开关与配置参数，支持 revision 乐观锁防止并发写覆盖。"""
+        _ = role
+        from boardops.harness.plugin_settings import (
+            normalize_disabled_tools,
+            normalize_plugin_configs,
+        )
+
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                """
+                SELECT default_enabled_plugins_json, disabled_tools_json, plugin_configs_json, revision
+                FROM user_plugin_settings
+                WHERE tenant_id = ? AND owner_user_id = ?
+                """,
+                (tenant_id, owner_user_id),
+            ).fetchone()
+            cur_rev = int(row["revision"]) if row else 0
+            if expected_revision is not None and int(expected_revision) != cur_rev:
+                raise ValueError(f"REVISION_CONFLICT:{cur_rev}")
+
+            cur_enabled = (
+                json.loads(row["default_enabled_plugins_json"])
+                if row and row["default_enabled_plugins_json"] is not None
+                else None
+            )
+            cur_disabled = json.loads(row["disabled_tools_json"] or "[]") if row else []
+            cur_cfgs = normalize_plugin_configs(json.loads(row["plugin_configs_json"] or "{}") if row else None)
+
+            next_enabled = (
+                ([str(x) for x in default_enabled_plugins] if isinstance(default_enabled_plugins, list) else None)
+                if update_default_enabled
+                else cur_enabled
+            )
+            next_disabled = normalize_disabled_tools(disabled_tools) if disabled_tools is not None else normalize_disabled_tools(cur_disabled)
+            next_cfgs = normalize_plugin_configs(plugin_configs, base=cur_cfgs) if plugin_configs is not None else cur_cfgs
+            next_rev = cur_rev + 1
+
+            self._conn.execute(
+                """
+                INSERT INTO user_plugin_settings (
+                    tenant_id, owner_user_id, default_enabled_plugins_json, disabled_tools_json,
+                    plugin_configs_json, revision, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id, owner_user_id) DO UPDATE SET
+                    default_enabled_plugins_json=excluded.default_enabled_plugins_json,
+                    disabled_tools_json=excluded.disabled_tools_json,
+                    plugin_configs_json=excluded.plugin_configs_json,
+                    revision=excluded.revision,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    tenant_id,
+                    owner_user_id,
+                    json.dumps(next_enabled, ensure_ascii=False) if next_enabled is not None else None,
+                    json.dumps(next_disabled, ensure_ascii=False),
+                    json.dumps(next_cfgs, ensure_ascii=False),
+                    next_rev,
+                    now,
+                ),
+            )
+        return {
+            "default_enabled_plugins": next_enabled,
+            "disabled_tools": next_disabled,
+            "plugin_configs": next_cfgs,
+            "revision": next_rev,
+            "updated_at": now,
+        }
 
     # ==================== v4.0 IAM / 多租户 / API Key / 审计 / JWT 吊销 ====================
 

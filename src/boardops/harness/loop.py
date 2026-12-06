@@ -562,7 +562,27 @@ class UniversalAgentLoop:
             yield {"event": "done", "session_id": sid, "answer": f"⚠️ 配额已达上限：{qerr}", "quota_exceeded": True}
             return
 
-        active_plugins, access_modes = self._filter_permitted_plugins(principal, enabled_plugins)
+        user_plugin_settings: dict[str, Any] = {}
+        if hasattr(self.store, "get_user_plugin_settings"):
+            try:
+                user_plugin_settings = self.store.get_user_plugin_settings(
+                    tenant_id=principal.tenant_id,
+                    owner_user_id=principal.user_id,
+                    role=principal.role,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Failed to load user plugin settings: %s", exc)
+        eff_requested_plugins = enabled_plugins
+        if eff_requested_plugins is None and isinstance(user_plugin_settings.get("default_enabled_plugins"), list):
+            eff_requested_plugins = list(user_plugin_settings["default_enabled_plugins"])
+        disabled_tools_set = {str(x) for x in (user_plugin_settings.get("disabled_tools") or []) if str(x).strip()}
+        user_plugin_configs = (
+            user_plugin_settings.get("plugin_configs")
+            if isinstance(user_plugin_settings.get("plugin_configs"), dict)
+            else {}
+        )
+
+        active_plugins, access_modes = self._filter_permitted_plugins(principal, eff_requested_plugins)
         cancel_token = self.cancel_registry.create(rid, tenant_id=principal.tenant_id, user_id=principal.user_id)
         usage_acc: dict[str, Any] = {
             "in": 0,
@@ -689,6 +709,8 @@ class UniversalAgentLoop:
                         role=principal.role,
                     ),
                     loaded_skills=[],
+                    model=active_model,
+                    provider=active_provider,
                 )
                 self.store.append_chat_message(
                     sid,
@@ -812,6 +834,8 @@ class UniversalAgentLoop:
                 permission_preset=permission_preset,
                 runtime_context_hash=rt_ctx_hash,
                 runtime_context_reused=rt_ctx_reused,
+                disabled_tools=disabled_tools_set,
+                plugin_configs=user_plugin_configs,
             )
         finally:
             self._flush_unbilled_usage(principal, usage_acc)
@@ -860,6 +884,8 @@ class UniversalAgentLoop:
         permission_preset: PermissionPreset = "guarded_standard",
         runtime_context_hash: str = "",
         runtime_context_reused: bool = True,
+        disabled_tools: set[str] | None = None,
+        plugin_configs: dict[str, Any] | None = None,
     ) -> Iterator[dict[str, Any]]:
         if usage_acc is None:
             usage_acc = {
@@ -882,6 +908,26 @@ class UniversalAgentLoop:
         )
         if pinned_plugin:
             visible_tools = [t for t in visible_tools if t.plugin in ("builtin", pinned_plugin)]
+        eff_disabled_tools = disabled_tools or set()
+        if eff_disabled_tools:
+            visible_tools = [
+                t
+                for t in visible_tools
+                if t.plugin == "builtin" or (t.full_name not in eff_disabled_tools and t.short_name not in eff_disabled_tools)
+            ]
+        eff_plugin_configs = plugin_configs if isinstance(plugin_configs, dict) else {}
+        harness_cfg = eff_plugin_configs.get("harness") if isinstance(eff_plugin_configs.get("harness"), dict) else {}
+        oam_cfg = eff_plugin_configs.get("boardops-oam-ops") if isinstance(eff_plugin_configs.get("boardops-oam-ops"), dict) else {}
+        spill_inline_limit = max(2000, min(32000, int(harness_cfg.get("spill_max_inline_chars", self.hooks.MAX_TOOL_OUTPUT_CHARS))))
+        compact_pressure_ratio = max(0.50, min(0.95, float(harness_cfg.get("auto_compact_trigger_pct", 82)) / 100.0))
+        default_tool_timeout_sec = max(5.0, min(120.0, float(harness_cfg.get("default_tool_timeout_sec", 30.0))))
+        oam_weblmt_timeout_sec = max(10.0, min(120.0, float(oam_cfg.get("weblmt_timeout_sec", 45.0))))
+
+        def _tool_timeout(desc: ToolDescriptor) -> float:
+            if desc.plugin == "boardops-oam-ops" and desc.short_name.startswith("oam_"):
+                return oam_weblmt_timeout_sec
+            raw_t = float(desc.timeout_sec or 30.0)
+            return default_tool_timeout_sec if abs(raw_t - 30.0) < 1e-6 else max(1.0, raw_t)
 
         activated_deferred: set[str] = set()
         loaded_skills: list[str] = []
@@ -921,7 +967,8 @@ class UniversalAgentLoop:
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Failed to persist session taint flag: %s", exc)
 
-        max_steps = max(1, self.settings.agent_max_steps)
+        cfg_steps = harness_cfg.get("max_agent_steps")
+        max_steps = max(2, min(16, int(cfg_steps))) if cfg_steps is not None else max(1, self.settings.agent_max_steps)
         for _step_idx in range(max_steps):
             if cancel_token.is_cancelled():
                 was_cancelled = True
@@ -943,6 +990,7 @@ class UniversalAgentLoop:
                 messages,
                 budget_chars=CONTEXT_BUDGET_CHARS * 2,
                 trigger="pressure",
+                pressure_ratio=compact_pressure_ratio,
                 llm=self.llm,
                 provider=active_provider_used,
                 model=active_model_used,
@@ -1254,11 +1302,11 @@ class UniversalAgentLoop:
                         pool = ThreadPoolExecutor(max_workers=min(4, len(batch)))
                         try:
                             submitted = [
-                                (pair, time.monotonic() + max(1.0, float(pair[1].timeout_sec or 30.0)), pool.submit(_invoke_one, pair))
+                                (pair, time.monotonic() + _tool_timeout(pair[1]), pool.submit(_invoke_one, pair))
                                 for pair in batch
                             ]
                             for (c_item, d_item), item_deadline, fut in submitted:
-                                t_sec = max(1.0, float(d_item.timeout_sec or 30.0))
+                                t_sec = _tool_timeout(d_item)
                                 remaining = max(0.05, item_deadline - time.monotonic())
                                 try:
                                     executed.append(fut.result(timeout=remaining))
@@ -1278,7 +1326,7 @@ class UniversalAgentLoop:
                     else:
                         for pair in batch:
                             c_item, d_item = pair
-                            t_sec = max(1.0, float(d_item.timeout_sec or 30.0))
+                            t_sec = _tool_timeout(d_item)
                             pool = ThreadPoolExecutor(max_workers=1)
                             try:
                                 fut = pool.submit(_invoke_one, pair)
@@ -1344,6 +1392,7 @@ class UniversalAgentLoop:
                     active_plugins,
                     workspace_root=ws_root,
                     call_id=call.call_id,
+                    max_inline_chars=spill_inline_limit,
                 )
                 if post.tainted:
                     _mark_tainted()
@@ -1364,6 +1413,7 @@ class UniversalAgentLoop:
                         active_plugins,
                         workspace_root=ws_root,
                         call_id=call.call_id,
+                        max_inline_chars=spill_inline_limit,
                     )
 
                 spill_loc = post.spill_ref.locator if post.spill_ref is not None else None
@@ -1548,6 +1598,8 @@ class UniversalAgentLoop:
                         role=principal.role,
                     ),
                     loaded_skills=loaded_skills,
+                    model=active_model_used,
+                    provider=active_provider_used,
                     cached_tokens=total_cached_toks,
                     input_tokens=total_in_toks,
                     runtime_context_hash=runtime_context_hash,
@@ -1619,6 +1671,8 @@ class UniversalAgentLoop:
                 role=principal.role,
             ),
             loaded_skills=loaded_skills,
+            model=active_model_used,
+            provider=active_provider_used,
             cached_tokens=total_cached_toks,
             input_tokens=total_in_toks,
             runtime_context_hash=runtime_context_hash,

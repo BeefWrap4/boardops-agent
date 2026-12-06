@@ -366,11 +366,15 @@
                   </button>
                   <div id="tools-menu-popover" popover="auto" class="ui-popover w-80 max-h-[70vh] overflow-y-auto scroll-thin p-3 text-xs space-y-2.5">
                     <div class="flex items-center justify-between">
-                      <span class="text-[11px] font-semibold text-slate-600">已启用插件与外部 MCP</span>
-                      <button id="add-mcp-btn" type="button" class="text-[11px] font-medium text-white bg-slate-900 hover:bg-slate-800 px-2 py-0.5 rounded-md transition">
+                      <div>
+                        <span class="text-[11px] font-semibold text-slate-700">当前会话插件与外部 MCP</span>
+                        <div class="text-[10px] text-slate-400">临时覆盖本会话 · 全局默认请前往左侧「插件」页</div>
+                      </div>
+                      <button id="add-mcp-btn" type="button" class="text-[11px] font-medium text-white bg-slate-900 hover:bg-slate-800 px-2 py-0.5 rounded-md transition shrink-0">
                         ＋ 外部 MCP
                       </button>
                     </div>
+                    <div id="popover-preset-notice" hidden class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800"></div>
                     <div id="plugin-list" class="space-y-1.5"></div>
                     <div id="runtime-mcp-list" class="space-y-1.5"></div>
                     <div class="pt-2 border-t border-slate-100">
@@ -379,9 +383,9 @@
                     </div>
                   </div>
 
-                  <!-- /compact 上下文压缩微指示器 -->
-                  <button id="compact-composer-btn" type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition" title="压缩当前多轮历史为上下文锚点（/compact）">
-                    <span class="hidden sm:inline">压缩</span>
+                  <!-- 模型上下文窗口占用与一键压缩入口（空白新会话自动隐藏，有对话后按真实窗口展示） -->
+                  <button id="compact-composer-btn" type="button" hidden class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition" title="当前模型上下文窗口占用率（点击手动压缩多轮历史 /compact）">
+                    <span class="hidden sm:inline">上下文</span>
                     <span id="composer-ctx-pill" class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]">0%</span>
                   </button>
                 </div>
@@ -419,82 +423,110 @@
       <!-- ==================== VIEW 2: DSH 图2 全屏插件与 MCP 管理页 ==================== -->
       <section id="view-plugins" hidden class="main-view flex-1 overflow-y-auto scroll-thin">
         <div class="max-w-[820px] mx-auto px-5 sm:px-10 py-6 space-y-6">
-          <div class="flex items-start justify-between gap-4 flex-wrap">
-            <div>
-              <h2 class="text-2xl font-semibold text-slate-900 tracking-tight">插件</h2>
-              <p class="text-xs text-slate-500 mt-1">安装、启用和配置通信设备离线日志诊断、站级 OAM 与知识库插件</p>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button id="plugins-refresh-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
-                <span>刷新</span>
-              </button>
-              <button id="add-mcp-page-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-sm transition">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                <span>添加外部 MCP</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- DSH 胶囊分段标签 -->
-          <div class="inline-flex items-center p-1 rounded-xl bg-slate-100 text-xs font-medium">
-            <button id="plugins-tab-installed" type="button" class="plugins-subtab px-4 py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition">已安装</button>
-            <button id="plugins-tab-commands" type="button" class="plugins-subtab px-4 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition">快捷指令</button>
-          </div>
-
-          <!-- 子页 1：已安装插件列表（DSH 图2 风格行 + 纯黑开关） -->
-          <div id="plugins-panel-installed" class="space-y-6">
-            <div class="space-y-2">
-              <div class="text-xs font-semibold text-slate-500 px-1">内置运维插件配置</div>
-              <div id="plugin-page-list" class="space-y-1"></div>
-            </div>
-
-            <div class="space-y-2">
-              <div class="flex items-center justify-between px-1">
-                <span class="text-xs font-semibold text-slate-500">外部 Runtime MCP 与运行时策略</span>
-                <span class="text-[11px] text-slate-400">AES-256-GCM 加密 · SSRF 防护</span>
+          <div id="plugins-list-view" class="space-y-6">
+            <div class="flex items-start justify-between gap-4 flex-wrap">
+              <div>
+                <h2 class="text-2xl font-semibold text-slate-900 tracking-tight">插件</h2>
+                <p class="text-xs text-slate-500 mt-1">配置内置 Harness 引擎参数、持久化默认启停领域插件，并按工具粒度精细管控权限</p>
               </div>
-              <div id="runtime-mcp-page-list" class="space-y-1"></div>
-
-              <!-- 运行时开关行（同步 5D 语义缓存 + 不可变安全边界） -->
-              <label class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition cursor-pointer">
-                <div class="flex items-center gap-3.5 min-w-0">
-                  <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
-                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
-                  </span>
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                      <span class="text-sm font-semibold text-slate-900">5D 语义加速缓存</span>
-                      <span class="px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-600 rounded">运行时</span>
-                    </div>
-                    <p class="text-xs text-slate-500 mt-0.5 truncate">按租户、密级、模型、插件集合与知识库版本五维隔离命中，Exact 延迟 8.64ms</p>
-                  </div>
-                </div>
-                <input id="plugins-cache-toggle" type="checkbox" checked class="dsh-switch-input shrink-0" />
-              </label>
-
-              <div class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition">
-                <div class="flex items-center gap-3.5 min-w-0">
-                  <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
-                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" /></svg>
-                  </span>
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                      <span class="text-sm font-semibold text-slate-900">外源日志污点隔离与 HITL 审批门禁</span>
-                      <span class="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 rounded">强制开启</span>
-                    </div>
-                    <p class="text-xs text-slate-500 mt-0.5 truncate">离线日志与外部工具输出自动包裹不可信边界，高危换包与写操作强制在对话流内二次确认</p>
-                  </div>
-                </div>
-                <span class="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-mono shrink-0">ACTIVE</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="plugins-refresh-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+                  <span>刷新</span>
+                </button>
+                <button id="add-mcp-page-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-sm transition">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  <span>添加外部 MCP</span>
+                </button>
               </div>
             </div>
+
+            <!-- DSH 胶囊分段标签 + 当前权限预设联动状态 -->
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+              <div class="inline-flex items-center p-1 rounded-xl bg-slate-100 text-xs font-medium">
+                <button id="plugins-tab-installed" type="button" class="plugins-subtab px-4 py-1.5 rounded-lg bg-white text-slate-900 shadow-xs transition">已安装</button>
+                <button id="plugins-tab-commands" type="button" class="plugins-subtab px-4 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 transition">快捷指令</button>
+              </div>
+              <span id="plugins-preset-pill" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium">当前模式：受控运维模式</span>
+            </div>
+
+            <!-- 子页 1：已安装插件列表（DSH 图2 风格：内置内核配置 + 持久化领域插件 + 详情页入口） -->
+            <div id="plugins-panel-installed" class="space-y-6">
+              <div class="space-y-2">
+                <div class="flex items-center justify-between px-1">
+                  <span class="text-xs font-semibold text-slate-500">内置内核配置</span>
+                  <span class="text-[11px] text-slate-400">点击进入参数配置 · 持久化保存</span>
+                </div>
+                <div id="builtin-config-list" class="space-y-1"></div>
+              </div>
+
+              <div class="space-y-2">
+                <div class="flex items-center justify-between px-1">
+                  <span class="text-xs font-semibold text-slate-500">领域运维插件</span>
+                  <span class="text-[11px] text-slate-400">开关保存为全局默认 · 点击行配置参数与单工具</span>
+                </div>
+                <div id="plugin-page-list" class="space-y-1"></div>
+              </div>
+
+              <div class="space-y-2">
+                <div class="flex items-center justify-between px-1">
+                  <span class="text-xs font-semibold text-slate-500">外部 Runtime MCP 与运行时策略</span>
+                  <span class="text-[11px] text-slate-400">AES-256-GCM 加密 · SSRF 防护</span>
+                </div>
+                <div id="runtime-mcp-page-list" class="space-y-1"></div>
+
+                <!-- 运行时开关行（同步 5D 语义缓存 + 不可变安全边界） -->
+                <label class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+                    </span>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span class="text-sm font-semibold text-slate-900">5D 语义加速缓存</span>
+                        <span class="px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-600 rounded">运行时</span>
+                      </div>
+                      <p class="text-xs text-slate-500 mt-0.5 truncate">按租户、密级、模型、插件集合与知识库版本五维隔离命中，Exact 延迟 8.64ms</p>
+                    </div>
+                  </div>
+                  <input id="plugins-cache-toggle" type="checkbox" checked class="dsh-switch-input shrink-0" />
+                </label>
+
+                <div class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" /></svg>
+                    </span>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span class="text-sm font-semibold text-slate-900">外源日志污点隔离与 HITL 审批门禁</span>
+                        <span class="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 rounded">强制开启</span>
+                      </div>
+                      <p class="text-xs text-slate-500 mt-0.5 truncate">离线日志与外部工具输出自动包裹不可信边界，高危换包与写操作强制在对话流内二次确认</p>
+                    </div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-mono shrink-0">ACTIVE</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 子页 2：快捷指令目录 -->
+            <div id="plugins-panel-commands" hidden class="space-y-3">
+              <div class="text-xs text-slate-500">点击任一指令立即切回对话工作台并自动填入输入框：</div>
+              <div id="plugins-commands-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+            </div>
           </div>
 
-          <!-- 子页 2：快捷指令目录 -->
-          <div id="plugins-panel-commands" hidden class="space-y-3">
-            <div class="text-xs text-slate-500">点击任一指令立即切回对话工作台并自动填入输入框：</div>
-            <div id="plugins-commands-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+          <!-- DSH 插件详情与参数配置二级页面（点击任一内置内核或插件行进入，离开不保存自动丢弃草稿） -->
+          <div id="plugin-detail-view" hidden class="space-y-5">
+            <div class="flex items-center justify-between gap-3">
+              <button id="plugin-detail-back-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-medium text-slate-600 hover:text-slate-900 transition">
+                <span>←</span>
+                <span>返回插件列表</span>
+              </button>
+              <span id="plugin-detail-rev-pill" class="text-[10px] font-mono text-slate-400">rev 0</span>
+            </div>
+            <div id="plugin-detail-body" class="space-y-5"></div>
           </div>
         </div>
       </section>

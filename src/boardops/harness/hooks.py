@@ -361,6 +361,7 @@ class PolicyHookEngine:
         redact_sensitive: bool = True,
         workspace_root: Path | None = None,
         call_id: str = "",
+        max_inline_chars: int | None = None,
     ) -> PostToolUseOutcome:
         """通用工具返回后处理：脱敏 -> 超长 Spill 落盘（保留头尾异常）-> 外源不可信围栏与间接注入扫描。"""
         _ = enabled_plugins
@@ -375,15 +376,16 @@ class PolicyHookEngine:
         if redact_sensitive:
             raw_text, redacted_tags = redact_sensitive_info(raw_text)
 
+        eff_inline_limit = max(1000, int(max_inline_chars)) if max_inline_chars is not None else self.MAX_TOOL_OUTPUT_CHARS
         truncated = False
         spill_ref: SpillRef | None = None
-        if len(raw_text) > self.MAX_TOOL_OUTPUT_CHARS:
+        if len(raw_text) > eff_inline_limit:
             raw_text, spill_ref = best_effort_spill_text(
                 workspace_root,
                 tool_name=descriptor.short_name,
                 call_id=call_id or "tool",
                 content=raw_text,
-                max_inline_chars=self.MAX_TOOL_OUTPUT_CHARS,
+                max_inline_chars=eff_inline_limit,
                 store=self.spill_store,
             )
             truncated = True

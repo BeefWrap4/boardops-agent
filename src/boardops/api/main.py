@@ -2588,25 +2588,172 @@ def get_selectable_models(request: Request) -> dict[str, Any]:
     return {**catalog, "models": filtered_models}
 
 
-@app.get("/plugins")
-def list_harness_plugins(request: Request) -> dict[str, Any]:
-    """返回按当前认证主体 RBAC 标注可用性的标准插件目录 + 已接入的外部 Runtime MCP 列表。"""
+class UserPluginSettingsUpdateRequest(BaseModel):
+    default_enabled_plugins: list[str] | None = None
+    disabled_tools: list[str] | None = None
+    plugin_configs: dict[str, dict[str, Any]] | None = None
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
+@app.get("/plugins/settings")
+def get_user_plugin_settings_endpoint(request: Request) -> dict[str, Any]:
+    """读取当前认证用户的持久化插件默认开关、细粒度禁用工具与参数配置（带 revision 版本号）。"""
+    from boardops.harness.plugin_settings import BUILTIN_CONFIG_SCHEMAS, PLUGIN_CONFIG_SCHEMAS
+
     principal = _resolve_principal(request)
+    store = get_trace_store()
+    saved = store.get_user_plugin_settings(
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+    )
+    return {
+        **saved,
+        "builtin_schemas": BUILTIN_CONFIG_SCHEMAS,
+        "plugin_schemas": PLUGIN_CONFIG_SCHEMAS,
+    }
+
+
+@app.put("/plugins/settings")
+def save_user_plugin_settings_endpoint(
+    req: UserPluginSettingsUpdateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """保存当前认证用户的持久化插件默认开关、细粒度禁用工具与参数配置（revision 乐观锁防并发覆盖）。"""
+    principal = _resolve_principal(request)
+    _require_scope(principal, "chat")
     reg = get_plugin_registry()
     raw_plugins = reg.list_public_metadata()
+    permitted_set = {p["name"] for p in raw_plugins if can_use_plugin(principal, p["name"], p["access_mode"])}
+
+    update_default = "default_enabled_plugins" in req.model_fields_set
+    filtered_enabled: list[str] | None = None
+    if update_default and req.default_enabled_plugins is not None:
+        filtered_enabled = [p for p in req.default_enabled_plugins if p in permitted_set]
+
+    store = get_trace_store()
+    try:
+        saved = store.save_user_plugin_settings(
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+            default_enabled_plugins=filtered_enabled,
+            update_default_enabled=update_default,
+            disabled_tools=req.disabled_tools if "disabled_tools" in req.model_fields_set else None,
+            plugin_configs=req.plugin_configs if "plugin_configs" in req.model_fields_set else None,
+            expected_revision=req.expected_revision,
+        )
+    except ValueError as exc:
+        if str(exc).startswith("REVISION_CONFLICT"):
+            raise HTTPException(
+                status_code=409,
+                detail="插件配置已被其他窗口修改，请刷新后重试。",
+            ) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return saved
+
+
+@app.get("/plugins")
+def list_harness_plugins(request: Request) -> dict[str, Any]:
+    """返回按当前认证主体 RBAC 标注可用性的标准插件目录、持久化用户配置、工具元数据与外部 Runtime MCP 列表。"""
+    from boardops.harness.plugin_settings import (
+        BUILTIN_CONFIG_SCHEMAS,
+        PLUGIN_CONFIG_SCHEMAS,
+        normalize_plugin_configs,
+    )
+
+    principal = _resolve_principal(request)
+    reg = get_plugin_registry()
+    store = get_trace_store()
+    saved_settings = (
+        store.get_user_plugin_settings(
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+        )
+        if hasattr(store, "get_user_plugin_settings")
+        else {
+            "default_enabled_plugins": None,
+            "disabled_tools": [],
+            "plugin_configs": normalize_plugin_configs(None),
+            "revision": 0,
+            "updated_at": "",
+        }
+    )
+    plugin_configs = normalize_plugin_configs(saved_settings.get("plugin_configs"))
+    disabled_tools = list(saved_settings.get("disabled_tools") or [])
+
+    # 提取 ToolHub 注册的细粒度工具元数据（只返回公开描述、风险等级与串并行特性）
+    tool_meta_by_plugin: dict[str, list[dict[str, Any]]] = {}
+    try:
+        for desc in get_tool_hub().list_all_descriptors():
+            if desc.plugin == "builtin":
+                continue
+            is_write = desc.risk_level != "read"
+            tool_meta_by_plugin.setdefault(desc.plugin, []).append(
+                {
+                    "full_name": desc.full_name,
+                    "short_name": desc.short_name,
+                    "description": desc.description,
+                    "risk_level": desc.risk_level,
+                    "requires_approval": is_write,
+                    "is_concurrency_safe": desc.is_concurrency_safe,
+                    "timeout_sec": desc.timeout_sec,
+                    "is_write": is_write,
+                }
+            )
+    except Exception:  # noqa: BLE001
+        tool_meta_by_plugin = {}
+
+    raw_plugins = reg.list_public_metadata()
     enriched: list[dict[str, Any]] = []
-    default_enabled: list[str] = []
+    role_permitted: list[str] = []
     for p in raw_plugins:
-        permitted = can_use_plugin(principal, p["name"], p["access_mode"])
-        enriched.append({**p, "permitted": permitted})
+        pname = p["name"]
+        permitted = can_use_plugin(principal, pname, p["access_mode"])
         if permitted:
-            default_enabled.append(p["name"])
+            role_permitted.append(pname)
+        write_set = set(p.get("write_tools") or [])
+        t_list = tool_meta_by_plugin.get(pname) or [
+            {
+                "full_name": f"{pname}__{tn}",
+                "short_name": tn,
+                "description": "",
+                "risk_level": "write" if tn in write_set else "read",
+                "requires_approval": tn in write_set,
+                "is_concurrency_safe": tn not in write_set,
+                "timeout_sec": 30.0,
+                "is_write": tn in write_set,
+            }
+            for tn in [*(p.get("read_tools") or []), *(p.get("write_tools") or [])]
+        ]
+        enriched.append(
+            {
+                **p,
+                "permitted": permitted,
+                "config_schema": PLUGIN_CONFIG_SCHEMAS.get(pname, []),
+                "config_values": plugin_configs.get(pname, {}),
+                "tool_descriptors": t_list,
+            }
+        )
+
+    saved_default = saved_settings.get("default_enabled_plugins")
+    if isinstance(saved_default, list):
+        default_enabled = [n for n in saved_default if n in role_permitted]
+    else:
+        default_enabled = list(role_permitted)
+
+    builtin_configs = [
+        {**sec, "values": plugin_configs.get(sec["id"], {})}
+        for sec in BUILTIN_CONFIG_SCHEMAS
+    ]
+
     pol = get_role_policy(principal.role)
     can_view_mcp = (pol.allow_external_mcp_user or pol.allow_external_mcp_tenant) and (
         has_scope(principal, "tools:read") or has_scope(principal, "mcp:connect")
     )
     runtime_mcps = (
-        get_trace_store().list_runtime_mcp_servers(
+        store.list_runtime_mcp_servers(
             tenant_id=principal.tenant_id,
             user_id=principal.user_id,
         )
@@ -2615,7 +2762,12 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
     )
     return {
         "plugins": enriched,
+        "builtin_configs": builtin_configs,
         "default_enabled": default_enabled,
+        "saved_default_enabled": saved_default,
+        "disabled_tools": disabled_tools,
+        "plugin_configs": plugin_configs,
+        "settings_revision": int(saved_settings.get("revision") or 0),
         "runtime_mcp_servers": runtime_mcps,
     }
 
@@ -2728,11 +2880,24 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
     )
     reg = get_plugin_registry()
     prefix, prefix_hash = reg.build_stable_kv_prefix(session.get("enabled_plugins"))
+    last_in_toks = 0
+    last_cached_toks = 0
+    for m in reversed(messages):
+        mt = (m.get("meta") or {}).get("context_telemetry") if isinstance(m.get("meta"), dict) else None
+        if isinstance(mt, dict):
+            kv = mt.get("kv_cache") if isinstance(mt.get("kv_cache"), dict) else {}
+            last_in_toks = int(kv.get("prompt_tokens") or 0)
+            last_cached_toks = int(kv.get("cached_tokens") or 0)
+            break
     ctx_tel = build_context_telemetry(
         stable_prefix=prefix,
         stable_prefix_hash=prefix_hash,
         history=history,
         loaded_skills=[],
+        model=str(session.get("model_name") or ""),
+        provider=str(session.get("model_provider") or ""),
+        input_tokens=last_in_toks,
+        cached_tokens=last_cached_toks,
     )
     return {
         "session": session,

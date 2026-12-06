@@ -20,6 +20,12 @@ const STATE = {
   sessionFilter: '',
   models: [],
   plugins: [],
+  builtinConfigs: [],
+  pluginConfigs: {},
+  disabledTools: [],
+  savedDefaultEnabled: null,
+  settingsRevision: 0,
+  activePluginDetail: null,
   runtimeMcps: [],
   enabledPlugins: [],
   scenarios: [],
@@ -1108,6 +1114,12 @@ function resetUserWorkspaceUiState({ cancelServer = true } = {}) {
   STATE.workspaceFiles = [];
   STATE.ingestJobs = [];
   STATE.plugins = [];
+  STATE.builtinConfigs = [];
+  STATE.pluginConfigs = {};
+  STATE.disabledTools = [];
+  STATE.savedDefaultEnabled = null;
+  STATE.settingsRevision = 0;
+  STATE.activePluginDetail = null;
   STATE.runtimeMcps = [];
   STATE.enabledPlugins = [];
   STATE.oamTopology = null;
@@ -1125,11 +1137,7 @@ function resetUserWorkspaceUiState({ cancelServer = true } = {}) {
   updateDrawerBadgeCount();
   renderIngestJobsBox();
   setInspectorOpen(false);
-  const ctxPill = document.getElementById('composer-ctx-pill');
-  if (ctxPill) {
-    ctxPill.textContent = '0%';
-    ctxPill.className = 'px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]';
-  }
+  resetContextTelemetryUI();
   const thread = document.getElementById('chat-thread');
   const welcome = document.getElementById('welcome-view');
   if (thread && welcome) {
@@ -1409,9 +1417,15 @@ async function reloadPluginsAndSessions() {
     apiFetch('/chat/sessions').then(r => (r.ok ? safeJson(r, []) : [])).catch(() => []),
   ]);
   STATE.plugins = pluginsRes.plugins || [];
+  STATE.builtinConfigs = pluginsRes.builtin_configs || [];
+  STATE.pluginConfigs = pluginsRes.plugin_configs || {};
+  STATE.disabledTools = Array.isArray(pluginsRes.disabled_tools) ? pluginsRes.disabled_tools : [];
+  STATE.savedDefaultEnabled = Array.isArray(pluginsRes.saved_default_enabled) ? pluginsRes.saved_default_enabled : null;
+  STATE.settingsRevision = Number(pluginsRes.settings_revision || 0);
   STATE.runtimeMcps = pluginsRes.runtime_mcp_servers || [];
   STATE.enabledPlugins = [...(pluginsRes.default_enabled || STATE.plugins.filter(p => p.permitted !== false).map(p => p.name))];
   STATE.sessions = Array.isArray(sessRes) ? sessRes : [];
+  renderBuiltinConfigList();
   renderPlugins();
   renderRuntimeMcps();
   renderToolsSummaryBadges();
@@ -1419,6 +1433,7 @@ async function reloadPluginsAndSessions() {
   renderDynamicComposerSlots();
   renderDynamicStartersAndSlash();
   renderSessionList();
+  if (STATE.activePluginDetail) renderPluginDetailView();
 }
 
 async function bootstrap() {
@@ -1477,6 +1492,7 @@ async function bootstrapAfterAuth() {
 
   syncChatEmptyLayout();
   syncComposerActionButtons();
+  resetContextTelemetryUI();
   await reloadPluginsAndSessions();
   refreshSiteOpsData();
 }
@@ -1505,6 +1521,8 @@ function switchMainView(viewName = 'chat') {
     else btn.removeAttribute('aria-current');
   });
   if (next === 'plugins') {
+    closePluginDetail();
+    renderBuiltinConfigList();
     renderPlugins();
     renderRuntimeMcps();
     renderDynamicStartersAndSlash();
@@ -1703,19 +1721,313 @@ function renderToolsSummaryBadges() {
   if (sbCnt) sbCnt.textContent = String(pCount + mCount);
 }
 
+function getPermissionPresetMeta(preset = STATE.permissionPreset) {
+  if (preset === 'readonly_patrol') {
+    return {
+      label: '只读巡检模式',
+      pillText: '当前模式：只读巡检模式（写工具已自动屏蔽）',
+      pillCls: 'bg-amber-50 text-amber-800 border border-amber-200/80',
+      notice: '当前处于「只读巡检模式」：全部写操作与设备变更工具已确定性屏蔽，仅放行只读取证与知识检索。',
+    };
+  }
+  if (preset === 'lab_auto_review') {
+    return {
+      label: '台架自动审查',
+      pillText: '当前模式：台架自动审查（工作区低危自动放行）',
+      pillCls: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
+      notice: '当前处于「台架自动审查模式」：隔离工作区报告写入低危放行，设备换包与变更仍强制人工审批。',
+    };
+  }
+  return {
+    label: '受控运维模式',
+    pillText: '当前模式：受控运维模式（写操作审批）',
+    pillCls: 'bg-slate-100 text-slate-600',
+    notice: '',
+  };
+}
+
+function getToolPresetPolicy(tool, preset = STATE.permissionPreset) {
+  if (!tool?.is_write) {
+    return { blocked: false, label: '只读直通', cls: 'bg-blue-50 text-blue-700' };
+  }
+  if (preset === 'readonly_patrol') {
+    return { blocked: true, label: '只读巡检已拦截', cls: 'bg-rose-50 text-rose-700 border border-rose-200/80' };
+  }
+  if (preset === 'lab_auto_review' && tool.short_name === 'write_workspace_file') {
+    return { blocked: false, label: '台架自动放行', cls: 'bg-emerald-50 text-emerald-700' };
+  }
+  return { blocked: false, label: '写操作需审批', cls: 'bg-amber-50 text-amber-700' };
+}
+
+async function savePluginSettings(patch, successMsg = '插件配置已持久化保存') {
+  const payload = { ...patch, expected_revision: STATE.settingsRevision };
+  const resp = await apiFetch('/plugins/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => null);
+  if (!resp) {
+    showToast('保存插件配置失败：网络异常', 'error');
+    return false;
+  }
+  if (resp.status === 409) {
+    showToast('配置已被其他窗口更新，正在同步最新版本…', 'info', 2800);
+    await reloadPluginsAndSessions();
+    return false;
+  }
+  const data = await safeJson(resp, {});
+  if (!resp.ok) {
+    showToast(`保存配置失败：${formatApiError(data, resp.status)}`, 'error');
+    return false;
+  }
+  STATE.settingsRevision = Number(data.revision || STATE.settingsRevision + 1);
+  STATE.pluginConfigs = data.plugin_configs || STATE.pluginConfigs;
+  STATE.disabledTools = Array.isArray(data.disabled_tools) ? data.disabled_tools : STATE.disabledTools;
+  if (Array.isArray(data.default_enabled_plugins)) {
+    STATE.savedDefaultEnabled = data.default_enabled_plugins;
+  }
+  for (const sec of STATE.builtinConfigs) {
+    if (STATE.pluginConfigs[sec.id]) sec.values = { ...STATE.pluginConfigs[sec.id] };
+  }
+  for (const p of STATE.plugins) {
+    if (STATE.pluginConfigs[p.name]) p.config_values = { ...STATE.pluginConfigs[p.name] };
+  }
+  renderBuiltinConfigList();
+  renderPlugins();
+  renderToolsSummaryBadges();
+  renderInspectorConstraints();
+  if (STATE.activePluginDetail) renderPluginDetailView();
+  if (successMsg) showToast(successMsg, 'success', 2200);
+  return true;
+}
+
+function renderBuiltinConfigList() {
+  const box = document.getElementById('builtin-config-list');
+  if (!box) return;
+  if (!STATE.builtinConfigs.length) {
+    box.innerHTML = '<div class="px-3.5 py-2.5 text-xs text-slate-400">暂无内置内核可配置项</div>';
+    return;
+  }
+  box.innerHTML = STATE.builtinConfigs.map(sec => {
+    const v = STATE.pluginConfigs[sec.id] || sec.values || {};
+    const summary = sec.id === 'harness'
+      ? `最多 ${v.max_agent_steps ?? 8} 步 · Spill 溢出 ${v.spill_max_inline_chars ?? 8000} 字 · 自动压缩 ${v.auto_compact_trigger_pct ?? 82}% · 默认超时 ${v.default_tool_timeout_sec ?? 30}s`
+      : sec.subtitle;
+    return `
+      <button type="button" data-open-builtin="${esc(sec.id)}" class="builtin-config-open-btn w-full flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition text-left">
+        <div class="flex items-center gap-3.5 min-w-0">
+          <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+          </span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-semibold text-slate-900">${esc(sec.title)}</span>
+              <span class="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600 rounded">内置内核</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5 truncate">${esc(summary)}</p>
+          </div>
+        </div>
+        <span class="text-slate-400 text-sm shrink-0">›</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function openPluginDetail(kind, id) {
+  STATE.activePluginDetail = { kind, id };
+  const listView = document.getElementById('plugins-list-view');
+  const detailView = document.getElementById('plugin-detail-view');
+  if (listView) listView.hidden = true;
+  if (detailView) detailView.hidden = false;
+  renderPluginDetailView();
+}
+
+function closePluginDetail() {
+  STATE.activePluginDetail = null;
+  const listView = document.getElementById('plugins-list-view');
+  const detailView = document.getElementById('plugin-detail-view');
+  if (listView) listView.hidden = false;
+  if (detailView) detailView.hidden = true;
+}
+
+function renderPluginDetailView() {
+  const body = document.getElementById('plugin-detail-body');
+  const revPill = document.getElementById('plugin-detail-rev-pill');
+  if (revPill) revPill.textContent = `config rev ${STATE.settingsRevision}`;
+  if (!body || !STATE.activePluginDetail) return;
+
+  const { kind, id } = STATE.activePluginDetail;
+  const presetMeta = getPermissionPresetMeta();
+  const disabledSet = new Set(STATE.disabledTools || []);
+
+  if (kind === 'builtin') {
+    const sec = STATE.builtinConfigs.find(x => x.id === id);
+    if (!sec) { closePluginDetail(); return; }
+    const vals = STATE.pluginConfigs[sec.id] || sec.values || {};
+    const fieldsHtml = (sec.fields || []).map(f => renderConfigFieldRow(f, vals[f.key] ?? f.default)).join('');
+    body.innerHTML = `
+      <div class="flex items-start justify-between gap-4 pb-4 border-b border-slate-200/80">
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 class="text-xl font-semibold text-slate-900">${esc(sec.title)}</h3>
+            <span class="px-2 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-600 rounded">${esc(sec.id)}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">${esc(sec.subtitle || '')}</p>
+        </div>
+      </div>
+      <form id="plugin-detail-config-form" data-section-id="${esc(sec.id)}" class="space-y-4">
+        <div class="card p-4 space-y-4">${fieldsHtml}</div>
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-[11px] text-slate-400">修改仅在点击「保存配置」后持久化写入（带乐观锁防覆盖）；直接返回将丢弃未保存改动。</span>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-xs transition shrink-0">保存配置</button>
+        </div>
+      </form>
+    `;
+    return;
+  }
+
+  const p = STATE.plugins.find(x => x.name === id);
+  if (!p) { closePluginDetail(); return; }
+  const permitted = p.permitted !== false;
+  const checked = permitted && STATE.enabledPlugins.includes(p.name);
+  const isRO = p.access_mode === 'read-only';
+  const vals = STATE.pluginConfigs[p.name] || p.config_values || {};
+  const tools = Array.isArray(p.tool_descriptors) ? p.tool_descriptors : [];
+  const writeBlockedCount = STATE.permissionPreset === 'readonly_patrol'
+    ? tools.filter(t => t.is_write).length
+    : 0;
+
+  const fieldsHtml = (p.config_schema || []).map(f => renderConfigFieldRow(f, vals[f.key] ?? f.default)).join('');
+  const toolsHtml = tools.length ? tools.map(t => {
+    const pol = getToolPresetPolicy(t);
+    const isDisabledByUser = disabledSet.has(t.full_name) || disabledSet.has(t.short_name);
+    const effectiveOn = !pol.blocked && !isDisabledByUser;
+    const rowTone = pol.blocked
+      ? 'bg-slate-50 opacity-65'
+      : (isDisabledByUser ? 'bg-slate-50/80 opacity-75' : 'bg-white');
+    const concText = t.is_concurrency_safe ? '可并行' : '串行屏障';
+    return `
+      <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-slate-200/80 ${rowTone}">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono text-xs font-semibold ${pol.blocked ? 'line-through text-slate-400' : 'text-slate-900'}">${esc(t.short_name)}</span>
+            <span class="px-1.5 py-0.5 text-[10px] rounded ${pol.cls}">${esc(pol.label)}</span>
+            <span class="px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-500 rounded">${concText} · ${esc(String(Math.round(Number(t.timeout_sec || 30))))}s</span>
+          </div>
+          ${t.description ? `<p class="text-[11px] text-slate-500 mt-0.5 line-clamp-2">${esc(t.description)}</p>` : ''}
+        </div>
+        <input type="checkbox" ${effectiveOn ? 'checked' : ''} ${(!permitted || pol.blocked) ? 'disabled' : ''} data-tool-full="${esc(t.full_name)}" class="plugin-tool-toggle-cb dsh-switch-input shrink-0" title="${pol.blocked ? '当前只读巡检模式已屏蔽该写工具' : '开关此单个工具（持久化保存）'}" />
+      </div>
+    `;
+  }).join('') : '<div class="text-xs text-slate-400">该插件未注册独立工具。</div>';
+
+  const metaChips = [
+    ...(p.skills || []).map(s => `<span class="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] font-mono text-slate-700" title="${esc(s.description || '')}">Skill · ${esc(s.name)}</span>`),
+    ...(p.rules || []).map(r => `<span class="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] font-mono text-slate-700">Rule · ${esc(r.id)}</span>`),
+    ...(p.hooks || []).map(h => `<span class="px-2 py-1 rounded-lg bg-emerald-50/70 border border-emerald-200/80 text-[11px] font-mono text-emerald-800">Hook · ${esc(h.id)} (${esc(h.event)})</span>`),
+  ].join('');
+
+  body.innerHTML = `
+    <div class="flex items-start justify-between gap-4 pb-4 border-b border-slate-200/80 flex-wrap">
+      <div class="flex items-start gap-3.5 min-w-0">
+        ${getPluginIconTileHtml(p.name)}
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h3 class="text-xl font-semibold text-slate-900">${esc(p.display_name || p.name)}</h3>
+            <span class="px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-600 rounded">v${esc(p.version || '5.0.0')}</span>
+            <span class="px-1.5 py-0.5 text-[10px] font-medium rounded ${isRO ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}">${isRO ? '只读' : '受控读写'}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">${esc(p.description || '')}</p>
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs text-slate-600 shrink-0 cursor-pointer">
+        <span>默认启用</span>
+        <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-detail-enable-cb dsh-switch-input" />
+      </label>
+    </div>
+    ${writeBlockedCount > 0 ? `<div class="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200/80 text-xs text-amber-800">当前处于「${esc(presetMeta.label)}」：该插件下 <strong>${writeBlockedCount}</strong> 个写工具已被自动置灰拦截，切回受控运维模式后恢复审批放行。</div>` : ''}
+    ${fieldsHtml ? `
+      <form id="plugin-detail-config-form" data-section-id="${esc(p.name)}" class="space-y-3">
+        <div class="text-xs font-semibold text-slate-500">插件参数配置</div>
+        <div class="card p-4 space-y-4">${fieldsHtml}</div>
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-[11px] text-slate-400">仅点击「保存配置」时持久化写入（带 revision 乐观锁）。</span>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shadow-xs transition shrink-0">保存配置</button>
+        </div>
+      </form>
+    ` : ''}
+    <div class="space-y-2.5">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold text-slate-500">工具细粒度开关（${tools.length} 个工具）</span>
+        <span class="text-[11px] text-slate-400">可单独停用高危或噪音工具，实时生效并持久化</span>
+      </div>
+      <div class="space-y-1.5">${toolsHtml}</div>
+    </div>
+    <div class="space-y-2">
+      <div class="text-xs font-semibold text-slate-500">已注册 Skills / Rules / Hooks</div>
+      <div class="flex flex-wrap gap-1.5">${metaChips || '<span class="text-xs text-slate-400">无</span>'}</div>
+    </div>
+  `;
+}
+
+function renderConfigFieldRow(f, currentVal) {
+  if (f.type === 'boolean') {
+    return `
+      <label class="flex items-center justify-between gap-4 cursor-pointer">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-slate-800">${esc(f.label)}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">${esc(f.help || '')}</div>
+        </div>
+        <input type="checkbox" name="${esc(f.key)}" data-field-type="boolean" ${currentVal ? 'checked' : ''} class="dsh-switch-input shrink-0" />
+      </label>
+    `;
+  }
+  return `
+    <div class="flex items-center justify-between gap-4 flex-wrap">
+      <div class="min-w-0 flex-1">
+        <div class="text-xs font-semibold text-slate-800">${esc(f.label)}</div>
+        <div class="text-[11px] text-slate-500 mt-0.5">${esc(f.help || '')}</div>
+      </div>
+      <div class="inline-flex items-center gap-1.5 shrink-0">
+        <input type="number" name="${esc(f.key)}" data-field-type="number" value="${esc(String(currentVal))}" min="${esc(String(f.min ?? 0))}" max="${esc(String(f.max ?? 999999))}" step="${esc(String(f.step ?? 1))}" class="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-slate-400" />
+        ${f.unit ? `<span class="text-[11px] text-slate-500 font-mono">${esc(f.unit)}</span>` : ''}
+      </div>
+    </div>
+  `;
+}
+
 function renderPlugins() {
   const box = document.getElementById('plugin-list');
   const pageBox = document.getElementById('plugin-page-list');
   if (box) box.innerHTML = '';
   if (pageBox) pageBox.innerHTML = '';
+  const presetMeta = getPermissionPresetMeta();
+  const presetPill = document.getElementById('plugins-preset-pill');
+  if (presetPill) {
+    presetPill.textContent = presetMeta.pillText;
+    presetPill.className = `px-2.5 py-1 rounded-lg text-[11px] font-medium ${presetMeta.pillCls}`;
+  }
+  const popNotice = document.getElementById('popover-preset-notice');
+  if (popNotice) {
+    popNotice.hidden = !presetMeta.notice;
+    popNotice.textContent = presetMeta.notice;
+  }
+  const disabledSet = new Set(STATE.disabledTools || []);
+
   for (const p of STATE.plugins) {
     const permitted = p.permitted !== false;
     const checked = permitted && STATE.enabledPlugins.includes(p.name);
     const isRO = p.access_mode === 'read-only';
+    const writeCount = (p.write_tools || []).length;
+    const writeBlocked = STATE.permissionPreset === 'readonly_patrol' && writeCount > 0;
+    const toolList = Array.isArray(p.tool_descriptors) ? p.tool_descriptors : [];
+    const disabledToolCnt = toolList.filter(t => disabledSet.has(t.full_name) || disabledSet.has(t.short_name)).length;
     const badgeCls = !permitted
       ? 'bg-slate-100 text-slate-500'
-      : (isRO ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700');
-    const badgeText = !permitted ? '权限受限' : (isRO ? '只读' : '受控读写');
+      : (writeBlocked ? 'bg-rose-50 text-rose-700' : (isRO ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'));
+    const badgeText = !permitted
+      ? '权限受限'
+      : (writeBlocked ? `只读屏蔽 ${writeCount} 写工具` : (isRO ? '只读' : '受控读写'));
 
     if (box) {
       const card = document.createElement('label');
@@ -1726,12 +2038,12 @@ function renderPlugins() {
       card.innerHTML = `
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-xs font-mono font-semibold text-slate-900 truncate">${esc(p.name)}</span>
               <span class="text-[10px] px-1.5 py-0.5 rounded shrink-0 ${badgeCls}">${badgeText}</span>
             </div>
             <div class="text-[10px] text-slate-500 mt-0.5">
-              ${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks
+              ${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks${disabledToolCnt ? ` · 已禁 ${disabledToolCnt} 工具` : ''}
             </div>
           </div>
           <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb dsh-switch-input" />
@@ -1741,24 +2053,28 @@ function renderPlugins() {
     }
 
     if (pageBox) {
-      const row = document.createElement('label');
-      row.className = `flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl transition ${
-        !permitted ? 'opacity-55 cursor-not-allowed' : 'hover:bg-slate-100/80 cursor-pointer'
+      const row = document.createElement('div');
+      row.className = `flex items-center justify-between gap-3 px-3.5 py-3 rounded-2xl transition ${
+        !permitted ? 'opacity-55' : 'hover:bg-slate-100/80'
       }`;
       row.innerHTML = `
-        <div class="flex items-center gap-3.5 min-w-0">
+        <button type="button" data-open-plugin="${esc(p.name)}" class="plugin-open-detail-btn flex-1 flex items-center gap-3.5 min-w-0 text-left">
           ${getPluginIconTileHtml(p.name)}
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-sm font-semibold text-slate-900">${esc(p.display_name || p.name)}</span>
               <span class="text-[10px] font-mono text-slate-400">${esc(p.name)}</span>
               <span class="px-1.5 py-0.5 text-[10px] font-medium rounded ${badgeCls}">${badgeText}</span>
+              ${disabledToolCnt ? `<span class="px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-500 rounded">已禁用 ${disabledToolCnt} 工具</span>` : ''}
             </div>
             <p class="text-xs text-slate-500 mt-0.5 truncate">${esc(p.description || '')}</p>
-            <div class="text-[10px] font-mono text-slate-400 mt-0.5">${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks</div>
+            <div class="text-[10px] font-mono text-slate-400 mt-0.5">${toolList.length} Tools · ${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks</div>
           </div>
+        </button>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <button type="button" data-open-plugin="${esc(p.name)}" class="plugin-open-detail-btn px-2 py-1 rounded-lg text-[11px] text-slate-500 hover:bg-white hover:text-slate-900 transition">配置 ›</button>
+          <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb dsh-switch-input shrink-0" />
         </div>
-        <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb dsh-switch-input shrink-0" />
       `;
       pageBox.appendChild(row);
     }
@@ -1805,7 +2121,7 @@ function renderRuntimeMcps() {
   }
 }
 
-function togglePlugin(name, on) {
+function togglePlugin(name, on, { persist = false } = {}) {
   if (on && !STATE.enabledPlugins.includes(name)) STATE.enabledPlugins.push(name);
   if (!on) STATE.enabledPlugins = STATE.enabledPlugins.filter(x => x !== name);
   renderPlugins();
@@ -1813,6 +2129,15 @@ function togglePlugin(name, on) {
   renderInspectorConstraints();
   renderDynamicComposerSlots();
   renderDynamicStartersAndSlash();
+  if (STATE.activePluginDetail) renderPluginDetailView();
+  if (persist) {
+    savePluginSettings(
+      { default_enabled_plugins: [...STATE.enabledPlugins] },
+      '已保存为全局默认插件配置，刷新不丢失',
+    );
+  } else {
+    showToast(`当前会话已临时${on ? '启用' : '停用'} ${name}（全局默认不变）`, 'info', 2000);
+  }
 }
 
 function renderDynamicComposerSlots() {
@@ -2020,6 +2345,7 @@ function startNewSession() {
   thread.appendChild(welcome);
   switchMainView('chat');
   syncChatEmptyLayout();
+  resetContextTelemetryUI();
   restoreComposerDraft(null);
   updateSessionContextBar();
   renderSessionList();
@@ -2135,7 +2461,11 @@ async function loadSession(sid) {
       hydrateSavedAssistantTurn(turn, m, resolvedApprovalIds);
     }
   }
-  if (data.context_telemetry) updateContextInspector(data.context_telemetry);
+  if (savedMsgs.length > 0 && data.context_telemetry) {
+    updateContextInspector(data.context_telemetry, { hasMessages: true });
+  } else {
+    resetContextTelemetryUI();
+  }
   updateDrawerBadgeCount();
   renderCitationListStrip();
   updateSessionContextBar();
@@ -2144,7 +2474,37 @@ async function loadSession(sid) {
   scrollToBottom(true);
 }
 
-function updateContextInspector(tel) {
+function resetContextTelemetryUI() {
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  const setW = (id, w) => { const el = document.getElementById(id); if (el) el.style.width = w; };
+  const compactBtn = document.getElementById('compact-composer-btn');
+  if (compactBtn) compactBtn.hidden = true;
+  const ctxPill = document.getElementById('composer-ctx-pill');
+  if (ctxPill) {
+    ctxPill.textContent = '0%';
+    ctxPill.className = 'px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]';
+  }
+  setTxt('ctx-pct', '0%');
+  setTxt('insights-ctx-pct', '0%');
+  setTxt('sidebar-ctx-badge', '0%');
+  setW('bar-layer0', '0%');
+  setW('bar-layer1', '0%');
+  setW('bar-layer2', '0%');
+  setW('insights-bar-l0', '0%');
+  setW('insights-bar-l1', '0%');
+  setW('insights-bar-l2', '0%');
+  setTxt('ctx-l0', '0');
+  setTxt('ctx-l1', '0');
+  setTxt('ctx-l2', '0');
+  setTxt('insights-ctx-l0', '0');
+  setTxt('insights-ctx-l1', '0');
+  setTxt('insights-ctx-l2', '0');
+  setTxt('ctx-tokens', '~0');
+  setTxt('insights-ctx-tokens', '~0');
+  setTxt('insights-rtctx-status', '新会话待初始化');
+}
+
+function updateContextInspector(tel, { hasMessages = true } = {}) {
   if (!tel) return;
   const l = tel.layers || {};
   const l0 = Number(tel.layer0_stable_prefix_chars ?? l.layer0_stable_prefix_chars ?? 0);
@@ -2153,17 +2513,24 @@ function updateContextInspector(tel) {
     (tel.layer1_history_chars ?? l.layer1_history_chars ?? 0)
   );
   const l2 = Number(tel.layer2_dynamic_chars ?? l.layer2_dynamic_chars ?? 0);
-  const total = Math.max(1, Number(tel.budget_chars || 6400));
+  const total = Math.max(1, Number(tel.budget_chars || 85197));
   const pct = Number(tel.utilization_pct ?? tel.usage_pct ?? Math.min(100, Math.round(((l0 + l1 + l2) / total) * 1000) / 10));
   const roundedPct = Math.min(100, Math.round(pct));
+  const pillLabel = pct > 0 && pct < 1 ? '<1%' : `${roundedPct}%`;
+  const winK = tel.context_window_tokens ? `${Math.round(Number(tel.context_window_tokens) / 1000)}k` : '';
   document.getElementById('ctx-pct').textContent = `${pct}%`;
   const insPct = document.getElementById('insights-ctx-pct');
   if (insPct) insPct.textContent = `${pct}%`;
   const sbCtx = document.getElementById('sidebar-ctx-badge');
-  if (sbCtx) sbCtx.textContent = `${roundedPct}%`;
+  if (sbCtx) sbCtx.textContent = pillLabel;
+  const compactBtn = document.getElementById('compact-composer-btn');
+  if (compactBtn) {
+    compactBtn.hidden = !hasMessages;
+    compactBtn.title = `当前模型上下文占用 ${pct}%（~${tel.estimated_tokens || 0}${winK ? ` / ${winK}` : ''} tok，点击压缩多轮历史 /compact）`;
+  }
   const ctxPill = document.getElementById('composer-ctx-pill');
   if (ctxPill) {
-    ctxPill.textContent = `${roundedPct}%`;
+    ctxPill.textContent = pillLabel;
     const toneCls = roundedPct >= 85
       ? 'bg-rose-100 text-rose-700 font-semibold'
       : (roundedPct >= 65 ? 'bg-amber-100 text-amber-800 font-semibold' : 'bg-slate-100 text-slate-500');
@@ -3999,9 +4366,12 @@ document.getElementById('nav-view-insights')?.addEventListener('click', () => sw
 document.getElementById('permission-preset-picker')?.addEventListener('change', e => {
   const val = String(e.target.value || 'guarded_standard');
   STATE.permissionPreset = val;
+  renderPlugins();
+  renderBuiltinConfigList();
+  if (STATE.activePluginDetail) renderPluginDetailView();
   const labelMap = {
     guarded_standard: '已切换为「受控运维模式」（写操作强制对话内审批）',
-    readonly_patrol: '已切换为「只读巡检模式」（确定性禁止一切写操作）',
+    readonly_patrol: '已切换为「只读巡检模式」（确定性禁止一切写操作，插件页已同步置灰写工具）',
     lab_auto_review: '已切换为「台架自动审查模式」（隔离工作区报告写入自动放行，设备操作仍须人工审批）',
   };
   showToast(labelMap[val] || `已切换权限模式：${val}`, 'info', 2600);
@@ -4036,7 +4406,49 @@ document.getElementById('cache-toggle')?.addEventListener('change', e => {
 });
 document.getElementById('plugin-page-list')?.addEventListener('change', e => {
   const cb = e.target.closest('.plugin-toggle-cb');
-  if (cb && cb.dataset.pluginName) togglePlugin(cb.dataset.pluginName, cb.checked);
+  if (cb && cb.dataset.pluginName) togglePlugin(cb.dataset.pluginName, cb.checked, { persist: true });
+});
+document.getElementById('plugin-page-list')?.addEventListener('click', e => {
+  const openBtn = e.target.closest('.plugin-open-detail-btn');
+  if (openBtn && openBtn.dataset.openPlugin) openPluginDetail('plugin', openBtn.dataset.openPlugin);
+});
+document.getElementById('builtin-config-list')?.addEventListener('click', e => {
+  const openBtn = e.target.closest('.builtin-config-open-btn');
+  if (openBtn && openBtn.dataset.openBuiltin) openPluginDetail('builtin', openBtn.dataset.openBuiltin);
+});
+document.getElementById('plugin-detail-back-btn')?.addEventListener('click', closePluginDetail);
+document.getElementById('plugin-detail-body')?.addEventListener('change', e => {
+  const enableCb = e.target.closest('.plugin-detail-enable-cb');
+  if (enableCb && enableCb.dataset.pluginName) {
+    togglePlugin(enableCb.dataset.pluginName, enableCb.checked, { persist: true });
+    return;
+  }
+  const toolCb = e.target.closest('.plugin-tool-toggle-cb');
+  if (toolCb && toolCb.dataset.toolFull) {
+    const fullName = toolCb.dataset.toolFull;
+    const nextDisabled = new Set(STATE.disabledTools || []);
+    if (toolCb.checked) nextDisabled.delete(fullName);
+    else nextDisabled.add(fullName);
+    STATE.disabledTools = Array.from(nextDisabled).sort();
+    savePluginSettings(
+      { disabled_tools: STATE.disabledTools },
+      toolCb.checked ? `已恢复工具 ${fullName}` : `已单独禁用工具 ${fullName}`,
+    );
+  }
+});
+document.getElementById('plugin-detail-body')?.addEventListener('submit', e => {
+  const form = e.target.closest('#plugin-detail-config-form');
+  if (!form) return;
+  e.preventDefault();
+  const secId = form.dataset.sectionId;
+  if (!secId) return;
+  const values = {};
+  form.querySelectorAll('input[name]').forEach(inp => {
+    const key = inp.name;
+    const ftype = inp.dataset.fieldType;
+    values[key] = ftype === 'boolean' ? Boolean(inp.checked) : Number(inp.value);
+  });
+  savePluginSettings({ plugin_configs: { [secId]: values } }, '参数配置已持久化保存');
 });
 document.getElementById('runtime-mcp-page-list')?.addEventListener('click', e => {
   const btn = e.target.closest('.mcp-disconnect-btn');
@@ -4278,7 +4690,7 @@ composerBox?.addEventListener('drop', e => {
 // 事件委托：插件、MCP、快捷芯片、Starter、会话、对话线程、工作区、API Key
 document.getElementById('plugin-list')?.addEventListener('change', e => {
   const cb = e.target.closest('.plugin-toggle-cb');
-  if (cb && cb.dataset.pluginName) togglePlugin(cb.dataset.pluginName, cb.checked);
+  if (cb && cb.dataset.pluginName) togglePlugin(cb.dataset.pluginName, cb.checked, { persist: false });
 });
 document.getElementById('runtime-mcp-list')?.addEventListener('click', e => {
   const btn = e.target.closest('.mcp-disconnect-btn');

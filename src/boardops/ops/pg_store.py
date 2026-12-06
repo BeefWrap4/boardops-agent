@@ -333,6 +333,18 @@ class PostgresTraceStore:
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_pg_session_events_sid ON session_events(tenant_id, session_id, seq)",
+            """
+            CREATE TABLE IF NOT EXISTS user_plugin_settings (
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                owner_user_id TEXT NOT NULL,
+                default_enabled_plugins_json JSONB,
+                disabled_tools_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                plugin_configs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                revision INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, owner_user_id)
+            )
+            """,
         ]
         self._can_set_role = True
         with self._pool.connection() as conn:
@@ -416,6 +428,7 @@ class PostgresTraceStore:
             "action_idempotency_keys",
             "outbox_events",
             "session_events",
+            "user_plugin_settings",
         )
         rls_stmts = [
             """
@@ -434,6 +447,7 @@ class PostgresTraceStore:
             ("chat_sessions", "owner_user_id", "('platform_admin')"),
             ("chat_messages", "owner_user_id", "('platform_admin')"),
             ("session_events", "owner_user_id", "('platform_admin')"),
+            ("user_plugin_settings", "owner_user_id", "('platform_admin')"),
             ("conversation_turns", "owner_user_id", "('platform_admin')"),
             ("user_memories", "owner_user_id", "('platform_admin')"),
             ("tool_approval_checkpoints", "owner_user_id", "('platform_admin', 'oncall_admin')"),
@@ -1966,6 +1980,135 @@ class PostgresTraceStore:
         forked["parent_session_id"] = source_session_id
         forked["inherited_messages"] = len(src_msgs)
         return forked
+
+    def get_user_plugin_settings(
+        self,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str | None = None,
+    ) -> dict[str, Any]:
+        from boardops.harness.plugin_settings import (
+            normalize_disabled_tools,
+            normalize_plugin_configs,
+        )
+
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "engineer") as conn:
+            row = conn.execute(
+                """
+                SELECT default_enabled_plugins_json, disabled_tools_json, plugin_configs_json, revision, updated_at
+                FROM user_plugin_settings
+                WHERE tenant_id = %s AND owner_user_id = %s
+                """,
+                (tenant_id, owner_user_id),
+            ).fetchone()
+        if not row:
+            return {
+                "default_enabled_plugins": None,
+                "disabled_tools": [],
+                "plugin_configs": normalize_plugin_configs(None),
+                "revision": 0,
+                "updated_at": "",
+            }
+        raw_enabled = row["default_enabled_plugins_json"]
+        if isinstance(raw_enabled, str):
+            raw_enabled = json.loads(raw_enabled)
+        raw_disabled = row["disabled_tools_json"]
+        if isinstance(raw_disabled, str):
+            raw_disabled = json.loads(raw_disabled)
+        raw_cfgs = row["plugin_configs_json"]
+        if isinstance(raw_cfgs, str):
+            raw_cfgs = json.loads(raw_cfgs)
+        return {
+            "default_enabled_plugins": [str(x) for x in raw_enabled] if isinstance(raw_enabled, list) else None,
+            "disabled_tools": normalize_disabled_tools(raw_disabled),
+            "plugin_configs": normalize_plugin_configs(raw_cfgs),
+            "revision": int(row["revision"] or 1),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def save_user_plugin_settings(
+        self,
+        *,
+        tenant_id: str = "default",
+        owner_user_id: str = "u_oncall",
+        role: str | None = None,
+        default_enabled_plugins: Any = None,
+        update_default_enabled: bool = False,
+        disabled_tools: list[str] | None = None,
+        plugin_configs: dict[str, Any] | None = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        from boardops.harness.plugin_settings import (
+            normalize_disabled_tools,
+            normalize_plugin_configs,
+        )
+
+        now = datetime.now(UTC).isoformat()
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "engineer") as conn:
+            row = conn.execute(
+                """
+                SELECT default_enabled_plugins_json, disabled_tools_json, plugin_configs_json, revision
+                FROM user_plugin_settings
+                WHERE tenant_id = %s AND owner_user_id = %s
+                FOR UPDATE
+                """,
+                (tenant_id, owner_user_id),
+            ).fetchone()
+            cur_rev = int(row["revision"]) if row else 0
+            if expected_revision is not None and int(expected_revision) != cur_rev:
+                raise ValueError(f"REVISION_CONFLICT:{cur_rev}")
+
+            cur_enabled = row["default_enabled_plugins_json"] if row else None
+            if isinstance(cur_enabled, str):
+                cur_enabled = json.loads(cur_enabled)
+            cur_disabled = row["disabled_tools_json"] if row else []
+            if isinstance(cur_disabled, str):
+                cur_disabled = json.loads(cur_disabled)
+            cur_cfgs_raw = row["plugin_configs_json"] if row else None
+            if isinstance(cur_cfgs_raw, str):
+                cur_cfgs_raw = json.loads(cur_cfgs_raw)
+            cur_cfgs = normalize_plugin_configs(cur_cfgs_raw)
+
+            next_enabled = (
+                ([str(x) for x in default_enabled_plugins] if isinstance(default_enabled_plugins, list) else None)
+                if update_default_enabled
+                else cur_enabled
+            )
+            next_disabled = normalize_disabled_tools(disabled_tools) if disabled_tools is not None else normalize_disabled_tools(cur_disabled)
+            next_cfgs = normalize_plugin_configs(plugin_configs, base=cur_cfgs) if plugin_configs is not None else cur_cfgs
+            next_rev = cur_rev + 1
+
+            conn.execute(
+                """
+                INSERT INTO user_plugin_settings (
+                    tenant_id, owner_user_id, default_enabled_plugins_json, disabled_tools_json,
+                    plugin_configs_json, revision, updated_at
+                ) VALUES (%s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)
+                ON CONFLICT (tenant_id, owner_user_id) DO UPDATE SET
+                    default_enabled_plugins_json=EXCLUDED.default_enabled_plugins_json,
+                    disabled_tools_json=EXCLUDED.disabled_tools_json,
+                    plugin_configs_json=EXCLUDED.plugin_configs_json,
+                    revision=EXCLUDED.revision,
+                    updated_at=EXCLUDED.updated_at
+                """,
+                (
+                    tenant_id,
+                    owner_user_id,
+                    json.dumps(next_enabled, ensure_ascii=False) if next_enabled is not None else None,
+                    json.dumps(next_disabled, ensure_ascii=False),
+                    json.dumps(next_cfgs, ensure_ascii=False),
+                    next_rev,
+                    now,
+                ),
+            )
+        return {
+            "default_enabled_plugins": next_enabled,
+            "disabled_tools": next_disabled,
+            "plugin_configs": next_cfgs,
+            "revision": next_rev,
+            "updated_at": now,
+        }
 
     # ==================== v4.0 IAM / 多租户 / API Key / 审计 / JWT 吊销 ====================
 

@@ -66,6 +66,10 @@ class ToolHub:
     def get(self, full_name: str) -> ToolDescriptor | None:
         return self._descriptors.get(full_name)
 
+    def list_all_descriptors(self) -> list[ToolDescriptor]:
+        """返回已注册的全部工具描述符快照（供插件管理详情页展示工具元数据）。"""
+        return list(self._descriptors.values())
+
     def list_visible_tools(
         self,
         *,
