@@ -39,6 +39,7 @@ from boardops.harness.registry import PluginRegistry
 from boardops.harness.sandbox import resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.llm.client import LLMGateway, ProviderName, ToolCallChunk
+from boardops.ops.guardrails import redact_sensitive_info
 from boardops.ops.quota import FinOpsQuotaManager, QuotaExceededError
 from boardops.ops.security import mint_approval_token
 from boardops.ops.telemetry import record_approval_interrupt, record_plugin_execution
@@ -949,6 +950,10 @@ class UniversalAgentLoop:
         subagent_usage_records: list[tuple[int, int, int, int]] = []
         latest_plan_steps: list[dict[str, Any]] = []
         auto_compaction_count = 0
+        ttft_ms: float | None = None
+        total_model_ms = 0.0
+        total_tool_ms = 0.0
+        turn_artifacts: list[dict[str, Any]] = []
         ws_root = self._resolve_workspace_root(principal, session_id)
 
         def _mark_tainted() -> None:
@@ -1034,6 +1039,7 @@ class UniversalAgentLoop:
                 step_tokens.clear()
                 step_calls.clear()
                 cancelled_mid = False
+                t_llm_step = time.perf_counter()
                 try:
                     for ev in self.llm.generate_agent_turn_stream(
                         messages,
@@ -1050,6 +1056,8 @@ class UniversalAgentLoop:
                         if etype == "model_fallback":
                             yield {"event": "model_fallback", **ev}
                         elif etype == "token":
+                            if ttft_ms is None:
+                                ttft_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
                             delta = str(ev["delta"])
                             usage_acc["est_out"] += max(1, len(delta) // 3)
                             step_tokens.append(delta)
@@ -1069,6 +1077,7 @@ class UniversalAgentLoop:
                             usage_acc["out"] = total_out_toks
                             usage_acc["cached"] = total_cached_toks
                             usage_acc["model"] = active_model_used
+                    total_model_ms += (time.perf_counter() - t_llm_step) * 1000.0
                     break
                 except Exception as llm_exc:
                     self._record_session_event(
@@ -1372,20 +1381,7 @@ class UniversalAgentLoop:
             yield from flushed_events
 
             for call, desc, raw_res, lat_ms, err_msg, _call_evs in executed:
-                step_item = {
-                    "plugin": desc.plugin,
-                    "tool": desc.short_name,
-                    "status": "error" if err_msg else "ok",
-                    "latency_ms": lat_ms,
-                    "summary": (
-                        f"调用 {desc.plugin}/{desc.short_name} 失败：{err_msg}"
-                        if err_msg
-                        else f"调用 {desc.plugin}/{desc.short_name} 完成（{lat_ms}ms）"
-                    ),
-                }
-                steps_log.append(step_item)
-                yield {"event": "step", **step_item}
-
+                total_tool_ms += float(lat_ms or 0.0)
                 post = self.hooks.run_post_tool_use(
                     desc,
                     raw_res,
@@ -1417,8 +1413,54 @@ class UniversalAgentLoop:
                     )
 
                 spill_loc = post.spill_ref.locator if post.spill_ref is not None else None
+                # 捕获通过 load_skill 按需加载的技能名称，确保在上下文洞察中准确回填
+                if desc.short_name == "load_skill" and isinstance(raw_res, dict):
+                    sk_name = str(raw_res.get("skill") or raw_res.get("name") or call.arguments.get("skill_name") or "").strip()
+                    if sk_name and sk_name not in loaded_skills:
+                        loaded_skills.append(sk_name)
+                # 捕获本轮写入的工作区报告或 Spill 产物，供助手页脚展示「产物交付卡」直开右侧预览
+                if desc.short_name == "write_workspace_file" and isinstance(raw_res, dict) and raw_res.get("written"):
+                    rel_p = str(raw_res.get("path") or call.arguments.get("path") or "").strip()
+                    if rel_p:
+                        turn_artifacts.append(
+                            {
+                                "path": rel_p,
+                                "kind": "workspace_file",
+                                "label": rel_p.split("/")[-1],
+                                "subtitle": f"工作区产物 · {int(raw_res.get('bytes') or 0)} 字节",
+                            }
+                        )
+                elif spill_loc:
+                    turn_artifacts.append(
+                        {
+                            "path": spill_loc,
+                            "kind": "spill",
+                            "label": spill_loc.split("/")[-1],
+                            "subtitle": f"{desc.short_name} 超长输出完整日志",
+                        }
+                    )
+
+                in_prev_raw, _ = redact_sensitive_info(json.dumps(call.arguments or {}, ensure_ascii=False, default=str))
+                out_prev_raw = post.safe_content or ""
+                step_item = {
+                    "call_id": call.call_id,
+                    "plugin": desc.plugin,
+                    "tool": desc.short_name,
+                    "status": "error" if err_msg else "ok",
+                    "latency_ms": lat_ms,
+                    "summary": (
+                        f"执行失败：{err_msg[:120]}"
+                        if err_msg
+                        else f"已完成 {desc.plugin}/{desc.short_name}"
+                    ),
+                    "input_preview": in_prev_raw[:600],
+                    "output_preview": out_prev_raw[:1000],
+                    "error_summary": str(err_msg)[:240] if err_msg else "",
+                }
                 if spill_loc:
                     step_item["spill_locator"] = spill_loc
+                steps_log.append(step_item)
+                yield {"event": "step", **step_item}
                 self._record_session_event(
                     session_id,
                     "tool/result",
@@ -1499,7 +1541,7 @@ class UniversalAgentLoop:
 
             # 若本步包含需要审批的高危写工具，在同行只读工具结果落入 messages 后统一挂起审批卡（并先完成本轮 FinOps 记账与用户记忆持久化）
             if interrupt_calls:
-                icall, idesc, igate = interrupt_calls[0]
+                icall, idesc, _igate = interrupt_calls[0]
                 for extra_call, extra_desc, _ in interrupt_calls[1:]:
                     messages.append(
                         {
@@ -1538,6 +1580,28 @@ class UniversalAgentLoop:
                     {"checkpoint_id": ckpt_id, "tool": idesc.full_name, "risk_level": idesc.risk_level, "tainted": tainted_by_external},
                     principal=principal,
                 )
+                field_labels = {
+                    "module_id": "目标模块",
+                    "target_device": "目标设备",
+                    "package_id": "固件包 ID",
+                    "target_version": "目标版本",
+                    "target_bank": "目标分区",
+                    "switch_active": "倒换主备区",
+                    "path": "文件路径",
+                    "reason": "变更原因",
+                }
+                summary_fields = [
+                    {"label": field_labels.get(str(k), str(k)), "value": str(v)[:160]}
+                    for k, v in (icall.arguments or {}).items()
+                    if str(k) != "content"
+                ][:8]
+                if "content" in (icall.arguments or {}):
+                    summary_fields.append(
+                        {"label": "写入内容", "value": f"{len(str(icall.arguments.get('content') or ''))} 字符"}
+                    )
+                clean_reason = (
+                    f"插件 {idesc.plugin} 请求执行 {idesc.short_name}（风险等级：{idesc.risk_level}），需值班人员确认后放行。"
+                )
                 approval_payload = {
                     "checkpoint_id": ckpt_id,
                     "thread_id": ckpt_id,
@@ -1545,18 +1609,21 @@ class UniversalAgentLoop:
                     "plugin": idesc.plugin,
                     "action_name": idesc.full_name,
                     "tool_name": idesc.full_name,
-                    "target_device": str(icall.arguments.get("target_device") or icall.arguments.get("path") or idesc.plugin),
+                    "target_device": str(
+                        icall.arguments.get("module_id")
+                        or icall.arguments.get("target_device")
+                        or icall.arguments.get("path")
+                        or idesc.plugin
+                    ),
                     "arguments": icall.arguments,
+                    "summary_fields": summary_fields,
                     "risk_level": idesc.risk_level,
                     "tainted": tainted_by_external,
-                    "reason": igate.message,
+                    "reason": clean_reason,
                 }
                 pause_md = (
-                    f"> 🛡️ 高危写操作等待你的审批：插件 **`{idesc.plugin}`** 请求执行 `{idesc.short_name}`"
-                    f"（风险等级：`{idesc.risk_level}`）。请在下方审批卡片核对参数并确认。"
+                    f"操作 **`{idesc.short_name}`**（`{idesc.plugin}`）已暂停，等待你在底部审批面板确认参数后继续。"
                 )
-                if tainted_by_external:
-                    pause_md += "\n\n> ⚠️ **间接提示注入警示**：本轮曾读取外部不可信内容，请格外核对写入目标与参数！"
                 yield {"event": "token", "delta": pause_md}
                 yield {"event": "approval_required", **approval_payload}
                 # 防止审批暂停早退绕过 FinOps 计费与用户回合历史落盘
@@ -1658,6 +1725,8 @@ class UniversalAgentLoop:
             ui_blocks.insert(0, {"type": "plan", "steps": latest_plan_steps})
         if all_citations:
             ui_blocks.append({"type": "citations", "items": all_citations})
+        if turn_artifacts:
+            ui_blocks.append({"type": "artifacts", "items": turn_artifacts})
 
         ctx_tel = build_context_telemetry(
             stable_prefix=stable_prefix,
@@ -1681,6 +1750,16 @@ class UniversalAgentLoop:
             permission_preset=permission_preset,
         )
         elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        eff_out_for_tps = total_out_toks or int(usage_acc.get("est_out") or 0)
+        tps = round(eff_out_for_tps / max(0.05, total_model_ms / 1000.0), 1) if total_model_ms > 0 and eff_out_for_tps > 0 else 0.0
+        timing_stats = {
+            "elapsed_ms": elapsed_ms,
+            "ttft_ms": ttft_ms if ttft_ms is not None else elapsed_ms,
+            "model_ms": round(total_model_ms, 1),
+            "tool_ms": round(total_tool_ms, 1),
+            "tps": tps,
+            "step_count": len(steps_log),
+        }
         self._record_session_event(
             session_id,
             "turn/end",
@@ -1705,6 +1784,8 @@ class UniversalAgentLoop:
                 "input_tokens": total_in_toks,
                 "output_tokens": total_out_toks,
                 "cached_tokens": total_cached_toks,
+                "timing": timing_stats,
+                "artifacts": turn_artifacts,
                 "context_telemetry": ctx_tel,
             },
             tenant_id=principal.tenant_id,
@@ -1722,6 +1803,8 @@ class UniversalAgentLoop:
             "input_tokens": total_in_toks,
             "output_tokens": total_out_toks,
             "cached_tokens": total_cached_toks,
+            "timing": timing_stats,
+            "artifacts": turn_artifacts,
             "cancelled": was_cancelled,
             "quota": quota_after,
             "answer": answer,

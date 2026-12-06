@@ -1,7 +1,7 @@
 {
   "name": "boardops-diagnostics",
   "displayName": "BoardOps Log Patrol, Issue Triage & Register Diagnostics",
-  "version": "5.0.0",
+  "version": "5.3.0",
   "category": "diagnostics",
   "accessMode": "read-only",
   "description": "严格只读的现网四类离线日志巡检（Run/Alarm/Blackbox/OS）、测试与现网问题单多源取证定位、芯片寄存器十六进制位域精确解码及 7 节点告警根因诊断插件。",

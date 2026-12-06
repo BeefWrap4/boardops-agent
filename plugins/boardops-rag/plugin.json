@@ -1,7 +1,7 @@
 {
   "name": "boardops-rag",
   "displayName": "BoardOps Equipment Knowledge & Vision (RAG)",
-  "version": "5.0.0",
+  "version": "5.3.0",
   "category": "knowledge",
   "accessMode": "read-only",
   "description": "只读通信与硬件多源知识库混合检索（Qdrant 原生 Dense+Sparse+Chunk 级 ACL：芯片手册 / OAM 巡检 SOP / 版本发布与已知问题单 / 历史复盘）与波形/时序图多模态理解插件。",

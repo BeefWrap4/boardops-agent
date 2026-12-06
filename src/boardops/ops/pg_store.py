@@ -368,6 +368,7 @@ class PostgresTraceStore:
                 ("ingest_jobs", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
                 ("ingest_jobs", "lease_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
                 ("chat_sessions", "tainted", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("chat_sessions", "pinned", "BOOLEAN NOT NULL DEFAULT FALSE"),
                 ("outbox_events", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
                 ("outbox_events", "locked_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
                 ("outbox_events", "attempts", "INTEGER NOT NULL DEFAULT 0"),
@@ -1529,6 +1530,8 @@ class PostgresTraceStore:
             "summary_text": r["summary_text"],
             "message_count": int(r["message_count"]),
             "tainted": bool(r.get("tainted", False)),
+            "pinned": bool(r.get("pinned", False)),
+            "pending_approval_count": int(r.get("pending_approval_count") or 0),
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
         }
@@ -1591,21 +1594,152 @@ class PostgresTraceStore:
             with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "viewer") as conn:
                 if role == "platform_admin":
                     rows = conn.execute(
-                        "SELECT * FROM chat_sessions WHERE tenant_id = %s ORDER BY updated_at DESC LIMIT %s",
+                        """
+                        SELECT s.*,
+                               (
+                                   SELECT COUNT(*)
+                                   FROM tool_approval_checkpoints c
+                                   WHERE c.session_id = s.session_id
+                                     AND c.tenant_id = s.tenant_id
+                                     AND c.status = 'pending'
+                               ) AS pending_approval_count
+                        FROM chat_sessions s
+                        WHERE s.tenant_id = %s
+                        ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
+                        LIMIT %s
+                        """,
                         (tenant_id, limit),
                     ).fetchall()
                 else:
                     rows = conn.execute(
-                        "SELECT * FROM chat_sessions WHERE tenant_id = %s AND owner_user_id = %s ORDER BY updated_at DESC LIMIT %s",
+                        """
+                        SELECT s.*,
+                               (
+                                   SELECT COUNT(*)
+                                   FROM tool_approval_checkpoints c
+                                   WHERE c.session_id = s.session_id
+                                     AND c.tenant_id = s.tenant_id
+                                     AND c.status = 'pending'
+                               ) AS pending_approval_count
+                        FROM chat_sessions s
+                        WHERE s.tenant_id = %s AND s.owner_user_id = %s
+                        ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
+                        LIMIT %s
+                        """,
                         (tenant_id, owner_user_id, limit),
                     ).fetchall()
             return [self._decode_session_row(r) for r in rows]
         with self._system_lookup_connection() as conn:
             rows = conn.execute(
-                "SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT %s",
+                """
+                SELECT s.*,
+                       (
+                           SELECT COUNT(*)
+                           FROM tool_approval_checkpoints c
+                           WHERE c.session_id = s.session_id
+                             AND c.tenant_id = s.tenant_id
+                             AND c.status = 'pending'
+                       ) AS pending_approval_count
+                FROM chat_sessions s
+                ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
+                LIMIT %s
+                """,
                 (limit,),
             ).fetchall()
         return [self._decode_session_row(r) for r in rows]
+
+    def update_chat_session_meta(
+        self,
+        session_id: str,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, Any] | None:
+        existing = self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if existing is None:
+            return None
+        eff_tid = tenant_id or existing["tenant_id"]
+        eff_uid = owner_user_id or existing["owner_user_id"]
+        sets: list[str] = []
+        vals: list[Any] = []
+        if title is not None:
+            sets.append("title = %s")
+            vals.append(title.strip()[:80])
+        if pinned is not None:
+            sets.append("pinned = %s")
+            vals.append(bool(pinned))
+        if not sets:
+            return existing
+        if title is not None:
+            sets.append("updated_at = %s")
+            vals.append(datetime.now(UTC).isoformat())
+        vals.extend([session_id, eff_tid])
+        with self.tenant_scoped_connection(eff_tid, eff_uid, role or "viewer") as conn:
+            conn.execute(
+                f"UPDATE chat_sessions SET {', '.join(sets)} WHERE session_id = %s AND tenant_id = %s",
+                tuple(vals),
+            )
+        return self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+
+    def list_pending_session_checkpoints(
+        self,
+        session_id: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if tenant_id is not None and owner_user_id is not None:
+            with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "viewer") as conn:
+                if role in ("platform_admin", "oncall_admin"):
+                    rows = conn.execute(
+                        "SELECT * FROM tool_approval_checkpoints WHERE session_id = %s AND tenant_id = %s AND status = 'pending' ORDER BY created_at DESC LIMIT 5",
+                        (session_id, tenant_id),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT * FROM tool_approval_checkpoints WHERE session_id = %s AND tenant_id = %s AND owner_user_id = %s AND status = 'pending' ORDER BY created_at DESC LIMIT 5",
+                        (session_id, tenant_id, owner_user_id),
+                    ).fetchall()
+        else:
+            with self._system_lookup_connection() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM tool_approval_checkpoints WHERE session_id = %s AND status = 'pending' ORDER BY created_at DESC LIMIT 5",
+                    (session_id,),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            args_val = r["arguments_json"]
+            if isinstance(args_val, str):
+                args_val = json.loads(args_val or "{}")
+            out.append(
+                {
+                    "checkpoint_id": r["checkpoint_id"],
+                    "thread_id": r["checkpoint_id"],
+                    "session_id": r["session_id"],
+                    "plugin": r["plugin"],
+                    "action_name": r["tool_name"],
+                    "tool_name": r["tool_name"],
+                    "arguments": args_val if isinstance(args_val, dict) else {},
+                    "risk_level": r["risk_level"],
+                    "tainted": bool(r["tainted"]),
+                    "created_at": r["created_at"],
+                }
+            )
+        return out
 
     def rename_chat_session(
         self,

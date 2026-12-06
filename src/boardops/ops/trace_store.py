@@ -389,6 +389,8 @@ class TraceAndMemoryStore:
             cs_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
             if "tainted" not in cs_cols:
                 self._conn.execute("ALTER TABLE chat_sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0")
+            if "pinned" not in cs_cols:
+                self._conn.execute("ALTER TABLE chat_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
             outbox_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(outbox_events)").fetchall()}
             if "tenant_id" not in outbox_cols:
                 self._conn.execute("ALTER TABLE outbox_events ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
@@ -1229,6 +1231,8 @@ class TraceAndMemoryStore:
             "summary_text": r["summary_text"],
             "message_count": int(r["message_count"]),
             "tainted": bool(r["tainted"]) if "tainted" in r.keys() else False,  # noqa: SIM118
+            "pinned": bool(r["pinned"]) if "pinned" in r.keys() else False,  # noqa: SIM118
+            "pending_approval_count": int(r["pending_approval_count"]) if "pending_approval_count" in r.keys() else 0,  # noqa: SIM118
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
         }
@@ -1291,10 +1295,106 @@ class TraceAndMemoryStore:
         params.append(limit)
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM chat_sessions {where} ORDER BY updated_at DESC LIMIT ?",
+                f"""
+                SELECT s.*,
+                       (
+                           SELECT COUNT(*)
+                           FROM tool_approval_checkpoints c
+                           WHERE c.session_id = s.session_id
+                             AND c.tenant_id = s.tenant_id
+                             AND c.status = 'pending'
+                       ) AS pending_approval_count
+                FROM chat_sessions s
+                {where.replace('tenant_id', 's.tenant_id').replace('owner_user_id', 's.owner_user_id')}
+                ORDER BY COALESCE(s.pinned, 0) DESC, s.updated_at DESC
+                LIMIT ?
+                """,
                 tuple(params),
             ).fetchall()
         return [self._row_to_session(r) for r in rows]
+
+    def update_chat_session_meta(
+        self,
+        session_id: str,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, Any] | None:
+        existing = self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+        if existing is None:
+            return None
+        sets: list[str] = []
+        vals: list[Any] = []
+        if title is not None:
+            sets.append("title = ?")
+            vals.append(title.strip()[:80])
+        if pinned is not None:
+            sets.append("pinned = ?")
+            vals.append(1 if pinned else 0)
+        if not sets:
+            return existing
+        if title is not None:
+            sets.append("updated_at = ?")
+            vals.append(datetime.now(UTC).isoformat())
+        vals.extend([session_id, existing["tenant_id"]])
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"UPDATE chat_sessions SET {', '.join(sets)} WHERE session_id = ? AND tenant_id = ?",
+                tuple(vals),
+            )
+        return self.get_chat_session(
+            session_id,
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            role=role,
+        )
+
+    def list_pending_session_checkpoints(
+        self,
+        session_id: str,
+        *,
+        tenant_id: str | None = None,
+        owner_user_id: str | None = None,
+        role: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses = ["session_id = ?", "status = 'pending'"]
+        params: list[Any] = [session_id]
+        if tenant_id is not None:
+            clauses.append("tenant_id = ?")
+            params.append(tenant_id)
+        if owner_user_id is not None and role not in ("platform_admin", "oncall_admin"):
+            clauses.append("owner_user_id = ?")
+            params.append(owner_user_id)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM tool_approval_checkpoints WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT 5",
+                tuple(params),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            out.append(
+                {
+                    "checkpoint_id": r["checkpoint_id"],
+                    "thread_id": r["checkpoint_id"],
+                    "session_id": r["session_id"],
+                    "plugin": r["plugin"],
+                    "action_name": r["tool_name"],
+                    "tool_name": r["tool_name"],
+                    "arguments": json.loads(r["arguments_json"] or "{}"),
+                    "risk_level": r["risk_level"],
+                    "tainted": bool(r["tainted"]),
+                    "created_at": r["created_at"],
+                }
+            )
+        return out
 
     def rename_chat_session(
         self,

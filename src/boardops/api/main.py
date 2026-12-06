@@ -2882,6 +2882,19 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
     prefix, prefix_hash = reg.build_stable_kv_prefix(session.get("enabled_plugins"))
     last_in_toks = 0
     last_cached_toks = 0
+    accum_skills: list[str] = []
+    for m in messages:
+        meta_obj = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+        mt = meta_obj.get("context_telemetry") if isinstance(meta_obj, dict) else None
+        cand_skills: list[Any] = []
+        if isinstance(mt, dict) and isinstance(mt.get("loaded_skills"), list):
+            cand_skills.extend(mt["loaded_skills"])
+        if isinstance(meta_obj.get("loaded_skills"), list):
+            cand_skills.extend(meta_obj["loaded_skills"])
+        for sk in cand_skills:
+            s_str = str(sk).strip()
+            if s_str and s_str not in accum_skills:
+                accum_skills.append(s_str)
     for m in reversed(messages):
         mt = (m.get("meta") or {}).get("context_telemetry") if isinstance(m.get("meta"), dict) else None
         if isinstance(mt, dict):
@@ -2893,21 +2906,33 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
         stable_prefix=prefix,
         stable_prefix_hash=prefix_hash,
         history=history,
-        loaded_skills=[],
+        loaded_skills=accum_skills,
         model=str(session.get("model_name") or ""),
         provider=str(session.get("model_provider") or ""),
         input_tokens=last_in_toks,
         cached_tokens=last_cached_toks,
     )
+    pending_ckpts = (
+        store.list_pending_session_checkpoints(
+            session_id,
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+        )
+        if hasattr(store, "list_pending_session_checkpoints")
+        else []
+    )
     return {
         "session": session,
         "messages": messages,
         "context_telemetry": ctx_tel,
+        "pending_checkpoints": pending_ckpts,
     }
 
 
 class ChatSessionRenameRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=128)
+    title: str | None = Field(default=None, max_length=128)
+    pinned: bool | None = None
 
 
 class ChatSessionForkRequest(BaseModel):
@@ -2993,16 +3018,34 @@ def rename_chat_session(
     )
     if sess is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
-    clean_title = req.title.strip()
-    if not clean_title:
-        raise HTTPException(status_code=400, detail="会话标题不能为空。")
-    updated = store.rename_chat_session(
-        session_id,
-        clean_title,
-        tenant_id=principal.tenant_id,
-        owner_user_id=principal.user_id,
-        role=principal.role,
-    )
+    clean_title: str | None = None
+    if req.title is not None:
+        clean_title = req.title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=400, detail="会话标题不能为空。")
+    if clean_title is None and req.pinned is None:
+        raise HTTPException(status_code=400, detail="请至少提供 title 或 pinned 更新项。")
+    if hasattr(store, "update_chat_session_meta"):
+        updated = store.update_chat_session_meta(
+            session_id,
+            title=clean_title,
+            pinned=req.pinned,
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+        )
+    else:
+        updated = (
+            store.rename_chat_session(
+                session_id,
+                clean_title or sess["title"],
+                tenant_id=principal.tenant_id,
+                owner_user_id=principal.user_id,
+                role=principal.role,
+            )
+            if clean_title is not None
+            else sess
+        )
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
     return updated

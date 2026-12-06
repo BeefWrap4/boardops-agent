@@ -1,7 +1,7 @@
 {
   "name": "boardops-oam-ops",
   "displayName": "BoardOps Station OAM & Safe A/B Bank Upgrade",
-  "version": "5.0.0",
+  "version": "5.3.0",
   "category": "oam",
   "accessMode": "read-write-guarded",
   "description": "站级 WebLMT / OAM 维护网关（BBU-HUB-RRU 三级拓扑与并发会话上限租约治理）、主备区（Active/Standby Bank）受控换包与失败自动回滚，以及隔离工作区报告导出插件。",

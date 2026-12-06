@@ -77,8 +77,9 @@ body.overflow-hidden {
   border-top: 1px solid #F1F5F9;
 }
 
-/* DSH Elevated Floating Composer Card (border: 0 + 0.5px shadow hairline + R24 panel curve) */
+/* DSH Elevated Floating Composer Card (border: 0 + 0.5px shadow hairline + R24 panel curve + container query) */
 .dsh-composer {
+  container-type: inline-size;
   border: 0;
   border-radius: 1.5rem;
   box-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.12), 0 4px 24px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.03);
@@ -86,6 +87,24 @@ body.overflow-hidden {
 
 .dsh-composer:focus-within {
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.28), 0 8px 30px rgba(15, 23, 42, 0.09);
+}
+
+@container (max-width: 560px) {
+  .composer-preset-text {
+    display: none;
+  }
+  .composer-model-text {
+    max-width: 118px;
+  }
+}
+
+/* DSH In-Place Approval Takeover Card */
+.dsh-approval-panel {
+  border: 0;
+  border-radius: 1.25rem;
+  background: #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.35), 0 8px 28px rgba(180, 83, 9, 0.08);
+  overflow: hidden;
 }
 
 /* DSH Pure-Black Pill Toggle Switch */
@@ -182,6 +201,18 @@ body.overflow-hidden {
 
 .prose-msg ol {
   list-style-type: decimal;
+}
+
+.prose-msg ol ul,
+.prose-msg ul ul {
+  list-style-type: circle;
+  margin-top: 0.2rem;
+  margin-bottom: 0.25rem;
+}
+
+.prose-msg pre.code-wrapped {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .prose-msg li {
@@ -375,14 +406,67 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
   background-color: rgba(15, 23, 42, 0.22);
 }
 
-/* Desktop collapsible left sidebar + auto-reveal expand button */
+/* Desktop collapsible left sidebar -> 56px DSH control rail */
 @media (min-width: 768px) {
+  #left-sidebar {
+    transition: width 0.18s ease;
+  }
   #left-sidebar.sidebar-collapsed {
+    width: 56px !important;
+  }
+  #left-sidebar.sidebar-collapsed .sidebar-expanded-body {
     display: none !important;
   }
-  #left-sidebar.sidebar-collapsed + div #canvas-expand-sidebar-btn {
+  #left-sidebar.sidebar-collapsed .sidebar-collapsed-rail {
+    display: flex !important;
+  }
+}
+
+.rail-brand-btn .rail-expand-icon {
+  display: none;
+}
+
+@media (hover: hover) {
+  .rail-brand-btn:hover .rail-brand-icon {
+    display: none;
+  }
+  .rail-brand-btn:hover .rail-expand-icon {
     display: inline-flex;
   }
+  .user-turn-actions {
+    opacity: 0;
+    transition: opacity 0.14s ease;
+  }
+  .user-turn-wrap:hover .user-turn-actions,
+  .user-turn-wrap:focus-within .user-turn-actions {
+    opacity: 1;
+  }
+}
+
+.dsh-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.65rem;
+  text-align: left;
+  transition: background-color 0.12s ease;
+}
+
+.dsh-menu-item:hover {
+  background-color: #F3F4F6;
+}
+
+.dsh-menu-item[aria-checked="true"],
+.dsh-menu-item.is-selected {
+  background-color: #F8FAFC;
+}
+
+.ledger-row-highlight {
+  background-color: #FEF3C7 !important;
+  border-color: #F59E0B !important;
 }
 
 .ui-popover[popover] {
@@ -410,8 +494,28 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
   anchor-name: --attach-menu-anchor;
 }
 
-#tools-menu-btn {
-  anchor-name: --tools-menu-anchor;
+#site-context-picker {
+  anchor-name: --site-ctx-anchor;
+}
+
+#permission-preset-picker {
+  anchor-name: --preset-menu-anchor;
+}
+
+#model-picker {
+  anchor-name: --model-menu-anchor;
+}
+
+#compact-composer-btn {
+  anchor-name: --ctx-meter-anchor;
+}
+
+#telemetry-stats-btn {
+  anchor-name: --tel-stats-anchor;
+}
+
+#telemetry-tokens-btn {
+  anchor-name: --tel-tokens-anchor;
 }
 
 @supports (position-area: block-end) {
@@ -429,11 +533,46 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
     margin-bottom: 0.5rem;
   }
 
-  #tools-menu-popover {
-    position-anchor: --tools-menu-anchor;
+  #site-context-popover {
+    position-anchor: --site-ctx-anchor;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-top: 0.35rem;
+  }
+
+  #preset-menu-popover {
+    position-anchor: --preset-menu-anchor;
     position-area: block-start span-inline-end;
     position-try-fallbacks: flip-block, flip-inline;
     margin-bottom: 0.5rem;
+  }
+
+  #model-menu-popover {
+    position-anchor: --model-menu-anchor;
+    position-area: block-start span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-bottom: 0.5rem;
+  }
+
+  #context-meter-popover {
+    position-anchor: --ctx-meter-anchor;
+    position-area: block-start span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-bottom: 0.5rem;
+  }
+
+  #telemetry-stats-popover {
+    position-anchor: --tel-stats-anchor;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-bottom: 0.45rem;
+  }
+
+  #telemetry-tokens-popover {
+    position-anchor: --tel-tokens-anchor;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-bottom: 0.45rem;
   }
 }
 
@@ -451,4 +590,30 @@ details.turn-steps[open] > summary .steps-summary-lead::before {
 
 .slash-menu-btn.is-active {
   background-color: #F1F5F9;
+}
+
+.dsh-slash-surface {
+  box-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.10), 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+.dsh-step-item > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.dsh-step-item > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dsh-step-io-pre {
+  background: #0F172A;
+  color: #E2E8F0;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow: auto;
+  max-height: 11rem;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
