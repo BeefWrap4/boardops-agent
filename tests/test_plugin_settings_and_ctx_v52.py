@@ -242,6 +242,7 @@ def test_v52_frontend_contracts() -> None:
     idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
 
     assert 'id="compact-composer-btn" type="button" hidden' in idx_html
+    assert 'id="tools-menu-btn"' not in idx_html
     assert 'id="builtin-config-list"' in idx_html
     assert 'id="plugin-detail-view"' in idx_html
     assert 'id="plugins-preset-pill"' in idx_html

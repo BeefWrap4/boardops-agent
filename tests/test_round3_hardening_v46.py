@@ -1205,7 +1205,7 @@ def test_benchmark_workbench_ui_v43_contracts() -> None:
     # 原生 Popover 菜单 + 无内联脚本/处理器
     assert 'id="user-menu-popover" popover="auto"' in idx_html
     assert 'id="attach-menu-popover" popover="auto"' in idx_html
-    assert 'id="tools-menu-popover" popover="auto"' in idx_html
+    assert 'id="permission-preset-picker"' in idx_html
 
     # 原生非阻塞 <dialog> 确认/重命名弹窗
     assert '<dialog id="confirm-dialog"' in idx_html

@@ -382,7 +382,6 @@ function setupPopoverAnchorFallbacks() {
   const pairs = [
     { btnId: 'user-menu-btn', popId: 'user-menu-popover', place: 'above-left' },
     { btnId: 'attach-menu-btn', popId: 'attach-menu-popover', place: 'above-left' },
-    { btnId: 'tools-menu-btn', popId: 'tools-menu-popover', place: 'above-left' },
   ];
   const supportsAnchor = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area: block-end');
   const positionFallback = (btn, pop, place) => {
@@ -1307,7 +1306,6 @@ function applyAuthState(data) {
     ragUploadBtn.hidden = !canUpload;
   }
   const allowMcp = Boolean(STATE.policy?.allow_external_mcp_user);
-  document.getElementById('add-mcp-btn')?.classList.toggle('hidden', !allowMcp);
   document.getElementById('add-mcp-page-btn')?.classList.toggle('hidden', !allowMcp);
   const canAdmin = Boolean(STATE.policy?.allow_admin_observability);
   const adminLink = document.getElementById('nav-admin-link');
@@ -1997,20 +1995,13 @@ function renderConfigFieldRow(f, currentVal) {
 }
 
 function renderPlugins() {
-  const box = document.getElementById('plugin-list');
   const pageBox = document.getElementById('plugin-page-list');
-  if (box) box.innerHTML = '';
   if (pageBox) pageBox.innerHTML = '';
   const presetMeta = getPermissionPresetMeta();
   const presetPill = document.getElementById('plugins-preset-pill');
   if (presetPill) {
     presetPill.textContent = presetMeta.pillText;
     presetPill.className = `px-2.5 py-1 rounded-lg text-[11px] font-medium ${presetMeta.pillCls}`;
-  }
-  const popNotice = document.getElementById('popover-preset-notice');
-  if (popNotice) {
-    popNotice.hidden = !presetMeta.notice;
-    popNotice.textContent = presetMeta.notice;
   }
   const disabledSet = new Set(STATE.disabledTools || []);
 
@@ -2028,29 +2019,6 @@ function renderPlugins() {
     const badgeText = !permitted
       ? '权限受限'
       : (writeBlocked ? `只读屏蔽 ${writeCount} 写工具` : (isRO ? '只读' : '受控读写'));
-
-    if (box) {
-      const card = document.createElement('label');
-      card.className = `block p-2.5 rounded-xl border transition ${
-        !permitted ? 'bg-slate-50 border-slate-200/70 opacity-60 cursor-not-allowed'
-        : (checked ? 'bg-white border-slate-200 cursor-pointer' : 'bg-slate-50/80 border-slate-200/60 opacity-70 cursor-pointer')
-      }`;
-      card.innerHTML = `
-        <div class="flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-xs font-mono font-semibold text-slate-900 truncate">${esc(p.name)}</span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded shrink-0 ${badgeCls}">${badgeText}</span>
-            </div>
-            <div class="text-[10px] text-slate-500 mt-0.5">
-              ${(p.skills || []).length} Skills · ${(p.rules || []).length} Rules · ${(p.hooks || []).length} Hooks${disabledToolCnt ? ` · 已禁 ${disabledToolCnt} 工具` : ''}
-            </div>
-          </div>
-          <input type="checkbox" ${checked ? 'checked' : ''} ${!permitted ? 'disabled' : ''} data-plugin-name="${esc(p.name)}" class="plugin-toggle-cb dsh-switch-input" />
-        </div>
-      `;
-      box.appendChild(card);
-    }
 
     if (pageBox) {
       const row = document.createElement('div');
@@ -2082,28 +2050,13 @@ function renderPlugins() {
 }
 
 function renderRuntimeMcps() {
-  const box = document.getElementById('runtime-mcp-list');
   const pageBox = document.getElementById('runtime-mcp-page-list');
+  if (!pageBox) return;
   if (!STATE.runtimeMcps.length) {
-    if (box) box.innerHTML = '';
-    if (pageBox) {
-      pageBox.innerHTML = '<div class="px-3.5 py-3 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-400">尚未热接入外部 Streamable HTTP MCP Server，点击右上角「+ 添加外部 MCP」按需接入。</div>';
-    }
+    pageBox.innerHTML = '<div class="px-3.5 py-3 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-400">尚未热接入外部 Streamable HTTP MCP Server，点击右上角「+ 添加外部 MCP」按需接入。</div>';
     return;
   }
-  if (box) {
-    box.innerHTML = STATE.runtimeMcps.map(srv => `
-      <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
-        <div class="min-w-0">
-          <div class="font-mono font-semibold text-slate-800 truncate">${esc(srv.name)}</div>
-          <div class="text-[10px] text-slate-500 truncate">${esc(srv.owner_scope)} · ${esc(srv.default_risk_level)}</div>
-        </div>
-        <button type="button" data-mcp-id="${esc(srv.server_id)}" data-mcp-name="${esc(srv.name)}" class="mcp-disconnect-btn text-[11px] text-rose-600 hover:underline shrink-0">断开</button>
-      </div>
-    `).join('');
-  }
-  if (pageBox) {
-    pageBox.innerHTML = STATE.runtimeMcps.map(srv => `
+  pageBox.innerHTML = STATE.runtimeMcps.map(srv => `
       <div class="flex items-center justify-between gap-4 px-3.5 py-3 rounded-2xl hover:bg-slate-100/80 transition">
         <div class="flex items-center gap-3.5 min-w-0">
           <span class="w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs inline-flex items-center justify-center text-slate-700 shrink-0 font-mono text-xs font-semibold">MCP</span>
@@ -2118,7 +2071,6 @@ function renderRuntimeMcps() {
         <button type="button" data-mcp-id="${esc(srv.server_id)}" data-mcp-name="${esc(srv.name)}" class="mcp-disconnect-btn px-2.5 py-1 rounded-lg border border-rose-200 text-xs text-rose-600 hover:bg-rose-50 shrink-0 transition">断开</button>
       </div>
     `).join('');
-  }
 }
 
 function togglePlugin(name, on, { persist = false } = {}) {
@@ -2171,13 +2123,10 @@ function getDynamicSlashItems() {
 
 function renderDynamicStartersAndSlash() {
   const activeSpecs = STATE.plugins.filter(p => STATE.enabledPlugins.includes(p.name));
-  const chipBar = document.getElementById('slash-chip-bar');
   const cmdGrid = document.getElementById('plugins-commands-grid');
-  const chips = [];
   const cmdCards = [];
   for (const p of activeSpecs) {
     for (const sc of (p.slash_commands || [])) {
-      chips.push(`<button type="button" data-slash-cmd="${esc(sc.command)} " class="slash-chip-btn px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md transition">${esc(sc.command)}</button>`);
       cmdCards.push(`
         <button type="button" data-slash-cmd="${esc(sc.command)} " class="plugins-cmd-btn text-left p-3.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300 transition space-y-1">
           <div class="flex items-center justify-between gap-2">
@@ -2189,8 +2138,6 @@ function renderDynamicStartersAndSlash() {
       `);
     }
   }
-  chips.push(`<button type="button" data-slash-cmd="/use " class="slash-chip-btn px-2 py-0.5 text-[10px] font-mono bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md transition">/use</button>`);
-  if (chipBar) chipBar.innerHTML = chips.join('');
   if (cmdGrid) {
     cmdCards.push(`
       <button type="button" data-slash-cmd="/compact" class="plugins-cmd-btn text-left p-3.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300 transition space-y-1">
@@ -3417,7 +3364,6 @@ function renderSlashMenu(items, mode = '/') {
 }
 
 function insertSlash(cmd) {
-  hidePopoverSafe('tools-menu-popover');
   switchMainView('chat');
   const inp = document.getElementById('chat-input');
   inp.value = cmd;
@@ -3895,7 +3841,6 @@ async function sendMessageDirect(overrideText = null) {
 
 // ==================== 外部 MCP 弹窗逻辑 ====================
 function openMcpModal() {
-  hidePopoverSafe('tools-menu-popover');
   document.getElementById('mcp-modal-msg').textContent = '';
   document.getElementById('mcp-modal').classList.remove('hidden');
 }
@@ -3939,7 +3884,6 @@ async function submitConnectMcp() {
   }
 }
 async function disconnectRuntimeMcp(serverId, serverName = '') {
-  hidePopoverSafe('tools-menu-popover');
   const ok = await askConfirm({
     title: '断开外部 MCP Server？',
     desc: `确认断开「${serverName || serverId}」并销毁加密存储的凭据？`,
@@ -4687,20 +4631,7 @@ composerBox?.addEventListener('drop', e => {
   }
 });
 
-// 事件委托：插件、MCP、快捷芯片、Starter、会话、对话线程、工作区、API Key
-document.getElementById('plugin-list')?.addEventListener('change', e => {
-  const cb = e.target.closest('.plugin-toggle-cb');
-  if (cb && cb.dataset.pluginName) togglePlugin(cb.dataset.pluginName, cb.checked, { persist: false });
-});
-document.getElementById('runtime-mcp-list')?.addEventListener('click', e => {
-  const btn = e.target.closest('.mcp-disconnect-btn');
-  if (btn && btn.dataset.mcpId) disconnectRuntimeMcp(btn.dataset.mcpId, btn.dataset.mcpName || '');
-});
-document.getElementById('slash-chip-bar')?.addEventListener('click', e => {
-  const btn = e.target.closest('.slash-chip-btn');
-  if (!btn) return;
-  if (btn.dataset.slashCmd) insertSlash(btn.dataset.slashCmd);
-});
+// 事件委托：Starter、会话、对话线程、工作区、API Key
 document.getElementById('starter-grid')?.addEventListener('click', e => {
   const btn = e.target.closest('.starter-card-btn');
   if (!btn) return;
