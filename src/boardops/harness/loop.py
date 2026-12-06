@@ -45,6 +45,10 @@ from boardops.ops.security import mint_approval_token
 from boardops.ops.telemetry import record_approval_interrupt, record_plugin_execution
 
 SlashCommandFastHandler = Callable[[dict[str, Any]], Iterator[dict[str, Any]] | None]
+FastPathMatcherFn = Callable[[dict[str, Any]], bool]
+FastPathStreamFn = Callable[[dict[str, Any]], Iterator[dict[str, Any]]]
+ApprovalMatcherFn = Callable[[str], bool]
+ApprovalDelegatorFn = Callable[[dict[str, Any]], dict[str, Any]]
 logger = logging.getLogger(__name__)
 
 
@@ -86,10 +90,148 @@ class UniversalAgentLoop:
         self.cancel_registry = cancel_registry or CancellationRegistry()
         self.settings = settings or get_settings()
         self._slash_handlers: dict[str, SlashCommandFastHandler] = {}
+        self._fastpath_delegators: list[tuple[str, FastPathMatcherFn, FastPathStreamFn]] = []
+        self._approval_delegators: list[tuple[str, ApprovalMatcherFn, ApprovalDelegatorFn]] = []
 
     def register_slash_handler(self, command: str, handler: SlashCommandFastHandler) -> None:
         """供插件可选注册确定性斜杠快捷处理器（微内核仅按插件声明动态派发）。"""
         self._slash_handlers[command.strip().lower()] = handler
+
+    def register_fastpath_delegator(
+        self,
+        name: str,
+        matcher: FastPathMatcherFn,
+        streamer: FastPathStreamFn,
+    ) -> None:
+        """幂等注册可插拔确定性快路径流式委托器（将外部专用编排器收敛至统一对话入口）。"""
+        key = str(name or "").strip()
+        if not key:
+            return
+        for idx, (existing, _, _) in enumerate(self._fastpath_delegators):
+            if existing == key:
+                self._fastpath_delegators[idx] = (key, matcher, streamer)
+                return
+        self._fastpath_delegators.append((key, matcher, streamer))
+
+    def register_approval_delegator(
+        self,
+        name: str,
+        matcher: ApprovalMatcherFn,
+        handler: ApprovalDelegatorFn,
+    ) -> None:
+        """幂等注册非微内核检查点（如外部工作流线程）的对话内统一审批委托器。"""
+        key = str(name or "").strip()
+        if not key:
+            return
+        for idx, (existing, _, _) in enumerate(self._approval_delegators):
+            if existing == key:
+                self._approval_delegators[idx] = (key, matcher, handler)
+                return
+        self._approval_delegators.append((key, matcher, handler))
+
+    def _run_delegated_fastpath(
+        self,
+        streamer: FastPathStreamFn,
+        ctx: dict[str, Any],
+    ) -> Iterator[dict[str, Any]]:
+        """执行已注册的快路径委托流，统一接管会话属主同步、FinOps 计费与断流兜底计费。"""
+        principal: Principal = ctx["principal"]
+        acl = ctx["acl"]
+        permitted_plugins: list[str] = list(ctx.get("enabled_plugins") or [])
+        eff_model = str(ctx.get("model") or "")
+        message = str(ctx.get("message") or "")
+        done_billed = False
+        started = False
+        streamed_chars = 0
+        seen_model = eff_model
+        try:
+            started = True
+            for item in streamer(ctx):
+                ev = item["event"]
+                if item.get("model"):
+                    seen_model = str(item["model"])
+                if ev == "token":
+                    streamed_chars += len(str(item.get("delta") or ""))
+                elif ev == "session":
+                    sid_created = item.get("session_id")
+                    if sid_created:
+                        sess_now = self.store.get_chat_session(sid_created)
+                        if sess_now is not None:
+                            self.store.upsert_chat_session(
+                                session_id=sid_created,
+                                title=sess_now.get("title", "新对话"),
+                                enabled_plugins=sess_now.get("enabled_plugins", permitted_plugins),
+                                model_provider=sess_now.get("model_provider", "local"),
+                                model_name=sess_now.get("model_name", ""),
+                                acl=acl.model_dump(),
+                                tenant_id=principal.tenant_id,
+                                owner_user_id=principal.user_id,
+                                role=principal.role,
+                            )
+                elif ev == "done" and "quota" not in item:
+                    tel = item.get("context_telemetry") or {}
+                    kv = tel.get("kv_cache") or {}
+                    ans_text = str(item.get("answer") or item.get("reply") or "")
+                    in_tok = int(kv.get("prompt_tokens") or tel.get("estimated_tokens") or 380)
+                    out_tok = int(item.get("output_tokens") or max(64, len(ans_text) // 2))
+                    cached_tok = int(kv.get("cached_tokens") or 0)
+                    item["quota"] = self.quota.record_usage(
+                        principal,
+                        model=str(item.get("model") or eff_model),
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        cached_tokens=cached_tok,
+                    )
+                    done_billed = True
+                elif ev == "done":
+                    done_billed = True
+                yield item
+        finally:
+            if not done_billed and (started or streamed_chars > 0):
+                try:
+                    self.quota.record_usage(
+                        principal,
+                        model=seen_model,
+                        input_tokens=max(128, len(message) // 3),
+                        output_tokens=max(16, streamed_chars // 3) if streamed_chars > 0 else 0,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Fallback delegated stream billing skipped: %s", exc)
+
+    def resume_in_chat_approval(
+        self,
+        target_id: str,
+        *,
+        session_id: str,
+        principal: Principal,
+        approved: bool,
+        comment: str = "",
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """对话内统一 HITL 审批恢复入口：微内核 ckpt_* 直走内置检查点，其余派发至已注册审批委托器。"""
+        clean_id = (target_id or "").strip()
+        if not clean_id:
+            raise ValueError("Missing checkpoint_id or thread_id.")
+        if clean_id.startswith("ckpt_"):
+            return self.resume_tool_checkpoint(
+                clean_id,
+                principal=principal,
+                approved=approved,
+                comment=comment,
+                expected_session_id=session_id,
+            )
+        ctx = {
+            "target_id": clean_id,
+            "session_id": session_id,
+            "principal": principal,
+            "approved": approved,
+            "comment": comment,
+            "idempotency_key": idempotency_key,
+        }
+        for _name, matcher, handler in self._approval_delegators:
+            if matcher(clean_id):
+                return handler(ctx)
+        raise KeyError(f"Approval checkpoint or thread '{clean_id}' not found.")
 
     def _resolve_workspace_root(self, principal: Principal, session_id: str) -> Path | None:
         try:
@@ -471,6 +613,26 @@ class UniversalAgentLoop:
         )
 
         active_plugins, access_modes = self._filter_permitted_plugins(principal, eff_requested_plugins)
+        # 0.5 统一编排委托：guarded_standard 模式下优先匹配已注册的确定性快路径委托器
+        if permission_preset == "guarded_standard" and self._fastpath_delegators:
+            fp_ctx: dict[str, Any] = {
+                "session_id": session_id,
+                "message": message,
+                "principal": principal,
+                "enabled_plugins": active_plugins,
+                "provider": active_provider,
+                "model": active_model,
+                "use_cache": use_cache,
+                "acl": acl,
+                "extra_payload": dict(extra_payload or {}),
+                "run_id": rid,
+                "permission_preset": permission_preset,
+            }
+            for _fp_name, fp_matcher, fp_streamer in self._fastpath_delegators:
+                if fp_matcher(fp_ctx):
+                    yield from self._run_delegated_fastpath(fp_streamer, fp_ctx)
+                    return
+
         cancel_token = self.cancel_registry.create(rid, tenant_id=principal.tenant_id, user_id=principal.user_id)
         usage_acc: dict[str, Any] = {
             "in": 0,

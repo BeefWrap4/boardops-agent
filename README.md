@@ -3,7 +3,7 @@
 [![CI](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/Version-v5.3.0--dsh--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
 [![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
-[![Pytest](https://img.shields.io/badge/Pytest-140%20PASS-10B981)](tests/test_ux_v53_contracts.py)
+[![Pytest](https://img.shields.io/badge/Pytest-144%20PASS-10B981)](tests/test_modular_architecture_v54.py)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 面向**嵌入式与通信设备（`BBU → HUB → RRU` 三级拓扑）内网/离线运维与研发提效**的插件化 Agent 平台：聚焦**四类现网离线日志巡检（Run/Alarm/Blackbox/OS）**、**测试与现网问题单多源根因定位**、**受控站级 WebLMT/OAM 维护网关（并发会话上限池治理 + 参数化调试回显）**、**主备区（Active/Standby Bank）防变砖受控换包与失败自动回滚**，并内置多源异构 RAG（Qdrant Dense+Sparse+Chunk ACL）、`SFT → DPO` 专有 8B 小模型微调、Linux `vLLM` 高并发压测与 13 容器分布式私有化底座。
@@ -12,7 +12,7 @@
   - 💬 **对话式运维工作台 (`/`)**：围绕三大高内聚领域插件构建（`boardops-rag` 只读知识库与多模态读图、`boardops-diagnostics` 只读日志巡检/问题单定位/位域解码、`boardops-oam-ops` 受控站级维护网关与主备区换包），内置超长工具输出溢出落盘（Spill Store）、两阶段上下文自动压缩、只读并行/写串行屏障、三级权限预设、追加式事件账本与对话内 `对话 | 轨迹` 双视图、底部 HITL 审批接管面板、零原生 `<select>` 自绘菜单与 56px 桌面图标窄轨；
   - 📊 **只读监控与静态 IAM 治理后台 (`/admin`)**：严格坚持**监控与执行隔离**（全页零代审批按钮），集成 6 大实时 KPI、RAG 消融与 SFT/DPO 收敛图表、安全红队得分、5 大只读审计视图与 `platform_admin` 专属静态 IAM 治理页。
 - **核心架构文档与扩展指南**：
-  - 📘 **工程架构深度复盘（8 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
+  - 📘 **工程架构深度复盘（9 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
   - 🔌 **5 分钟第三方插件与外部 MCP 开发指南**：[docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md)
   - 📒 **里程碑 1–16 完整实操与实测日志**：[docs/experiment_log.md](docs/experiment_log.md)
 
@@ -57,18 +57,18 @@ boardops-agent/
 │   ├── simulator/                                # 30 组单板级联告警仿真（含双根因乱序仲裁 + 4 组证据不足陷阱）+ 确定性去噪
 │   ├── agent/                                    # 7 节点 LangGraph 状态机（PostgresSaver + interrupt() 高危写审批）+ 4 项确定性 Verifier
 │   ├── workers/                                  # Apache Kafka 3.9 KRaft 告警风暴聚合 Worker 与 Outbox/DLQ 异步入库 Worker
-│   ├── ops/                                      # PG 16 (18 张表 FORCE RLS) / SQLite 持久化与 IAM 审计、FinOps 配额、AuditSink(SIEM)、Redis 8 Fail-Open & 5D 缓存、OTel/Prometheus
+│   ├── ops/                                      # StorageRepository 统一协议 + PG 16 (18表 FORCE RLS, pg_repos/) / SQLite (sqlite_repos/) 三域子仓储、FinOps 配额、AuditSink(SIEM)、Redis 8 Fail-Open、OTel/Prometheus
 │   ├── llm/client.py                             # 统一多模型网关：原生 Function Calling、模型自动 Fallback 容灾链、实时 Ollama/vLLM ↔ Gemini 4（含 cached_tokens）
-│   └── api/main.py                               # FastAPI v5.3：/auth/* /iam/* /plugins/settings /plugins/mcp/* /chat/stream /chat/sessions/{id}/{events,fork,approve} + / 与 /admin
+│   └── api/                                      # FastAPI v5.3：核心装配 (main.py) + 强类型契约 (schemas.py) + 7 大业务域 APIRouter (routers/)
 ├── ui/
 │   ├── index.html                                # BoardOps-Agent v5.3 对话式 Harness 工作台（/，零 inline JS/style 严格 CSP）
 │   ├── admin.html                                # BoardOps-Agent v5.3 数据可视化监控与静态 IAM 后台（/admin）
-│   └── static/                                   # 静态编译样式与离线自托管脚本（app.css / vendor/chart.umd.min.js / index.js / admin.js）
+│   └── static/                                   # 静态编译样式与零构建原生 ES Modules（app.css / vendor/chart.umd.min.js / index.js + app/*.js / admin.js）
 ├── examples/external_mcp_demo/                   # 独立零依赖第三方 Streamable HTTP MCP 示例服务（跨容器热接入与鉴权验签）
 ├── .github/workflows/                            # GitHub Actions CI（Ruff + Pytest + 密钥扫描 + Docker 构建）与 Cloud Run CD
 ├── eval/                                         # 全套自动化评测、安全红队、40Q 通用路由基准、Feedback→DPO 飞轮与分布式混沌演练
 └── docs/
-    ├── architecture_deep_dive.md                 # 全景分层架构图与 8 大核心工程权衡深度复盘
+    ├── architecture_deep_dive.md                 # 全景分层架构图与 9 大核心工程权衡深度复盘
     ├── PLUGIN_DEVELOPMENT.md                     # 5 分钟第三方声明式插件与外部 Streamable HTTP MCP 开发接入指南
     └── experiment_log.md                         # 里程碑 1–16 完整工程实操、排障与真实量化评测日志
 ```

@@ -763,9 +763,11 @@ def test_p1_11_p1_14_p1_16_p2_20_strict_csp_zero_cdn_and_ui_contracts(
     assert "style-src 'self'" in csp
     assert "form-action 'self'" in csp
 
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
     adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
     adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
 
     # P1-16: rename-dialog 取消按钮必须为 type="button" 且确认按钮为 type="submit"

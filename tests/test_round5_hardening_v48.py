@@ -802,9 +802,11 @@ def test_r5_p2_1_p2_16_p3_1_to_p3_3_api_auth_static_cache_and_tenant_isolation(
 
 def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() -> None:
     """[R5-P2-12..15/P3-8..9] Antigravity UI、Admin 无障碍与断网门禁、Compose 健康依赖、Nginx 与 CI JS 静态契约。"""
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
     adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
     adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
     app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
     dist_compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.distributed.yml").read_text(encoding="utf-8"))

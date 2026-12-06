@@ -238,8 +238,10 @@ def test_runtime_loop_enforces_disabled_tools_and_custom_spill_threshold(tmp_pat
 
 def test_v52_frontend_contracts() -> None:
     """校验 v5.2 前端空白上下文隐藏、DSH 插件详情配置页与权限预设联动契约。"""
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
 
     assert 'id="compact-composer-btn" type="button" hidden' in idx_html
     assert 'id="tools-menu-btn"' not in idx_html

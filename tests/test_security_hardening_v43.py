@@ -763,10 +763,14 @@ def test_m_series_fixes_think_filter_method_remediation_ingest_and_ui() -> None:
     sec_res = run_input_guardrail("key=bops_live_abcdef1234567890abcdef1234567890", redact_for_cloud=True)
     assert "bops_live_" not in sec_res.redacted_text
 
-    # 8. UI 不再把 JWT 存入 localStorage，且独立静态脚本 esc() 转义单引号（零 inline JS 严格 CSP）
-    for html_rel, js_rel in (("ui/index.html", "ui/static/index.js"), ("ui/admin.html", "ui/static/admin.js")):
+    # 8. UI 不再把 JWT 存入 localStorage，且独立静态脚本 esc() 转义单引号（零 inline JS 严格 CSP，覆盖 ES Modules 全目录）
+    from tests._ui_helpers import read_frontend_index_js
+
+    for html_rel, js_text in (
+        ("ui/index.html", read_frontend_index_js(PROJECT_ROOT)),
+        ("ui/admin.html", (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")),
+    ):
         html = (PROJECT_ROOT / html_rel).read_text(encoding="utf-8")
-        js = (PROJECT_ROOT / js_rel).read_text(encoding="utf-8")
         assert "localStorage.setItem('boardops_jwt'" not in html
-        assert "localStorage.setItem('boardops_jwt'" not in js
-        assert "&#39;" in js
+        assert "localStorage.setItem('boardops_jwt'" not in js_text
+        assert "&#39;" in js_text

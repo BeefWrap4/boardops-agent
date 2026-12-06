@@ -914,9 +914,11 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
 
 
 def test_ui_v43_enterprise_contracts() -> None:
+    from tests._ui_helpers import read_frontend_index_js
+
     root = Path(__file__).resolve().parents[1]
     idx_html = (root / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = (root / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(root)
     adm_html = (root / "ui" / "admin.html").read_text(encoding="utf-8")
     adm_js = (root / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
 

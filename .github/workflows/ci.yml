@@ -43,6 +43,7 @@ jobs:
         run: |
           node --check ui/static/index.js
           node --check ui/static/admin.js
+          for f in ui/static/app/*.js; do node --check "$f"; done
 
       - name: Run unit & redline test suite
         run: uv run --no-sync pytest -q

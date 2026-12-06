@@ -552,8 +552,10 @@ def test_p3_event_ledger_session_fork_and_fail_closed_redaction(
 
 def test_v51_dsh_frontend_contracts() -> None:
     """验证 v5.1 前端权限预设、分叉、领域卡片、事件账本及 DSH 字体/遮罩工艺契约。"""
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
     in_css = (PROJECT_ROOT / "ui" / "src" / "input.css").read_text(encoding="utf-8")
     tw_cfg = (PROJECT_ROOT / "ui" / "src" / "tailwind.config.js").read_text(encoding="utf-8")
 

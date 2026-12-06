@@ -256,9 +256,11 @@ def test_v53_frontend_css_and_manifest_contracts() -> None:
         manifest = json.loads((PROJECT_ROOT / "plugins" / pname / "plugin.json").read_text(encoding="utf-8"))
         assert manifest["version"] == "5.3.0"
 
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
     idx_css = (PROJECT_ROOT / "ui" / "src" / "input.css").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
 
     # 严格 CSP：index.html 零内联 style= 属性；已精简重复的「上下文洞察」一级侧栏视图
     assert 'style="' not in idx_html

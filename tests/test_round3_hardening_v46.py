@@ -1031,9 +1031,11 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
     assert all("FAR_COLUMN_BEYOND_CAP" not in d.child_text for d in docs)
 
     # P1-16 / P2-13 / Infra 静态契约校验
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
     adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
     adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
     nginx_conf = (PROJECT_ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
     dist_df = (PROJECT_ROOT / "Dockerfile.distributed").read_text(encoding="utf-8")
@@ -1199,8 +1201,10 @@ def test_session_rename_and_jailed_workspace_files_api(
 
 def test_benchmark_workbench_ui_v43_contracts() -> None:
     """验证标杆 Harness 改造后 UI 的现代原生交互契约：Popover API、原生 <dialog>、双 Tab 抽屉、IME 防护、智能默认模型与 SSE 断线续传。"""
+    from tests._ui_helpers import read_frontend_index_js
+
     idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8")
+    idx_js = read_frontend_index_js(PROJECT_ROOT)
 
     # 原生 Popover 菜单 + 无内联脚本/处理器
     assert 'id="user-menu-popover" popover="auto"' in idx_html
