@@ -146,7 +146,7 @@ services:
     ports:
       - "${DATA_NODE_BIND_IP:-0.0.0.0}:9090:9090"
     volumes:
-      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus.dual-node.yml:/etc/prometheus/prometheus.yml:ro
     restart: unless-stopped
     networks:
       - boardops-data-net
