@@ -6,6 +6,7 @@ __pycache__/
 .env
 .docker_data/
 .local_data/
+examples/sample_bsp_repo/
 data/datasheets/*.pdf
 data/sim_logs/*.jsonl
 *.egg-info/

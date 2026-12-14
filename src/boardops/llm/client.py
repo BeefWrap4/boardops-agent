@@ -24,7 +24,12 @@ from boardops.ops.telemetry import observe_kv_cache_tokens, record_llm_fallback
 logger = logging.getLogger(__name__)
 
 # 允许的模型后端类型枚举（类似 C 中的 enum）
-ProviderName = Literal["local", "gemini"]
+ProviderName = Literal["local", "gemini", "minimax", "openai_compat"]
+
+
+def is_cloud_provider(provider: str) -> bool:
+    """判断 provider 是否为公有云外发通道（涉密请求受 allow_cloud_fallback_for_confidential 严格约束）。"""
+    return (provider or "").strip().lower() in ("gemini", "minimax", "openai_compat")
 
 
 def extract_interaction_text(interaction: Any) -> str:
@@ -156,7 +161,7 @@ class _ThinkTagStreamFilter:
 
 
 def parse_fallback_chain(chain_spec: str) -> list[tuple[ProviderName, str]]:
-    """解析形如 `gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo` 的主备降级链。"""
+    """解析形如 `minimax:MiniMax-M2.5,local:boardops-qwen3-8b:v2-dpo` 的主备降级链。"""
     out: list[tuple[ProviderName, str]] = []
     for raw in (chain_spec or "").split(","):
         item = raw.strip()
@@ -165,19 +170,21 @@ def parse_fallback_chain(chain_spec: str) -> list[tuple[ProviderName, str]]:
         prov, model_id = item.split(":", 1)
         prov_clean = prov.strip().lower()
         model_clean = model_id.strip()
-        if prov_clean in ("local", "gemini") and model_clean:
+        if prov_clean in ("local", "gemini", "minimax", "openai_compat") and model_clean:
             out.append((prov_clean, model_clean))  # type: ignore[arg-type]
     return out
 
 
 class LLMGateway:
-    """统一模型网关：业务层只调用本类，不关心底层是本地 Ollama/vLLM 还是云端 Gemini。"""
+    """统一模型网关：业务层只调用本类，透明调度本地私有模型（Ollama/vLLM）与云端主力（MiniMax / OpenAI 兼容 / Gemini）。"""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         # 懒加载客户端指针：真正发请求时才初始化连接，避免无网络/未填 Key 时启动即报错
         self._client_lock = threading.Lock()
         self._local_client: OpenAI | None = None
+        self._minimax_client: OpenAI | None = None
+        self._cloud_openai_client: OpenAI | None = None
         self._gemini_client: genai.Client | None = None
         self._gemini_beta_client: genai.Client | None = None
 
@@ -187,10 +194,50 @@ class LLMGateway:
         key = (self.settings.local_llm_api_key or "").lower()
         return ("11434" in base) or ("ollama" in base) or ("ollama" in key)
 
+    def _is_cloud_provider_configured(self, provider: str) -> bool:
+        if provider == "gemini":
+            return bool(self.settings.gemini_api_key.strip())
+        if provider == "minimax":
+            return bool(self.settings.minimax_api_key.strip())
+        if provider == "openai_compat":
+            return bool(self.settings.cloud_llm_api_key.strip() and self.settings.cloud_llm_base_url.strip())
+        return True
+
+    def route_for_security_level(
+        self,
+        requested_provider: ProviderName | None,
+        requested_model: str | None,
+        *,
+        security_level: int = 0,
+    ) -> tuple[ProviderName, str, bool]:
+        """数据主权硬路由：L2 涉密内容且禁出云时，强制拦截云端模型并切换本地私有小模型（如 boardops-qwen3-8b:v2-dpo）。"""
+        eff_provider: ProviderName = requested_provider or self.settings.default_llm_provider
+        eff_model = (requested_model or "").strip() or self.settings.resolve_default_model(eff_provider)
+        if (
+            security_level >= 2
+            and is_cloud_provider(eff_provider)
+            and not self.settings.allow_cloud_fallback_for_confidential
+        ):
+            logger.info(
+                "数据主权路由：命中 L%d 涉密上下文，阻止发往云端 %s:%s，强制落本地私有模型 %s",
+                security_level,
+                eff_provider,
+                eff_model,
+                self.settings.local_llm_model,
+            )
+            return "local", self.settings.local_llm_model, True
+        return eff_provider, eff_model, False
+
     def close(self) -> None:
         """关闭已创建的本地/云端 HTTP 连接池。"""
         with self._client_lock:
-            for attr in ("_local_client", "_gemini_client", "_gemini_beta_client"):
+            for attr in (
+                "_local_client",
+                "_minimax_client",
+                "_cloud_openai_client",
+                "_gemini_client",
+                "_gemini_beta_client",
+            ):
                 client = getattr(self, attr, None)
                 if client is not None and hasattr(client, "close"):
                     try:
@@ -210,6 +257,44 @@ class LLMGateway:
                         max_retries=0,
                     )
         return self._local_client
+
+    def _get_minimax_client(self) -> OpenAI:
+        """获取 MiniMax OpenAI 兼容云端客户端（自动读取环境变量 MINIMAX_API_KEY）。"""
+        if not self.settings.minimax_api_key.strip():
+            raise ValueError(
+                "未配置 MINIMAX_API_KEY。请在环境变量或 .env 中配置 MINIMAX_API_KEY，"
+                "或切换 provider='local' 使用本地私有化推理。"
+            )
+        if self._minimax_client is None:
+            with self._client_lock:
+                if self._minimax_client is None:
+                    self._minimax_client = OpenAI(
+                        base_url=self.settings.minimax_base_url,
+                        api_key=self.settings.minimax_api_key,
+                        max_retries=0,
+                    )
+        return self._minimax_client
+
+    def _get_cloud_openai_client(self) -> OpenAI:
+        """获取通用云端 OpenAI 兼容客户端（DeepSeek / 百炼 Qwen / SiliconFlow 等）。"""
+        if not self.settings.cloud_llm_api_key.strip() or not self.settings.cloud_llm_base_url.strip():
+            raise ValueError("未配置 CLOUD_LLM_BASE_URL / CLOUD_LLM_API_KEY。")
+        if self._cloud_openai_client is None:
+            with self._client_lock:
+                if self._cloud_openai_client is None:
+                    self._cloud_openai_client = OpenAI(
+                        base_url=self.settings.cloud_llm_base_url,
+                        api_key=self.settings.cloud_llm_api_key,
+                        max_retries=0,
+                    )
+        return self._cloud_openai_client
+
+    def _get_openai_compat_client(self, provider: ProviderName) -> OpenAI:
+        if provider == "minimax":
+            return self._get_minimax_client()
+        if provider == "openai_compat":
+            return self._get_cloud_openai_client()
+        return self._get_local_client()
 
     def _get_gemini_client(self) -> genai.Client:
         """获取 Gemini v1 正式版客户端（用于 Interactions API 文本/多模态调用）。"""
@@ -259,17 +344,28 @@ class LLMGateway:
         active_provider: ProviderName = provider or self.settings.default_llm_provider
         t0 = time.perf_counter()
 
-        # 分支 1：本地私有化推理（支持超时控制 + 主备模型自动降级 Fallback）
-        if active_provider == "local":
-            active_model = model or self.settings.local_llm_model
-            messages: list[dict[str, str]] = []
-            if system_instruction:
-                messages.append({"role": "system", "content": system_instruction})
-            messages.append({"role": "user", "content": prompt})
+        # 分支 1：OpenAI 兼容推理（local 本地私有化 / minimax 云端主力 / openai_compat 通用云端）
+        if active_provider in ("local", "minimax", "openai_compat"):
+            active_model = model or self.settings.resolve_default_model(active_provider)
+            redacted_tags: list[str] = []
+            eff_prompt = prompt
+            eff_sys = system_instruction
+            if is_cloud_provider(active_provider):
+                eff_prompt, redacted_tags = redact_sensitive_info(prompt)
+                if system_instruction:
+                    eff_sys, sys_tags = redact_sensitive_info(system_instruction)
+                    for t in sys_tags:
+                        if t not in redacted_tags:
+                            redacted_tags.append(t)
 
-            def _call_local(target_model: str) -> Any:
+            messages: list[dict[str, str]] = []
+            if eff_sys:
+                messages.append({"role": "system", "content": eff_sys})
+            messages.append({"role": "user", "content": eff_prompt})
+
+            def _call_openai_compat(target_provider: ProviderName, target_model: str) -> Any:
                 msgs = [dict(m) for m in messages]
-                local_kwargs: dict[str, Any] = {
+                req_kwargs: dict[str, Any] = {
                     "model": target_model,
                     "messages": msgs,
                     "temperature": temperature,
@@ -277,67 +373,80 @@ class LLMGateway:
                     "timeout": self.settings.llm_timeout_sec,
                 }
                 if json_mode:
-                    local_kwargs["response_format"] = {"type": "json_object"}
-                if disable_thinking:
+                    req_kwargs["response_format"] = {"type": "json_object"}
+                if target_provider == "local" and disable_thinking:
                     if "qwen3" in target_model.lower():
                         msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
                     if self._is_ollama_backend():
-                        local_kwargs["extra_body"] = {"think": False}
-                return self._get_local_client().chat.completions.create(**local_kwargs)
+                        req_kwargs["extra_body"] = {"think": False}
+                return self._get_openai_compat_client(target_provider).chat.completions.create(**req_kwargs)
 
             fallback_used = False
             try:
-                resp = _call_local(active_model)
+                resp = _call_openai_compat(active_provider, active_model)
             except Exception as primary_exc:
                 if _is_non_retryable_client_error(primary_exc):
                     raise
-                fb_model = self.settings.local_fallback_model
-                local_chain_models = [
+                same_prov_fallbacks: list[str] = [
                     m
                     for p_c, m in parse_fallback_chain(self.settings.llm_fallback_chain)
-                    if p_c == "local" and m != active_model
+                    if p_c == active_provider and m != active_model
                 ]
-                if fb_model and fb_model != active_model and fb_model not in local_chain_models:
-                    local_chain_models.insert(0, fb_model)
+                if active_provider == "local" and self.settings.local_fallback_model:
+                    fb_m = self.settings.local_fallback_model
+                    if fb_m != active_model and fb_m not in same_prov_fallbacks:
+                        same_prov_fallbacks.insert(0, fb_m)
+                elif active_provider == "minimax" and self.settings.minimax_fallback_model:
+                    fb_m = self.settings.minimax_fallback_model
+                    if fb_m != active_model and fb_m not in same_prov_fallbacks:
+                        same_prov_fallbacks.insert(0, fb_m)
+
                 resp = None
-                for cand_m in local_chain_models:
-                    record_llm_fallback(f"local:{active_model}", f"local:{cand_m}")
+                for cand_m in same_prov_fallbacks:
+                    record_llm_fallback(f"{active_provider}:{active_model}", f"{active_provider}:{cand_m}")
                     logger.warning(
-                        "主模型 %s 调用失败 (%s)，自动触发熔断降级至备用模型 %s",
+                        "主模型 %s:%s 调用失败 (%s)，自动触发熔断降级至备用模型 %s:%s",
+                        active_provider,
                         active_model,
                         primary_exc,
+                        active_provider,
                         cand_m,
                     )
                     try:
-                        resp = _call_local(cand_m)
+                        resp = _call_openai_compat(active_provider, cand_m)
                         active_model = cand_m
                         fallback_used = True
                         break
                     except Exception as fb_exc:  # noqa: BLE001
-                        logger.warning("备用本地模型 %s 调用失败: %s", cand_m, fb_exc)
+                        logger.warning("备用模型 %s:%s 调用失败: %s", active_provider, cand_m, fb_exc)
                         continue
                 if resp is None:
-                    if self.settings.allow_cloud_fallback_for_confidential and self.settings.gemini_api_key:
-                        cloud_cands = [
-                            m
-                            for p_c, m in parse_fallback_chain(self.settings.llm_fallback_chain)
-                            if p_c == "gemini"
-                        ]
-                        if cloud_cands:
-                            record_llm_fallback(f"local:{active_model}", f"gemini:{cloud_cands[0]}")
-                            cloud_resp = self.generate(
-                                prompt,
-                                system_instruction=system_instruction,
-                                provider="gemini",
-                                model=cloud_cands[0],
-                                temperature=temperature,
-                                max_tokens=max_tokens,
-                                cached_content=cached_content,
-                                json_mode=json_mode,
-                                disable_thinking=disable_thinking,
-                            )
-                            cloud_resp.fallback_used = True
-                            return cloud_resp
+                    # 跨 Provider 降级：local -> 云端必须显式开启 allow_cloud_fallback_for_confidential
+                    for cand_p, cand_m in parse_fallback_chain(self.settings.llm_fallback_chain):
+                        if cand_p == active_provider:
+                            continue
+                        if (
+                            active_provider == "local"
+                            and is_cloud_provider(cand_p)
+                            and not self.settings.allow_cloud_fallback_for_confidential
+                        ):
+                            continue
+                        if is_cloud_provider(cand_p) and not self._is_cloud_provider_configured(cand_p):
+                            continue
+                        record_llm_fallback(f"{active_provider}:{active_model}", f"{cand_p}:{cand_m}")
+                        cross_resp = self.generate(
+                            prompt,
+                            system_instruction=system_instruction,
+                            provider=cand_p,
+                            model=cand_m,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            cached_content=cached_content,
+                            json_mode=json_mode,
+                            disable_thinking=disable_thinking,
+                        )
+                        cross_resp.fallback_used = True
+                        return cross_resp
                     raise
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -347,11 +456,11 @@ class LLMGateway:
             cached_toks = int(getattr(details, "cached_tokens", 0) or 0) if details else 0
             observe_kv_cache_tokens(prompt_toks, cached_toks)
             raw_text = (resp.choices[0].message.content or "").strip()
-            # 清理思考模型可能残留的 <think>...</think> 块，保证前端与评测看到干净正文
+            # 清理思考模型（Qwen3 / MiniMax-M2.5）可能残留的 <think>...</think> 块，保证前端与评测看到干净正文
             text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
             return LLMResponse(
                 text=text,
-                provider="local",
+                provider=active_provider,
                 model=active_model,
                 latency_ms=round(elapsed_ms, 2),
                 input_tokens=prompt_toks,
@@ -359,6 +468,7 @@ class LLMGateway:
                 cached_tokens=cached_toks,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
                 fallback_used=fallback_used,
+                redacted_tags=redacted_tags,
             )
 
         # 分支 2：云端 Gemini Interactions API（外发前自动执行敏感 IP/MAC/SN/密钥脱敏）
@@ -451,12 +561,22 @@ class LLMGateway:
         """真流式 Token 生成器（同时支持本地 Ollama/vLLM 与 Gemini Interactions API SSE 流式输出）。"""
         active_provider: ProviderName = provider or self.settings.default_llm_provider
 
-        if active_provider == "local":
-            active_model = model or self.settings.local_llm_model
+        if active_provider in ("local", "minimax", "openai_compat"):
+            active_model = model or self.settings.resolve_default_model(active_provider)
+            eff_prompt = redact_sensitive_info(prompt)[0] if is_cloud_provider(active_provider) else prompt
+            eff_sys = (
+                redact_sensitive_info(system_instruction)[0]
+                if (system_instruction and is_cloud_provider(active_provider))
+                else system_instruction
+            )
             messages: list[dict[str, str]] = []
-            if system_instruction:
-                messages.append({"role": "system", "content": system_instruction})
-            user_text = f"/no_think\n{prompt}" if (disable_thinking and "qwen3" in active_model.lower()) else prompt
+            if eff_sys:
+                messages.append({"role": "system", "content": eff_sys})
+            user_text = (
+                f"/no_think\n{eff_prompt}"
+                if (active_provider == "local" and disable_thinking and "qwen3" in active_model.lower())
+                else eff_prompt
+            )
             messages.append({"role": "user", "content": user_text})
 
             stream_kwargs: dict[str, Any] = {
@@ -467,9 +587,9 @@ class LLMGateway:
                 "stream": True,
                 "timeout": self.settings.llm_timeout_sec,
             }
-            if disable_thinking and self._is_ollama_backend():
+            if active_provider == "local" and disable_thinking and self._is_ollama_backend():
                 stream_kwargs["extra_body"] = {"think": False}
-            stream = self._get_local_client().chat.completions.create(**stream_kwargs)
+            stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
             think_filter = _ThinkTagStreamFilter()
             try:
                 for chunk in stream:
@@ -543,11 +663,17 @@ class LLMGateway:
         - {"type": "usage", "input_tokens": int, "output_tokens": int, "cached_tokens": int, "model": str, "provider": str}
         """
         active_provider: ProviderName = provider or self.settings.default_llm_provider
-        if active_provider == "local":
-            active_model = model or self.settings.local_llm_model
-            prepared = [dict(m) for m in messages]
+        if active_provider in ("local", "minimax", "openai_compat"):
+            active_model = model or self.settings.resolve_default_model(active_provider)
+            prepared = []
+            for m in messages:
+                item = dict(m)
+                if is_cloud_provider(active_provider) and isinstance(item.get("content"), str):
+                    item["content"] = redact_sensitive_info(item["content"])[0]
+                prepared.append(item)
             if (
-                disable_thinking
+                active_provider == "local"
+                and disable_thinking
                 and "qwen3" in active_model.lower()
                 and prepared
                 and prepared[-1]["role"] == "user"
@@ -563,9 +689,9 @@ class LLMGateway:
                 "stream_options": {"include_usage": True},
                 "timeout": self.settings.llm_timeout_sec,
             }
-            if disable_thinking and self._is_ollama_backend():
+            if active_provider == "local" and disable_thinking and self._is_ollama_backend():
                 stream_kwargs["extra_body"] = {"think": False}
-            stream = self._get_local_client().chat.completions.create(**stream_kwargs)
+            stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
             think_filter = _ThinkTagStreamFilter()
             in_toks = 0
             out_toks = 0
@@ -596,7 +722,7 @@ class LLMGateway:
             observe_kv_cache_tokens(in_toks, cached_toks)
             yield {
                 "type": "usage",
-                "provider": "local",
+                "provider": active_provider,
                 "model": active_model,
                 "input_tokens": in_toks,
                 "output_tokens": out_toks,
@@ -692,25 +818,24 @@ class LLMGateway:
         - {"type": "usage", "provider": str, "model": str, "input_tokens": int, "output_tokens": int, "cached_tokens": int}
         """
         primary_provider: ProviderName = provider or self.settings.default_llm_provider
-        primary_model = model or (
-            self.settings.gemini_model if primary_provider == "gemini" else self.settings.local_llm_model
-        )
+        primary_model = model or self.settings.resolve_default_model(primary_provider)
         candidates: list[tuple[ProviderName, str]] = [(primary_provider, primary_model)]
         configured_chain = fallback_chain if fallback_chain is not None else parse_fallback_chain(self.settings.llm_fallback_chain)
         for cand in configured_chain:
             if cand not in candidates:
                 if model_allowed_fn is not None and not model_allowed_fn(cand[1]):
                     continue
-                if cand[0] == "gemini":
-                    if not self.settings.gemini_api_key:
+                if is_cloud_provider(cand[0]):
+                    if not self._is_cloud_provider_configured(cand[0]):
                         continue
-                    # 防止私有化 local 请求在未授权情况下静默外发降级到公有云 Gemini
+                    # 防止私有化 local 请求在未授权情况下静默外发降级到任意公有云（Gemini / MiniMax / OpenAI兼容）
                     if (
                         primary_provider == "local"
                         and not self.settings.allow_cloud_fallback_for_confidential
                     ):
                         logger.info(
-                            "已阻止从 local 静默降级至云端 %s（ALLOW_CLOUD_FALLBACK_FOR_CONFIDENTIAL=false）",
+                            "已阻止从 local 静默降级至云端 %s:%s（ALLOW_CLOUD_FALLBACK_FOR_CONFIDENTIAL=false）",
+                            cand[0],
                             cand[1],
                         )
                         continue
@@ -719,8 +844,12 @@ class LLMGateway:
             fb_local: tuple[ProviderName, str] = ("local", self.settings.local_fallback_model)
             if fb_local not in candidates and (model_allowed_fn is None or model_allowed_fn(fb_local[1])):
                 candidates.append(fb_local)
+        elif primary_provider == "minimax" and self.settings.minimax_fallback_model:
+            fb_mm: tuple[ProviderName, str] = ("minimax", self.settings.minimax_fallback_model)
+            if fb_mm not in candidates and (model_allowed_fn is None or model_allowed_fn(fb_mm[1])):
+                candidates.append(fb_mm)
 
-        # 按函数名字母序稳定排序工具清单，最大化 vLLM / Ollama / Gemini Prefix KV Cache 命中率
+        # 按函数名字母序稳定排序工具清单，最大化 vLLM / Ollama / MiniMax / Gemini Prefix KV Cache 命中率
         sorted_tools = sorted(
             tools or [],
             key=lambda t: str((t.get("function") or {}).get("name") or t.get("name") or ""),
@@ -730,7 +859,7 @@ class LLMGateway:
         for idx, (cand_provider, cand_model) in enumerate(candidates):
             emitted_any = False
             try:
-                if cand_provider == "local":
+                if cand_provider in ("local", "minimax", "openai_compat"):
                     gen = self._stream_agent_turn_local(
                         messages,
                         sorted_tools,
@@ -739,6 +868,7 @@ class LLMGateway:
                         max_tokens=max_tokens,
                         disable_thinking=disable_thinking,
                         cancel_check=cancel_check,
+                        provider=cand_provider,
                     )
                 else:
                     gen = self._stream_agent_turn_gemini(
@@ -788,13 +918,17 @@ class LLMGateway:
         max_tokens: int,
         disable_thinking: bool,
         cancel_check: Callable[[], bool] | None,
+        provider: ProviderName = "local",
     ) -> Iterator[dict[str, Any]]:
         prepared: list[dict[str, Any]] = []
         for m in messages:
             item = dict(m)
+            if is_cloud_provider(provider) and isinstance(item.get("content"), str):
+                item["content"] = redact_sensitive_info(item["content"])[0]
             prepared.append(item)
         if (
-            disable_thinking
+            provider == "local"
+            and disable_thinking
             and "qwen3" in active_model.lower()
             and prepared
             and prepared[-1].get("role") == "user"
@@ -814,10 +948,10 @@ class LLMGateway:
         if sorted_tools:
             stream_kwargs["tools"] = sorted_tools
             stream_kwargs["tool_choice"] = "auto"
-        if disable_thinking and self._is_ollama_backend():
+        if provider == "local" and disable_thinking and self._is_ollama_backend():
             stream_kwargs["extra_body"] = {"think": False}
 
-        stream = self._get_local_client().chat.completions.create(**stream_kwargs)
+        stream = self._get_openai_compat_client(provider).chat.completions.create(**stream_kwargs)
         think_filter = _ThinkTagStreamFilter()
         in_toks = 0
         out_toks = 0
@@ -910,7 +1044,7 @@ class LLMGateway:
         observe_kv_cache_tokens(in_toks, cached_toks)
         yield {
             "type": "usage",
-            "provider": "local",
+            "provider": provider,
             "model": active_model,
             "input_tokens": in_toks,
             "output_tokens": out_toks,
@@ -1233,33 +1367,79 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
         )
     )
 
-    cloud_models = [
-        {
-            "provider": "gemini",
-            "id": cfg.gemini_model,
-            "label": cfg.gemini_model,
-            "size_gb": None,
-            "badge": "云端旗舰 + 多模态",
-            "context_window_tokens": get_model_context_window(cfg.gemini_model, "gemini"),
-            "available": bool(cfg.gemini_api_key),
-        },
-        {
-            "provider": "gemini",
-            "id": cfg.gemini_judge_model,
-            "label": cfg.gemini_judge_model,
-            "size_gb": None,
-            "badge": "云端轻量快速",
-            "context_window_tokens": get_model_context_window(cfg.gemini_judge_model, "gemini"),
-            "available": bool(cfg.gemini_api_key),
-        },
-    ]
+    cloud_models: list[dict[str, Any]] = []
+    if cfg.minimax_api_key.strip() or cfg.default_llm_provider == "minimax":
+        cloud_models.append(
+            {
+                "provider": "minimax",
+                "id": cfg.minimax_model,
+                "label": cfg.minimax_model,
+                "size_gb": None,
+                "badge": "MiniMax 云端主力 · 推荐",
+                "context_window_tokens": get_model_context_window(cfg.minimax_model, "minimax"),
+                "available": bool(cfg.minimax_api_key.strip()),
+            }
+        )
+        if cfg.minimax_fallback_model and cfg.minimax_fallback_model != cfg.minimax_model:
+            cloud_models.append(
+                {
+                    "provider": "minimax",
+                    "id": cfg.minimax_fallback_model,
+                    "label": cfg.minimax_fallback_model,
+                    "size_gb": None,
+                    "badge": "MiniMax 高速备用",
+                    "context_window_tokens": get_model_context_window(
+                        cfg.minimax_fallback_model, "minimax"
+                    ),
+                    "available": bool(cfg.minimax_api_key.strip()),
+                }
+            )
+    if cfg.cloud_llm_base_url.strip() and cfg.cloud_llm_model.strip():
+        cloud_models.append(
+            {
+                "provider": "openai_compat",
+                "id": cfg.cloud_llm_model,
+                "label": cfg.cloud_llm_model,
+                "size_gb": None,
+                "badge": "OpenAI 兼容云端",
+                "context_window_tokens": get_model_context_window(cfg.cloud_llm_model, "openai_compat"),
+                "available": bool(cfg.cloud_llm_api_key.strip()),
+            }
+        )
+    cloud_models.extend(
+        [
+            {
+                "provider": "gemini",
+                "id": cfg.gemini_model,
+                "label": cfg.gemini_model,
+                "size_gb": None,
+                "badge": "云端旗舰 + 多模态",
+                "context_window_tokens": get_model_context_window(cfg.gemini_model, "gemini"),
+                "available": bool(cfg.gemini_api_key),
+            },
+            {
+                "provider": "gemini",
+                "id": cfg.gemini_judge_model,
+                "label": cfg.gemini_judge_model,
+                "size_gb": None,
+                "badge": "云端轻量快速",
+                "context_window_tokens": get_model_context_window(cfg.gemini_judge_model, "gemini"),
+                "available": bool(cfg.gemini_api_key),
+            },
+        ]
+    )
 
     default_provider = "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
-    default_model = cfg.gemini_model if default_provider == "gemini" else local_models[0]["id"]
+    default_model = (
+        local_models[0]["id"]
+        if default_provider == "local"
+        else cfg.resolve_default_model(default_provider)
+    )
     return {
         "default_provider": default_provider,
         "default_model": default_model,
         "ollama_reachable": ollama_reachable,
+        "minimax_configured": bool(cfg.minimax_api_key.strip()),
         "gemini_configured": bool(cfg.gemini_api_key),
         "demo_mode": cfg.demo_mode,
         "models": [*local_models, *cloud_models],

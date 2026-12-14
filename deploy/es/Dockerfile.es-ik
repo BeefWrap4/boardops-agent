@@ -1,0 +1,8 @@
+# 可选：带 analysis-ik 中文分词与通信硬件自定义词典的 Elasticsearch 8.17.4 镜像
+FROM docker.elastic.co/elasticsearch/elasticsearch:8.17.4
+
+ARG IK_VERSION=8.17.4
+RUN elasticsearch-plugin install --batch \
+    "https://get.infini.cloud/elasticsearch/analysis-ik/${IK_VERSION}" || true
+
+COPY deploy/es/telecom_dict.txt /usr/share/elasticsearch/config/analysis-ik/telecom_dict.txt

@@ -1,0 +1,41 @@
+# Elasticsearch 8.x 企业级混合检索底座叠加编排文件
+# 用法 1（单机开发/压测，仅起 ES 8.x）：
+#   docker compose -f docker-compose.es.yml up -d
+# 用法 2（与分布式全栈叠加，保留 Qdrant 做 12 万切片横向对比）：
+#   docker compose -f docker-compose.distributed.yml -f docker-compose.es.yml up -d
+# 说明：
+# - 默认单节点堆内存 1g（可按笔记本 32GB 内存调至 2g），单机与双机独立数据节点均可零压运行；
+# - 本地默认绑定 127.0.0.1:9200；若部署到笔记本作为局域网独立数据节点，请开启 xpack.security.enabled=true 并配置强密码。
+
+services:
+  elasticsearch:
+    image: ${ES_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.17.4}
+    container_name: boardops-v3-es
+    mem_limit: ${ES_MEM_LIMIT:-2560m}
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=${ES_SECURITY_ENABLED:-false}
+      - xpack.security.http.ssl.enabled=false
+      - ES_JAVA_OPTS=${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      - cluster.routing.allocation.disk.threshold_enabled=false
+    ports:
+      - "${ES_BIND_ADDR:-127.0.0.1}:9200:9200"
+    volumes:
+      - ./.docker_data/es_v3:/usr/share/elasticsearch/data
+      - ./deploy/es/telecom_dict.txt:/usr/share/elasticsearch/config/telecom_dict.txt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 15
+    restart: unless-stopped
+    networks:
+      - boardops-es-net
+
+networks:
+  boardops-es-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.221.0.0/24

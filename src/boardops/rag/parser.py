@@ -61,6 +61,11 @@ class StructuredChunk(BaseModel):
     subsystem: str = "general"
     chip_models: list[str] = Field(default_factory=list)
     source_locator: str = ""
+    # v2.0 三阶多模态摄取溯源字段（Tier 1 文本 / Tier 2 表格 OCR / Tier 3 定向 VLM 图表）
+    parse_tier: str = "tier1_text"
+    image_ref: str = ""
+    bbox: list[float] = Field(default_factory=list)
+    doc_domain: str = ""
 
 
 def clean_hardware_markdown(raw_md: str) -> str:

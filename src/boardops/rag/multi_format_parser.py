@@ -22,6 +22,7 @@ import csv
 import json
 import re
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -70,7 +71,7 @@ def _validate_document_limits(path: Path) -> None:
             f"文档 '{path.name}' 体积过大（{file_size} bytes > {MAX_DOCUMENT_BYTES} bytes），已拒绝解析"
         )
     suffix = path.suffix.lower()
-    if suffix in (".xlsx", ".docx"):
+    if suffix in (".xlsx", ".docx", ".pptx"):
         try:
             with zipfile.ZipFile(path, "r") as zf:
                 infos = zf.infolist()
@@ -165,13 +166,31 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (
     ".xlsx",
     ".csv",
     ".docx",
+    ".pptx",
     ".md",
+    ".rst",
     ".yaml",
     ".yml",
     ".json",
     ".txt",
     ".log",
 )
+
+
+def infer_doc_domain(source_name: str, text_preview: str = "") -> str:
+    """自动识别文档所属领域（3GPP 规范 / 芯片手册 / Linux 内核文档 / 基站运维规程 / 通用）。"""
+    low = f"{source_name}\n{text_preview[:400]}".lower()
+    if any(k in low for k in ("3gpp", "ts_38", "ts 38.", "ts_28", "ts 28.", "o-ran", "oran", "gnb", "nr ")):
+        return "3gpp_spec"
+    if source_name.lower().endswith(".rst") or any(
+        k in low for k in ("linux kernel", "devicetree", "sysfs", "kbuild", "driver-api", "spi/spidev")
+    ):
+        return "linux_kernel"
+    if any(k in low for k in ("datasheet", "lmk04828", "lmx2594", "ucd90120a", "tps546", "texas instruments", "analog devices")):
+        return "chip_datasheet"
+    if any(k in low for k in ("sop", "ecn", "errata", "postmortem", "release_notes", "oam", "weblmt", "bringup")):
+        return "telecom_sop"
+    return "general"
 
 # 已知硬件芯片到子系统的映射（用于自动元数据打标与子系统过滤）
 KNOWN_CHIPS_SUBSYSTEM: dict[str, str] = {
@@ -762,21 +781,191 @@ def _parse_log_or_txt(
     return chunks
 
 
+def _parse_pptx(
+    path: Path,
+    *,
+    max_chunk_chars: int = 1000,
+    _validated: bool = False,
+    logical_source_file: str | None = None,
+) -> list[StructuredChunk]:
+    """零第三方重依赖解析 PowerPoint (.pptx)：已通过 ZIP 炸弹与 XXE 校验，按幻灯片提取标题、正文与内嵌表格。"""
+    if not _validated:
+        _validate_document_limits(path)
+    eff_name = (logical_source_file or path.name).strip() or path.name
+    ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    slide_re = re.compile(r"^ppt/slides/slide(\d+)\.xml$")
+    chunks: list[StructuredChunk] = []
+
+    with zipfile.ZipFile(path, "r") as zf:
+        slide_entries: list[tuple[int, str]] = []
+        for name in zf.namelist():
+            m = slide_re.match(name)
+            if m:
+                slide_entries.append((int(m.group(1)), name))
+        slide_entries.sort(key=lambda x: x[0])
+
+        for slide_num, xml_name in slide_entries:
+            raw_xml = zf.read(xml_name)
+            if _XML_DTD_RE.search(raw_xml[:4096]):
+                raise ValueError(f"PPTX '{eff_name}' 含非法 XML DTD/ENTITY 声明，已拒绝解析")
+            root = ET.fromstring(raw_xml)
+            lines: list[str] = []
+            has_table = False
+
+            # 先抽取幻灯片中的普通段落文本
+            for p_elem in root.findall(".//a:p", ns):
+                txt = "".join(t.text or "" for t in p_elem.findall(".//a:t", ns)).strip()
+                if txt:
+                    lines.append(txt)
+
+            # 识别内嵌表格并格式化为 Markdown
+            for tbl in root.findall(".//a:tbl", ns):
+                rows_md: list[list[str]] = []
+                for tr in tbl.findall("./a:tr", ns):
+                    cells: list[str] = []
+                    for tc in tr.findall("./a:tc", ns):
+                        ctext = " ".join(
+                            (t.text or "").strip() for t in tc.findall(".//a:t", ns) if (t.text or "").strip()
+                        )
+                        cells.append(ctext)
+                    if any(cells):
+                        rows_md.append(cells)
+                if len(rows_md) >= 2:
+                    has_table = True
+                    lines.append(_format_md_table(rows_md[0], rows_md[1:]))
+
+            slide_text = "\n".join(lines).strip()
+            if not slide_text:
+                continue
+            title = lines[0][:96] if lines else f"Slide {slide_num}"
+            domain = infer_doc_domain(eff_name, slide_text)
+            for idx, piece in enumerate(_split_long_body(slide_text, max_chunk_chars)):
+                c = _make_chunk(
+                    source_file=eff_name,
+                    page=slide_num,
+                    chunk_index=idx,
+                    section_title=title,
+                    child_body=piece,
+                    parent_text=slide_text[:MAX_PARENT_CHARS],
+                    doc_type="pptx",
+                    source_locator=f"Slide.{slide_num}",
+                    has_table=has_table,
+                )
+                c.doc_domain = domain
+                chunks.append(c)
+    return chunks
+
+
+_RST_UNDERLINE_RE = re.compile(r"^([=\-~^\"'`#*+])\1{2,}\s*$")
+
+
+def _parse_rst(
+    path: Path,
+    *,
+    max_chunk_chars: int = 1000,
+    _validated: bool = False,
+    logical_source_file: str | None = None,
+) -> list[StructuredChunk]:
+    """解析 Linux Kernel 官方 reStructuredText (.rst) 文档，保留节标题层级与父子上下文。"""
+    if not _validated:
+        _validate_document_limits(path)
+    eff_name = (logical_source_file or path.name).strip() or path.name
+    raw = _read_text_with_fallback(path)
+    lines = raw.splitlines()
+    sections: list[tuple[str, str]] = []
+    cur_title = Path(eff_name).stem
+    buf: list[str] = []
+
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        # 标准 RST 节标题：非空文本行紧跟 >=3 个相同下划线字符
+        if (
+            i + 1 < len(lines)
+            and ln.strip()
+            and not ln.startswith((" ", "\t", ".. "))
+            and _RST_UNDERLINE_RE.match(lines[i + 1].strip())
+            and len(lines[i + 1].strip()) >= min(3, len(ln.strip()))
+        ):
+            body = "\n".join(buf).strip()
+            if body:
+                sections.append((cur_title, body))
+            cur_title = ln.strip()
+            buf = []
+            i += 2
+            continue
+        buf.append(ln)
+        i += 1
+
+    tail = "\n".join(buf).strip()
+    if tail:
+        sections.append((cur_title, tail))
+    if not sections and raw.strip():
+        sections.append((cur_title, raw.strip()))
+
+    domain = infer_doc_domain(eff_name, raw[:500])
+    chunks: list[StructuredChunk] = []
+    for sec_idx, (title, body) in enumerate(sections, start=1):
+        parent = f"{title}\n\n{body}"[:MAX_PARENT_CHARS]
+        for sub_idx, piece in enumerate(_split_long_body(body, max_chunk_chars)):
+            c = _make_chunk(
+                source_file=eff_name,
+                page=sec_idx,
+                chunk_index=sub_idx,
+                section_title=title,
+                child_body=piece,
+                parent_text=parent,
+                doc_type="rst",
+                source_locator=f"Sec.{sec_idx} {title[:40]}",
+                has_table=False,
+            )
+            c.doc_domain = domain
+            chunks.append(c)
+    return chunks
+
+
 def parse_file_to_chunks(
     file_path: Path,
     *,
     max_chunk_chars: int = 1000,
     max_table_chars: int = 2400,
     logical_source_file: str | None = None,
+    enable_cascading_pdf: bool = False,
+    vlm_describer: Any | None = None,
+    image_output_dir: Path | None = None,
 ) -> tuple[int, list[StructuredChunk]]:
-    """统一多格式文档解析入口：返回 (页数/节数, StructuredChunk 列表)。"""
+    """统一多格式文档解析入口：返回 (页数/节数, StructuredChunk 列表)，支持三阶多模态 PDF 开关。"""
     _validate_document_limits(file_path)
     eff_name = (logical_source_file or file_path.name).strip() or file_path.name
     suffix = file_path.suffix.lower()
     if suffix == ".pdf":
+        if enable_cascading_pdf:
+            from boardops.rag.cascading_parser import CascadingMultimodalParser
+
+            with pymupdf.open(file_path) as doc:
+                preview_text = "\n".join(doc[i].get_text("text")[:600] for i in range(min(2, len(doc))))
+            pdf_chips, pdf_subsys = infer_chips_and_subsystem(eff_name, preview_text)
+            domain = infer_doc_domain(eff_name, preview_text)
+            parser = CascadingMultimodalParser(
+                vlm_describer=vlm_describer,
+                image_output_dir=image_output_dir,
+            )
+            parsed_pages, chunks, _stats = parser.parse_pdf(
+                file_path,
+                logical_source_file=eff_name,
+                max_chunk_chars=max_chunk_chars,
+                max_table_chars=max_table_chars,
+                doc_type="datasheet_pdf",
+                subsystem=pdf_subsys,
+                chip_models=pdf_chips,
+                doc_domain=domain,
+            )
+            return len(parsed_pages) or _stats.total_pages, chunks
+
         parsed_pages = parse_pdf_structured(file_path, logical_source_file=eff_name)
         preview_text = "\n".join(p.markdown[:600] for p in parsed_pages[:2])
         pdf_chips, pdf_subsys = infer_chips_and_subsystem(eff_name, preview_text)
+        domain = infer_doc_domain(eff_name, preview_text)
         chunks: list[StructuredChunk] = []
         for page_obj in parsed_pages:
             page_chunks = chunk_structured_page(
@@ -789,6 +978,7 @@ def parse_file_to_chunks(
                 c.subsystem = pdf_subsys
                 c.chip_models = pdf_chips
                 c.source_locator = f"P.{c.page}"
+                c.doc_domain = domain
                 chunks.append(c)
         return len(parsed_pages), chunks
 
@@ -801,8 +991,14 @@ def parse_file_to_chunks(
     if suffix == ".docx":
         chunks = _parse_docx(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
         return len(chunks), chunks
+    if suffix == ".pptx":
+        chunks = _parse_pptx(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        return max(1, len({c.page for c in chunks})), chunks
     if suffix == ".md":
         chunks = _parse_markdown(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        return len(chunks), chunks
+    if suffix == ".rst":
+        chunks = _parse_rst(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
         return len(chunks), chunks
     if suffix in (".yaml", ".yml", ".json"):
         chunks = _parse_yaml_or_json(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
@@ -814,15 +1010,19 @@ def parse_file_to_chunks(
     raise ValueError(f"暂不支持的文件格式: {file_path.name}（支持: {SUPPORTED_EXTENSIONS}）")
 
 
-def discover_knowledge_files(directories: list[Path]) -> list[Path]:
-    """扫描多个知识库目录，返回全部受支持格式的排序文件列表。"""
+def discover_knowledge_files(directories: list[Path], *, recursive: bool = False) -> list[Path]:
+    """扫描多个知识库目录，返回全部受支持格式的排序文件列表（支持企业级多级子目录递归扫描）。"""
     found: list[Path] = []
-    seen_names: set[str] = set()
+    seen_keys: set[str] = set()
     for directory in directories:
         if not directory.exists():
             continue
-        for p in sorted(directory.iterdir()):
-            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS and p.name not in seen_names:
+        iterator = sorted(directory.rglob("*")) if recursive else sorted(directory.iterdir())
+        for p in iterator:
+            if not p.is_file() or p.suffix.lower() not in SUPPORTED_EXTENSIONS:
+                continue
+            dedup_key = p.relative_to(directory).as_posix() if recursive else p.name
+            if dedup_key not in seen_keys:
                 found.append(p)
-                seen_names.add(p.name)
+                seen_keys.add(dedup_key)
     return found

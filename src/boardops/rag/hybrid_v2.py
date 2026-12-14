@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import logging
 import os
@@ -21,7 +20,6 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -29,22 +27,13 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
-    Distance,
     FieldCondition,
     Filter,
-    Fusion,
-    FusionQuery,
     IsEmptyCondition,
     MatchAny,
-    MatchValue,
-    Modifier,
     PayloadField,
     PointStruct,
-    Prefetch,
     Range,
-    SparseVector,
-    SparseVectorParams,
-    VectorParams,
 )
 from rank_bm25 import BM25Okapi
 
@@ -62,6 +51,8 @@ from boardops.rag.baseline import (
     RetrievedChunk,
     create_qdrant_client,
 )
+from boardops.rag.embedders import EmbedderProtocol, create_embedder
+from boardops.rag.es_store import ElasticsearchRetrievalStore
 from boardops.rag.index_manifest import IndexManifestStore
 from boardops.rag.multi_format_parser import (
     KNOWN_CHIPS_SUBSYSTEM,
@@ -69,6 +60,16 @@ from boardops.rag.multi_format_parser import (
     parse_file_to_chunks,
 )
 from boardops.rag.parser import StructuredChunk, chunk_structured_page, parse_pdf_structured
+from boardops.rag.qdrant_store import QdrantRetrievalStore
+from boardops.rag.rerankers import create_reranker
+from boardops.rag.store_port import (
+    QUERY_HAS_EXACT_REG_RE,
+    RetrievalStorePort,
+    build_chunk_payload,
+    compute_hardware_sparse_vector,
+    hardware_tokenize,
+    rrf_fuse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -170,16 +171,6 @@ def _compute_multisource_boost(question: str, doc: dict[str, Any]) -> float:
 
     return mult
 
-HEX_RE = re.compile(r"0x[0-9a-f]+")
-HEX_SUFFIX_TOKEN_RE = re.compile(r"\b(?=[0-9a-f]*\d)([0-9a-f]{2,4})h\b")
-REG_RE = re.compile(r"\br\d{1,3}(?:\[\d+(?::\d+)?\])?\b")
-ASCII_WORD_RE = re.compile(r"[a-z0-9_]+")
-CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]+")
-QUERY_HAS_EXACT_REG_RE = re.compile(
-    r"(?:0x[0-9A-Fa-f]{2,4}|\b(?=[0-9A-Fa-f]*\d)[0-9A-Fa-f]{2,4}h\b|\bR\d{1,3}\b|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b)"
-)
-
-
 class RerankerProtocol(Protocol):
     """精排器统一接口协议（方便单元测试中注入 Mock Reranker）。"""
 
@@ -201,76 +192,6 @@ def expand_hardware_query(question: str) -> str:
     if not expansions:
         return question
     return f"{question} {' '.join(expansions)}"
-
-
-def hardware_tokenize(text: str) -> list[str]:
-    """硬件标识符友好型分词器（专门供 BM25 稀疏检索使用）。
-
-    关键设计：
-    1. 保留完整十六进制地址，同时补充去前导零形式（如 0x0184 -> 同时产生 0x0184 和 0x184）。
-    2. 保留完整下划线位域名（如 rb_pll1_ld_lost），同时切出子词以支持部分匹配。
-    3. 保留 R0/R59/R105[1:0] 等短寄存器名（普通分词器常把 R0 这种 2 字符词过滤掉）。
-    4. 中文采用 2-gram 切分，兼顾中英混合查询。
-    """
-    low = text.lower()
-    tokens: list[str] = []
-
-    # 1. 精确十六进制地址（同时兼容 0x79 与 TI 手册的 79h 后缀写法）
-    for hx in HEX_RE.findall(low):
-        tokens.append(hx)
-        val = int(hx, 16)
-        norm_hx = f"0x{val:x}"
-        if norm_hx != hx:
-            tokens.append(norm_hx)
-        tokens.append(f"{val:02x}h")
-
-    for h_suf in HEX_SUFFIX_TOKEN_RE.findall(low):
-        val = int(h_suf, 16)
-        tokens.append(f"{h_suf}h")
-        tokens.append(f"0x{val:x}")
-        tokens.append(f"0x{val:02x}")
-
-    # 2. 精确 R 编号寄存器（如 r0、r59、r105[1:0]）
-    for reg in REG_RE.findall(low):
-        tokens.append(reg)
-        if "[" in reg:
-            tokens.append(reg.split("[", 1)[0])
-
-    # 3. 英文标识符与下划线寄存器名
-    for word in ASCII_WORD_RE.findall(low):
-        if len(word) >= 2:
-            tokens.append(word)
-            if "_" in word:
-                for part in word.split("_"):
-                    if len(part) >= 2:
-                        tokens.append(part)
-
-    # 4. 中文 2-gram
-    for seq in CJK_SEQ_RE.findall(low):
-        if len(seq) == 1:
-            tokens.append(seq)
-        else:
-            for i in range(len(seq) - 1):
-                tokens.append(seq[i : i + 2])
-
-    return tokens
-
-
-def rrf_fuse(
-    dense_ranked: list[str],
-    bm25_ranked: list[str],
-    *,
-    k: int = 60,
-    dense_weight: float = 1.0,
-    bm25_weight: float = 1.2,
-) -> list[tuple[str, float]]:
-    """倒数排名融合算法（Reciprocal Rank Fusion）：无需归一化两路分数即可稳定融合排序。"""
-    scores: dict[str, float] = {}
-    for rank, cid in enumerate(dense_ranked, start=1):
-        scores[cid] = scores.get(cid, 0.0) + dense_weight / (k + rank)
-    for rank, cid in enumerate(bm25_ranked, start=1):
-        scores[cid] = scores.get(cid, 0.0) + bm25_weight / (k + rank)
-    return sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
 
 class HardwareBM25Index:
@@ -651,6 +572,10 @@ class HybridRetrievedChunk(BaseModel):
     doc_type: str = "datasheet_pdf"
     subsystem: str = "general"
     source_locator: str = ""
+    security_level: int = 0
+    parse_tier: str = "tier1_text"
+    image_ref: str = ""
+    doc_domain: str = ""
 
 
 class IncrementalSyncReport(BaseModel):
@@ -668,43 +593,8 @@ class IncrementalSyncReport(BaseModel):
     elapsed_sec: float = 0.0
 
 
-def compute_hardware_sparse_vector(text: str, *, is_query: bool = False) -> SparseVector:
-    """将硬件分词结果无状态映射为 Qdrant 原生 SparseVector（配合服务端 Modifier.IDF 实现分布式 BM25）。
-
-    设计优势：
-    - 使用 blake2b 32-bit 哈希，多实例 API 无需共享任何本地词表或 bm25_v2.json 文件；
-    - 文档侧采用 BM25 TF 饱和归一化；查询侧对 0x 寄存器/下划线位域/芯片型号施加词法加权。
-    """
-    tokens = hardware_tokenize(text)
-    if not tokens:
-        return SparseVector(indices=[], values=[])
-
-    counts = Counter(tokens)
-    doc_len = len(tokens)
-    k1 = 1.2
-    b = 0.75
-    avgdl = 180.0
-
-    idx_to_val: dict[int, float] = {}
-    for tok, tf in counts.items():
-        idx = int.from_bytes(hashlib.blake2b(tok.encode("utf-8"), digest_size=4).digest(), "little")
-        if is_query:
-            weight = 1.0 + (0.25 * min(tf - 1, 3))
-            if tok.startswith("0x") or "_" in tok or re.match(r"^r\d{1,3}$", tok):
-                weight *= 1.65
-        else:
-            weight = (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * (doc_len / avgdl)))
-        idx_to_val[idx] = max(idx_to_val.get(idx, 0.0), round(float(weight), 5))
-
-    ordered = sorted(idx_to_val.items())
-    return SparseVector(
-        indices=[k for k, _ in ordered],
-        values=[v for _, v in ordered],
-    )
-
-
 class HybridRAGv2:
-    """V2/V3 混合 RAG 引擎：结构化解析 + 父子分块 + Dense/Sparse 原生混合检索 + Chunk 级 ACL + 5 维缓存。"""
+    """V2/V3 混合 RAG 引擎：结构化解析 + 父子分块 + 可插拔 ES 8.x / Qdrant 原生混合检索 + Chunk 级 ACL + 5 维缓存。"""
 
     def __init__(
         self,
@@ -712,7 +602,8 @@ class HybridRAGv2:
         *,
         qdrant_client: QdrantClient | None = None,
         qdrant_mode: str | None = None,
-        embedder: OllamaEmbedder | None = None,
+        retrieval_store: RetrievalStorePort | None = None,
+        embedder: EmbedderProtocol | OllamaEmbedder | None = None,
         bm25_index: HardwareBM25Index | None = None,
         reranker: RerankerProtocol | None = None,
         llm_gateway: LLMGateway | None = None,
@@ -726,21 +617,52 @@ class HybridRAGv2:
         else:
             self.qdrant, self.qdrant_mode = create_qdrant_client(self.settings)
 
-        self.use_native_hybrid = bool(self.settings.use_qdrant_native_hybrid)
-        self.collection = (
-            self.settings.qdrant_collection_v3
-            if self.use_native_hybrid
-            else self.settings.qdrant_collection_v2
-        )
-        self.embedder = embedder or OllamaEmbedder(
-            base_url=self.settings.ollama_base_url,
-            model=self.settings.local_embed_model,
-        )
+        if retrieval_store is not None:
+            self._custom_retrieval_store: RetrievalStorePort | None = retrieval_store
+            self.retrieval_store: RetrievalStorePort = retrieval_store
+            self.rag_backend = retrieval_store.backend_name
+            self.use_native_hybrid = bool(retrieval_store.supports_native_hybrid)
+            self.collection = retrieval_store.collection_name
+        elif self.settings.rag_backend == "elasticsearch" and qdrant_client is None:
+            self.rag_backend = "elasticsearch"
+            self.use_native_hybrid = True
+            self.collection = self.settings.es_index_name
+            es_store = ElasticsearchRetrievalStore(
+                base_url=self.settings.es_url,
+                index_name=self.settings.es_index_name,
+                username=self.settings.es_username,
+                password=self.settings.es_password,
+                api_key=self.settings.es_api_key,
+                use_ik_analyzer=self.settings.es_use_ik_analyzer,
+                timeout_sec=self.settings.es_timeout_sec,
+            )
+            self._custom_retrieval_store = es_store
+            self.retrieval_store = es_store
+            self.qdrant_mode = f"elasticsearch:{self.settings.es_url}"
+        else:
+            self._custom_retrieval_store = None
+            self.rag_backend = "qdrant"
+            self.use_native_hybrid = bool(self.settings.use_qdrant_native_hybrid)
+            self.collection = (
+                self.settings.qdrant_collection_v3
+                if self.use_native_hybrid
+                else self.settings.qdrant_collection_v2
+            )
+            self.retrieval_store = QdrantRetrievalStore(
+                self.qdrant,
+                self.collection,
+                use_native_hybrid=self.use_native_hybrid,
+                enable_int8_quantization=self.settings.qdrant_enable_int8_quantization,
+                on_disk_vectors=self.settings.qdrant_on_disk_vectors,
+                owns_client=False,
+            )
+
+        self.embedder: Any = embedder or create_embedder(self.settings)
         self.bm25 = bm25_index or HardwareBM25Index(self.settings.bm25_index_path)
         if self.settings.demo_mode or not self.use_native_hybrid:
             self.bm25._demo_fallback_path = self.settings.demo_bm25_gzip_path  # type: ignore[attr-defined]
-        self.reranker: RerankerProtocol = reranker or LocalBgeReranker(
-            self.settings.local_reranker_path
+        self.reranker: RerankerProtocol = reranker or create_reranker(
+            self.settings, bge_cls=LocalBgeReranker
         )
         self.llm = llm_gateway or LLMGateway(self.settings)
         self.redis_layer = redis_layer
@@ -788,25 +710,42 @@ class HybridRAGv2:
             self.semantic_cache.prune_stale(current_kb_version=kb_version)
         return kb_version
 
+    def _get_retrieval_store(self) -> RetrievalStorePort:
+        """获取当前生效的检索后端（兼容通过 __new__ 或测试动态替换 rag.qdrant 的历史用例）。"""
+        custom = getattr(self, "_custom_retrieval_store", None)
+        if custom is not None:
+            return custom
+        cur = getattr(self, "retrieval_store", None)
+        if (
+            isinstance(cur, QdrantRetrievalStore)
+            and cur.client is self.qdrant
+            and cur.collection_name == self.collection
+            and cur.supports_native_hybrid == bool(self.use_native_hybrid)
+        ):
+            return cur
+        cfg = getattr(self, "settings", None)
+        wrapped = QdrantRetrievalStore(
+            self.qdrant,
+            self.collection,
+            use_native_hybrid=bool(self.use_native_hybrid),
+            enable_int8_quantization=bool(getattr(cfg, "qdrant_enable_int8_quantization", False)),
+            on_disk_vectors=bool(getattr(cfg, "qdrant_on_disk_vectors", False)),
+            enable_payload_indexes=isinstance(self.qdrant, QdrantClient),
+            owns_client=False,
+        )
+        self.retrieval_store = wrapped
+        return wrapped
+
     def close(self) -> None:
         if hasattr(self.embedder, "close"):
             self.embedder.close()
+        cur_store = getattr(self, "retrieval_store", None)
+        if cur_store is not None and hasattr(cur_store, "close"):
+            cur_store.close()
         self.qdrant.close()
 
     def _ensure_collection(self, vector_dim: int) -> None:
-        if self.qdrant.collection_exists(self.collection):
-            return
-        if self.use_native_hybrid:
-            self.qdrant.create_collection(
-                collection_name=self.collection,
-                vectors_config={"dense": VectorParams(size=vector_dim, distance=Distance.COSINE)},
-                sparse_vectors_config={"hw_sparse": SparseVectorParams(modifier=Modifier.IDF)},
-            )
-        else:
-            self.qdrant.create_collection(
-                collection_name=self.collection,
-                vectors_config=VectorParams(size=vector_dim, distance=Distance.COSINE),
-            )
+        self._get_retrieval_store().ensure_index(vector_dim)
 
     def _build_point_struct(
         self,
@@ -818,41 +757,13 @@ class HybridRAGv2:
         tenant_id: str | None = None,
         ingest_batch_id: str | None = None,
     ) -> PointStruct:
-        inferred_depts, inferred_level = infer_document_acl(
-            chunk.source_file,
-            chunk.doc_type,
-            chunk.subsystem,
+        payload = build_chunk_payload(
+            chunk,
+            allowed_depts=allowed_depts,
+            security_level=security_level,
+            tenant_id=tenant_id,
+            ingest_batch_id=ingest_batch_id,
         )
-        final_depts = [
-            str(d).strip().lower()
-            for d in (allowed_depts if allowed_depts is not None else inferred_depts)
-            if str(d).strip()
-        ]
-        final_level = security_level if security_level is not None else inferred_level
-        eff_tenant = (
-            (tenant_id.strip() or "default")
-            if tenant_id is not None
-            else ("__shared__" if final_level == 0 else "default")
-        )
-        payload = {
-            "source_file": chunk.source_file,
-            "page": chunk.page,
-            "chunk_index": chunk.chunk_index,
-            "section_title": chunk.section_title,
-            "registers": chunk.registers,
-            "has_table": chunk.has_table,
-            "doc_type": chunk.doc_type,
-            "subsystem": chunk.subsystem,
-            "chip_models": chunk.chip_models,
-            "source_locator": chunk.source_locator or f"P.{chunk.page}",
-            "allowed_depts": final_depts,
-            "security_level": final_level,
-            "tenant_id": eff_tenant,
-            "child_text": chunk.child_text,
-            "parent_text": chunk.parent_text,
-        }
-        if ingest_batch_id:
-            payload["ingest_batch_id"] = ingest_batch_id
         if self.use_native_hybrid:
             sparse_vec = compute_hardware_sparse_vector(chunk.child_text, is_query=False)
             vec_map: dict[str, Any] = {"hw_sparse": sparse_vec}
@@ -887,6 +798,8 @@ class HybridRAGv2:
             max_chunk_chars=max_chunk_chars,
             max_table_chars=max_table_chars,
             logical_source_file=eff_source,
+            enable_cascading_pdf=self.settings.enable_cascading_multimodal_ingest,
+            image_output_dir=self.settings.multimodal_crops_dir,
         )
         if not chunks:
             raise ValueError(f"文档 '{eff_source}' 解析后未产出有效文本切片，判定为损坏或空文档")
@@ -902,8 +815,14 @@ class HybridRAGv2:
             )
 
         # Copy-on-Write 替换：先完成向量化并写入本批次新切片，再按 ingest_batch_id 清理旧版残余切片，彻底消除写入窗口数据消失
+        ret_store = self._get_retrieval_store()
+        backend_name = getattr(self, "rag_backend", ret_store.backend_name)
         dense_vectors: list[list[float] | None]
-        index_mode = "dense+hw_sparse" if self.use_native_hybrid else "dense"
+        index_mode = (
+            f"{backend_name}:dense+lexical" if self.use_native_hybrid else "dense"
+        )
+        if backend_name == "qdrant" and self.use_native_hybrid:
+            index_mode = "dense+hw_sparse"
         try:
             raw_vectors = self.embedder.embed_batch([c.child_text for c in chunks], batch_size=batch_size)
             dense_vectors = list(raw_vectors)
@@ -912,30 +831,26 @@ class HybridRAGv2:
             if not self.use_native_hybrid:
                 raise
             logger.warning(
-                "Dense embedder unavailable during V3 ingest (%s); degrading '%s' to Qdrant native hw_sparse + ACL.",
+                "Dense embedder unavailable during V3 ingest (%s); degrading '%s' to %s lexical-only + ACL.",
                 exc,
                 eff_source,
+                backend_name,
             )
-            if not self.qdrant.collection_exists(self.collection):
+            if not ret_store.index_exists():
                 fallback_dim = max(64, int(getattr(self.settings, "embed_vector_dim", 1024) or 1024))
                 self._ensure_collection(fallback_dim)
             dense_vectors = [None] * len(chunks)
-            index_mode = "hw_sparse_only"
+            index_mode = "hw_sparse_only" if backend_name == "qdrant" else f"{backend_name}:bm25_only"
         batch_id = uuid.uuid4().hex[:12]
 
-        points = [
-            self._build_point_struct(
-                c,
-                vec,
-                allowed_depts=allowed_depts,
-                security_level=security_level,
-                tenant_id=eff_tenant,
-                ingest_batch_id=batch_id,
-            )
-            for c, vec in zip(chunks, dense_vectors, strict=True)
-        ]
-        for i in range(0, len(points), 128):
-            self.qdrant.upsert(collection_name=self.collection, points=points[i : i + 128])
+        ret_store.upsert_chunks(
+            chunks,
+            dense_vectors,
+            allowed_depts=allowed_depts,
+            security_level=security_level,
+            tenant_id=eff_tenant,
+            ingest_batch_id=batch_id,
+        )
         self._delete_qdrant_source(eff_source, tenant_id=eff_tenant, exclude_batch_id=batch_id)
 
         if not self.use_native_hybrid:
@@ -1031,31 +946,12 @@ class HybridRAGv2:
         tenant_ids: set[str] | None = None,
         exclude_batch_id: str | None = None,
     ) -> None:
-        """按 source_file（及可选 tenant_id/tenant_ids/批次排除）精确删除 Qdrant 中对应源文件的旧向量切片。"""
-        if not self.qdrant.collection_exists(self.collection):
-            return
-        conds: list[Any] = [FieldCondition(key="source_file", match=MatchValue(value=source_file))]
-        if tenant_id is not None:
-            conds.append(FieldCondition(key="tenant_id", match=MatchValue(value=tenant_id)))
-        elif tenant_ids is not None:
-            sorted_tids = sorted(tenant_ids)
-            if "default" in tenant_ids:
-                conds.append(
-                    Filter(
-                        should=[
-                            FieldCondition(key="tenant_id", match=MatchAny(any=sorted_tids)),
-                            IsEmptyCondition(is_empty=PayloadField(key="tenant_id")),
-                        ]
-                    )
-                )
-            else:
-                conds.append(FieldCondition(key="tenant_id", match=MatchAny(any=sorted_tids)))
-        must_not: list[Any] = []
-        if exclude_batch_id:
-            must_not.append(FieldCondition(key="ingest_batch_id", match=MatchValue(value=exclude_batch_id)))
-        self.qdrant.delete(
-            collection_name=self.collection,
-            points_selector=Filter(must=conds, must_not=must_not or None),
+        """按 source_file（及可选 tenant_id/tenant_ids/批次排除）精确删除当前检索后端中对应源文件的旧切片。"""
+        self._get_retrieval_store().delete_source(
+            source_file,
+            tenant_id=tenant_id,
+            tenant_ids=tenant_ids,
+            exclude_batch_id=exclude_batch_id,
         )
 
     def sync_knowledge_directories(
@@ -1080,10 +976,11 @@ class HybridRAGv2:
             raise FileNotFoundError(f"未在知识库目录找到任何受支持文件: {target_dirs}")
 
         manifest = IndexManifestStore(manifest_path or self.settings.index_manifest_path)
+        ret_store = self._get_retrieval_store()
+        backend_name = getattr(self, "rag_backend", ret_store.backend_name)
         if force_rebuild:
             manifest.clear()
-            if self.qdrant.collection_exists(self.collection):
-                self.qdrant.delete_collection(self.collection)
+            ret_store.delete_index()
             self.bm25.reset()
         else:
             self.bm25.load_if_exists()
@@ -1105,11 +1002,17 @@ class HybridRAGv2:
                 file_path,
                 max_chunk_chars=max_chunk_chars,
                 max_table_chars=max_table_chars,
+                enable_cascading_pdf=self.settings.enable_cascading_multimodal_ingest,
+                image_output_dir=self.settings.multimodal_crops_dir,
             )
             if not chunks:
                 continue
             dense_vectors_sync: list[list[float] | None]
-            sync_index_mode = "dense+hw_sparse" if self.use_native_hybrid else "dense"
+            sync_index_mode = (
+                "dense+hw_sparse"
+                if (backend_name == "qdrant" and self.use_native_hybrid)
+                else (f"{backend_name}:dense+lexical" if self.use_native_hybrid else "dense")
+            )
             try:
                 raw_sync_vecs = self.embedder.embed_batch(
                     [c.child_text for c in chunks],
@@ -1121,22 +1024,24 @@ class HybridRAGv2:
                 if not self.use_native_hybrid:
                     raise
                 logger.warning(
-                    "Dense embedder unavailable during directory sync (%s); degrading '%s' to Qdrant native hw_sparse.",
+                    "Dense embedder unavailable during directory sync (%s); degrading '%s' to %s lexical-only.",
                     exc,
                     file_path.name,
+                    backend_name,
                 )
-                if not self.qdrant.collection_exists(self.collection):
+                if not ret_store.index_exists():
                     fallback_dim = max(64, int(getattr(self.settings, "embed_vector_dim", 1024) or 1024))
                     self._ensure_collection(fallback_dim)
                 dense_vectors_sync = [None] * len(chunks)
-                sync_index_mode = "hw_sparse_only"
+                sync_index_mode = (
+                    "hw_sparse_only" if backend_name == "qdrant" else f"{backend_name}:bm25_only"
+                )
             batch_id = uuid.uuid4().hex[:12]
-            points = [
-                self._build_point_struct(c, vec, ingest_batch_id=batch_id)
-                for c, vec in zip(chunks, dense_vectors_sync, strict=True)
-            ]
-            for i in range(0, len(points), 128):
-                self.qdrant.upsert(collection_name=self.collection, points=points[i : i + 128])
+            ret_store.upsert_chunks(
+                chunks,
+                dense_vectors_sync,
+                ingest_batch_id=batch_id,
+            )
             self._delete_qdrant_source(
                 file_path.name,
                 tenant_ids=shared_sync_tenants,
@@ -1255,11 +1160,13 @@ class HybridRAGv2:
                 )
             q_filter = Filter(must=must_conds) if must_conds else None
 
-            # ==================== V3 无状态云原生路径：Qdrant Native Dense + Sparse (IDF) + ACL Pre-Filter ====================
+            # ==================== V3 无状态云原生路径：RetrievalStorePort（ES 8.x 主库 / Qdrant Native Hybrid） ====================
             if self.use_native_hybrid and not self.settings.demo_mode:
-                if not self.qdrant.collection_exists(self.collection):
+                ret_store = self._get_retrieval_store()
+                backend_name = getattr(self, "rag_backend", ret_store.backend_name)
+                if not ret_store.index_exists():
                     raise RuntimeError(
-                        f"V3 原生混合集合 '{self.collection}' 尚未初始化，请先执行入库同步。"
+                        f"V3 原生混合集合 '{self.collection}'（{backend_name}）尚未初始化，请先执行入库同步。"
                     )
                 q_vec: list[float] | None = query_vector
                 if q_vec is None:
@@ -1267,46 +1174,25 @@ class HybridRAGv2:
                         q_vec = self.embedder.embed_batch([expanded_query], batch_size=1)[0]
                     except Exception as emb_exc:  # noqa: BLE001
                         logger.warning(
-                            "Dense embedder unavailable (%s); degrading Qdrant V3 retrieval to native hw_sparse + ACL.",
+                            "Dense embedder unavailable (%s); degrading %s V3 retrieval to lexical + ACL.",
                             emb_exc,
+                            backend_name,
                         )
                         q_vec = None
-                q_sparse = compute_hardware_sparse_vector(expanded_query, is_query=True)
                 has_exact_reg = bool(QUERY_HAS_EXACT_REG_RE.search(question))
-
-                if q_vec is not None:
-                    prefetches = [
-                        Prefetch(
-                            query=q_vec,
-                            using="dense",
-                            filter=q_filter,
-                            limit=recall_k,
-                        ),
-                        Prefetch(
-                            query=q_sparse,
-                            using="hw_sparse",
-                            filter=q_filter,
-                            limit=recall_k + (10 if has_exact_reg else 0),
-                        ),
-                    ]
-                    native_resp = self.qdrant.query_points(
-                        collection_name=self.collection,
-                        prefetch=prefetches,
-                        query=FusionQuery(fusion=Fusion.RRF),
-                        limit=max(rerank_pool * 2, top_k * 4),
-                        with_payload=True,
-                    )
-                else:
-                    native_resp = self.qdrant.query_points(
-                        collection_name=self.collection,
-                        query=q_sparse,
-                        using="hw_sparse",
-                        query_filter=q_filter,
-                        limit=max(rerank_pool * 2, top_k * 4),
-                        with_payload=True,
-                    )
+                retrieved_docs = ret_store.search(
+                    expanded_query,
+                    query_vector=q_vec,
+                    acl_context=acl_context,
+                    top_k=max(rerank_pool * 2, top_k * 4),
+                    recall_k=recall_k,
+                    doc_types=doc_types,
+                    subsystems=subsystems,
+                    chip_models=chip_models,
+                    has_exact_reg=has_exact_reg,
+                )
                 candidates: list[tuple[dict[str, Any], float]] = []
-                for hit in native_resp.points:
+                for hit in retrieved_docs:
                     doc = dict(hit.payload or {})
                     if not chunk_allowed_for_acl(doc, acl_context):
                         continue
@@ -1335,6 +1221,7 @@ class HybridRAGv2:
                         doc_type=str(doc.get("doc_type", "datasheet_pdf")),
                         subsystem=str(doc.get("subsystem", "general")),
                         source_locator=str(doc.get("source_locator", f"P.{doc.get('page', 1)}")),
+                        security_level=int(doc.get("security_level", 0) or 0),
                     )
                     for doc, score in final_pairs
                 ]
@@ -1430,6 +1317,7 @@ class HybridRAGv2:
                     doc_type=str(doc.get("doc_type", "datasheet_pdf")),
                     subsystem=str(doc.get("subsystem", "general")),
                     source_locator=str(doc.get("source_locator", f"P.{doc.get('page', 1)}")),
+                    security_level=int(doc.get("security_level", 0) or 0),
                 )
                 for doc, score in final_pairs
             ]
@@ -1477,11 +1365,7 @@ class HybridRAGv2:
     ) -> RagAnswer:
         """执行完整 V2/V3 RAG 问答：5 维隔离 Exact Cache + 语义缓存 -> ACL 前置过滤混合检索 -> 父页去重生成。"""
         active_provider: ProviderName = provider or self.settings.default_llm_provider
-        active_model = model or (
-            self.settings.local_llm_model
-            if active_provider == "local"
-            else self.settings.gemini_model
-        )
+        active_model = model or self.settings.resolve_default_model(active_provider)
         acl = acl_context or ACLContext()
         kb_version = self._get_kb_version()
         has_filters = bool(doc_types or subsystems or chip_models)
@@ -1554,14 +1438,18 @@ class HybridRAGv2:
             query_vector=query_vec,
         )
         retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        max_hit_sec = max((h.security_level for h in hits), default=0)
+        eff_provider, eff_model, forced_local = self.llm.route_for_security_level(
+            active_provider, active_model, security_level=max_hit_sec
+        )
         user_prompt = self._build_rag_prompt(question, hits)
 
-        with trace_span("rag.llm.generate", {"provider": active_provider, "model": active_model}):
+        with trace_span("rag.llm.generate", {"provider": eff_provider, "model": eff_model}):
             llm_resp = self.llm.generate(
                 user_prompt,
                 system_instruction=RAG_SYSTEM_PROMPT,
-                provider=active_provider,
-                model=model,
+                provider=eff_provider,
+                model=eff_model if forced_local else model,
                 temperature=0.1,
                 max_tokens=1536,
                 disable_thinking=True,
@@ -1626,11 +1514,7 @@ class HybridRAGv2:
     ) -> Iterator[dict[str, Any]]:
         """SSE 流式 RAG 问答生成器：支持多维缓存隔离、ACL 前置过滤与 TTFT Prometheus 观测。"""
         active_provider: ProviderName = provider or self.settings.default_llm_provider
-        active_model = model or (
-            self.settings.local_llm_model
-            if active_provider == "local"
-            else self.settings.gemini_model
-        )
+        active_model = model or self.settings.resolve_default_model(active_provider)
         acl = acl_context or ACLContext()
         kb_version = self._get_kb_version()
         has_filters = bool(doc_types or subsystems or chip_models)
@@ -1746,6 +1630,10 @@ class HybridRAGv2:
             "cache_similarity": 0.0,
         }
 
+        max_hit_sec = max((h.security_level for h in hits), default=0)
+        active_provider, active_model, _ = self.llm.route_for_security_level(
+            active_provider, active_model, security_level=max_hit_sec
+        )
         user_prompt = self._build_rag_prompt(question, hits)
         t_gen = time.perf_counter()
         ttft_ms = 0.0

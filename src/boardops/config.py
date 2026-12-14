@@ -17,10 +17,10 @@ class Settings(BaseSettings):
         extra="ignore",  # 忽略 .env 中未在下方声明的多余变量，避免报错
     )
 
-    # 默认大模型路由：local 表示本地私有化推理，gemini 表示云端 Gemini Interactions API
-    default_llm_provider: Literal["local", "gemini"] = Field(
+    # 默认大模型路由：local(本地私有化) / minimax(MiniMax OpenAI兼容云端主力) / openai_compat(通用云端) / gemini
+    default_llm_provider: Literal["local", "gemini", "minimax", "openai_compat"] = Field(
         default="local",
-        description="默认模型后端：'local' (Ollama/vLLM) 或 'gemini' (Gemini Interactions API)。",
+        description="默认模型后端：'local' (Ollama/vLLM)、'minimax'、'openai_compat' 或 'gemini'。",
     )
 
     # 本地私有化推理配置（走 OpenAI 兼容协议，Ollama 和 vLLM 均可无缝对接）
@@ -32,7 +32,25 @@ class Settings(BaseSettings):
     max_concurrent_llm_requests: int = 4      # 并发信号量背压保护上限
     ollama_base_url: str = "http://127.0.0.1:11434"  # Ollama 原生接口地址（用于 /api/embed 向量化）
     local_embed_model: str = "bge-m3"
+    embed_provider: Literal["ollama", "openai_compat", "local_hf"] = "ollama"
+    embed_base_url: str = ""
+    embed_api_key: str = ""
+    embed_model_name: str = ""
+    embed_mrl_dim: int = 1024
     local_reranker_path: Path = Path("./.local_data/reranker/bge-reranker-v2-m3")
+    reranker_backend: Literal["auto", "bge", "qwen3", "none"] = "auto"
+    qwen3_reranker_path: Path = Path("./.local_data/reranker/Qwen3-Reranker-4B")
+
+    # 云端主力 API（MiniMax OpenAI 兼容通道，自动读取环境变量 MINIMAX_API_KEY）
+    minimax_api_key: str = ""
+    minimax_base_url: str = "https://api.minimaxi.com/v1"
+    minimax_model: str = "MiniMax-M2.5"
+    minimax_fallback_model: str = "MiniMax-M2.5-highspeed"
+
+    # 通用云端 OpenAI 兼容通道（可接 DeepSeek / 百炼 Qwen / SiliconFlow 等）
+    cloud_llm_base_url: str = ""
+    cloud_llm_api_key: str = ""
+    cloud_llm_model: str = ""
 
     # 云端 Gemini API 配置（可选，结合 Google AI Ultra / AI Studio 开发者额度使用）
     gemini_api_key: str = ""
@@ -66,6 +84,18 @@ class Settings(BaseSettings):
     redis_socket_timeout_sec: float = 0.15
     qdrant_collection_v3: str = "hardware_datasheets_v3"
     use_qdrant_native_hybrid: bool = False
+    qdrant_enable_int8_quantization: bool = False  # 12万+切片启用 Int8 标量量化压缩常驻内存
+    qdrant_on_disk_vectors: bool = False
+    rag_backend: Literal["qdrant", "elasticsearch"] = "qdrant"  # 企业级检索后端切换：qdrant / elasticsearch
+    es_url: str = "http://127.0.0.1:9200"
+    es_index_name: str = "boardops_kb_v2"
+    es_username: str = ""
+    es_password: str = ""
+    es_api_key: str = ""
+    es_use_ik_analyzer: bool = False
+    es_timeout_sec: float = 15.0
+    enable_cascading_multimodal_ingest: bool = False  # 开启三阶多模态 PDF 解析漏斗（Tier1/2/3）
+    multimodal_crops_dir: Path = Path("./.local_data/multimodal_crops")
     embed_vector_dim: int = 1024
     mcp_tools_url: str = ""
     mcp_approval_secret: str = "boardops-v3-dev-hmac-secret"
@@ -131,6 +161,16 @@ class Settings(BaseSettings):
     alert_burst_threshold: int = 5
     alert_max_per_min: int = 5
     mcp_allow_private_hosts: str = ""  # 逗号分隔可信内网 MCP 主机白名单（绝不放行云元数据地址）
+
+    def resolve_default_model(self, provider: str) -> str:
+        """统一按 provider 解析默认模型名（消除 API/Harness/Gateway 多处硬编码分叉）。"""
+        if provider == "gemini":
+            return self.gemini_model
+        if provider == "minimax":
+            return self.minimax_model
+        if provider == "openai_compat":
+            return self.cloud_llm_model or self.minimax_model
+        return self.local_llm_model
 
     def validate_production_security(self) -> None:
         """启动期安全红线校验（Fail-Closed）：拒绝在生产模式使用公开默认密钥或未受控的模拟模式。"""
