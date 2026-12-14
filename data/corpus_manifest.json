@@ -1,0 +1,11 @@
+{
+  "output_dir": "D:\\PyProject\\boardops-agent\\.local_data\\enterprise_corpus",
+  "counts": {
+    "linux_kernel_rst": 4099,
+    "datasheets_pdf": 24,
+    "ietf_standards_txt": 12,
+    "telecom_sops": 28
+  },
+  "total_files": 4163,
+  "elapsed_sec": 21.09
+}

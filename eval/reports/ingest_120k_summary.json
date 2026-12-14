@@ -1,0 +1,38 @@
+{
+  "batch_id": "corp_92a80880",
+  "backend": "both",
+  "embed_mode": "dense",
+  "cascading_pdf": true,
+  "qdrant_int8": true,
+  "files_scanned": 10755,
+  "files_succeeded": 10755,
+  "files_failed": 0,
+  "total_chunks_ingested": 116016,
+  "throughput_chunks_per_sec": 101.2,
+  "elapsed_sec": 1146.43,
+  "by_doc_type": {
+    "datasheet_pdf": 5885,
+    "multimodal_diagram": 335,
+    "pptx": 3,
+    "markdown": 55,
+    "excel": 6,
+    "csv": 20,
+    "yaml": 39651,
+    "docx": 6,
+    "log_txt": 23025,
+    "json": 3,
+    "rst": 47027
+  },
+  "by_domain": {
+    "3gpp_spec": 332,
+    "chip_datasheet": 5979,
+    "telecom_sop": 2,
+    "general": 62766,
+    "linux_kernel": 46937
+  },
+  "by_parse_tier": {
+    "tier1_text": 111693,
+    "tier2_table_ocr": 3106,
+    "tier3_vlm_diagram": 1217
+  }
+}

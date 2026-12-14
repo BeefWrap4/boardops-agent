@@ -1,0 +1,33 @@
+{
+  "rounds": 5,
+  "lexical_only": false,
+  "backends": {
+    "elasticsearch": {
+      "backend": "elasticsearch",
+      "collection": "boardops_kb_120k",
+      "doc_count": 116016,
+      "total_queries": 80,
+      "p50_ms": 14.84,
+      "p95_ms": 48.6,
+      "p99_ms": 274.17,
+      "avg_ms": 22.77,
+      "qps": 43.92,
+      "hit_at_5": 1.0,
+      "acl_violation_count": 0,
+      "store_size_mb": 2495.11
+    },
+    "qdrant": {
+      "backend": "qdrant",
+      "collection": "boardops_kb_120k",
+      "doc_count": 116016,
+      "total_queries": 80,
+      "p50_ms": 24.26,
+      "p95_ms": 45.26,
+      "p99_ms": 52.9,
+      "avg_ms": 22.02,
+      "qps": 45.42,
+      "hit_at_5": 0.9286,
+      "acl_violation_count": 0
+    }
+  }
+}

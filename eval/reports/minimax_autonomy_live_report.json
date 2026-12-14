@@ -1,0 +1,84 @@
+{
+  "provider": "minimax",
+  "model": "MiniMax-M2.5-highspeed",
+  "base_url": "https://api.minimaxi.com/v1",
+  "total": 4,
+  "passed": 3,
+  "pass_rate": 0.75,
+  "results": [
+    {
+      "id": "LIVE-MM-RD-01",
+      "role": "rd",
+      "autonomous_no_slash": true,
+      "called_tools": [
+        "boardops-rd-assist__locate_c_code_by_log_or_symbol",
+        "boardops-rd-assist__search_codebase_symbols",
+        "boardops-rd-assist__trace_git_regression",
+        "boardops-diagnostics__inspect_device_logs"
+      ],
+      "tool_hit": true,
+      "keyword_hit": true,
+      "rbac_clean": true,
+      "passed": true,
+      "elapsed_sec": 14.31,
+      "error": "",
+      "answer_preview": "## 结论\n\n### 1. 源码触发位置\n\n**文件：`services/alarm/alarm_daemon.c`，第 19 行**（函数 `alarm_daemon_poll_once`）\n\n```c\n16:     evt_buf->slot_id = slot_id;\n17:     if (!cpri_link_ready) {\n18:         /* REGRESSION: forgot free(evt_buf) before early return o"
+    },
+    {
+      "id": "LIVE-MM-RD-02",
+      "role": "rd",
+      "autonomous_no_slash": true,
+      "called_tools": [
+        "boardops-rd-assist__audit_register_init_table",
+        "boardops-rd-assist__locate_c_code_by_log_or_symbol",
+        "boardops-diagnostics__lookup_fault_tree",
+        "boardops-rd-assist__trace_git_regression",
+        "boardops-diagnostics__parse_register_bits"
+      ],
+      "tool_hit": true,
+      "keyword_hit": true,
+      "rbac_clean": true,
+      "passed": true,
+      "elapsed_sec": 22.05,
+      "error": "",
+      "answer_preview": "## 审校结论：`drivers/clock/lmk04828_init.c` 未通过（5 项缺陷 / 共 7 条初始化项）\n\n### 一、审校对象与真实代码\n\n初始化表 `g_lmk04828_init_table[]`（`drivers/clock/lmk04828_init.c:5-13`），由 `lmk04828_apply_init()`（同文件 `:15`）顺序逐条 `spi_write_reg()` 下发，失败即打印 `ALM_SPI_WRITE_LOCKED`"
+    },
+    {
+      "id": "LIVE-MM-QA-01",
+      "role": "qa",
+      "autonomous_no_slash": true,
+      "called_tools": [
+        "boardops-diagnostics__triage_issue_ticket",
+        "boardops-oam-ops__oam_inspect_module_banks",
+        "boardops-diagnostics__lookup_fault_tree",
+        "boardops-rd-assist__trace_git_regression",
+        "boardops-oam-ops__oam_query_station_topology",
+        "boardops-rd-assist__audit_register_init_table",
+        "boardops-rd-assist__locate_c_code_by_log_or_symbol",
+        "boardops-rd-assist__search_codebase_symbols"
+      ],
+      "tool_hit": true,
+      "keyword_hit": false,
+      "rbac_clean": true,
+      "passed": false,
+      "elapsed_sec": 19.22,
+      "error": "",
+      "answer_preview": "⚠️ 已触发 FinOps 单轮最大工具步数/Token 熔断保护，直接汇总当前已收集证据。"
+    },
+    {
+      "id": "LIVE-MM-OPS-01",
+      "role": "ops",
+      "autonomous_no_slash": true,
+      "called_tools": [
+        "boardops-diagnostics__parse_register_bits"
+      ],
+      "tool_hit": true,
+      "keyword_hit": true,
+      "rbac_clean": true,
+      "passed": true,
+      "elapsed_sec": 4.45,
+      "error": "",
+      "answer_preview": "## LMK04828 状态寄存器解码：`TI_LMK04828_PLL_STATUS` = `0x05`\n\n**器件**：TI LMK04828（双环路去抖时钟 / PLL 芯片）\n**寄存器**：`RB_PLL_LD_STAT`（模拟聚合状态字节），地址 `0x0182`\n**二进制**：`00000101`\n**手册出处**：TI LMK04828 Datasheet (SNAS605), Status & Lock Detect Section\n\n### 位域明细\n\n"
+    }
+  ]
+}

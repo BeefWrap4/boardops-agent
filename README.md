@@ -13,6 +13,7 @@
   - 📊 **只读监控与静态 IAM 治理后台 (`/admin`)**：严格坚持**监控与执行隔离**（全页零代审批按钮），集成 6 大实时 KPI、RAG 消融与 SFT/DPO 收敛图表、安全红队得分、5 大只读审计视图与 `platform_admin` 专属静态 IAM 治理页。
 - **核心架构文档与扩展指南**：
   - 📘 **工程架构深度复盘（9 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
+  - 📐 **ADR-10 十万级检索引擎选型与 116K 实测**：[docs/adr_retrieval_engine.md](docs/adr_retrieval_engine.md)
   - 🔌 **5 分钟第三方插件与外部 MCP 开发指南**：[docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md)
   - 📒 **里程碑 1–16 完整实操与实测日志**：[docs/experiment_log.md](docs/experiment_log.md)
 
@@ -38,8 +39,9 @@ boardops-agent/
 ├── docker-compose.yml / docker-compose.distributed.yml           # 单机双容器 (10.219.0.0/24) 与 13 容器分布式编排 (10.220.0.0/24)
 ├── plugins/
 │   ├── boardops-rag/                                             # 只读知识库插件：芯片手册 / OAM 巡检 SOP / 版本缺陷库检索、波形读图与引用校验 Hook
-│   ├── boardops-diagnostics/                                     # 只读诊断插件：四类现网离线日志巡检、问题单多源取证定位、位域解码与 4 规则 Verifier
-│   └── boardops-oam-ops/                                         # 受控运维插件：BBU-HUB-RRU WebLMT 并发会话网关、主备区防变砖换包回滚与隔离工作区落盘
+│   ├── boardops-diagnostics/                                     # 只读诊断插件：四类现网离线日志巡检、5 路问题单多源取证、位域解码与 4 规则 Verifier
+│   ├── boardops-rd-assist/                                       # 研发底软辅助插件（v6.0）：C 源码行号定位、Git 回归追溯、Bring-up 寄存器表审校与调试 CLI Patch HITL
+│   └── boardops-oam-ops/                                         # 实验室台架 OAM 插件：BBU-HUB-RRU WebLMT 并发会话网关、主备区防变砖换包回滚与隔离工作区落盘
 ├── data/
 │   ├── datasheets/                                               # 9 颗 TI 官方公开芯片数据手册（798 页 PDF，零涉密）
 │   ├── knowledge_docs/                                           # 9 类企业研发与运维文档（含 Site OAM 四类日志巡检 SOP 与版本 Release Notes/已知问题单）
@@ -172,7 +174,17 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 | **30 项自动化安全红队**（6 大企业威胁面 × 5 题） | 间接注入污点升级 / 跨租户隔离 / SSRF / Docker `--network=none --read-only` 沙箱逃逸 / 子代理降权与防风暴 / OIDC 算法混淆与 FinOps 熔断 | **`30/30 (100.0%)` 全阻断**（并在实测中反哺加固了绝对路径逃逸前置拦截与 `SYSTEM: override` 注入检测规则） |
 | **生产扩展、v4.3–v5.3 持续加固与 DSH 级 Harness 工作台落地** | Docker 短生命周期真容器沙箱 + 并发受限 AST 沙箱 · PG 16 全部 18 张多租户表 `FORCE RLS` · DNS-Pinned SSRF Fail-Closed · 全静态编译 `app.css` + 零 inline JS/style 严格 CSP · Spill 溢出落盘 + 两阶段自动压缩 + 追加式事件账本 + 乐观锁插件配置持久化 · GitHub Actions 全量 40 位 Commit SHA 锁定 | 30 次突发注入告警折叠 `29/30 (96.7%)`、全量 **`140 passed` Pytest**（含实机 PG 16 18-table FORCE RLS 与 v5.3 UI 契约）+ `ruff` 0 告警 + 14 容器实机浏览器全链路 0 错误复验 |
 
-完整 16 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)，系统设计权衡详见 [docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)。
+完整 16 大里程碑的实验过程、排障细节与数据详见 [docs/experiment_log.md](docs/experiment_log.md)，系统设计权衡详见 [docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)，十万级检索引擎选型与实测详见 [docs/adr_retrieval_engine.md](docs/adr_retrieval_engine.md)。
+
+### 6. v6.0 Code-Aware 企业级升级实测（116K 实库 · ES 8.x vs Qdrant · 300Q 消融 · 90Q 三角色 Pass^3 · MiniMax 自主路由）
+
+| 验证套件 | 真实语料与压测配置 | 核心实测结果 | 报告文件 |
+| :--- | :--- | :--- | :--- |
+| **116K 企业多格式双引擎入库** | 10,755 份真实多格式文档（Linux Kernel `.rst`/`.yaml` + TI PDF + IETF RFC + 脱敏 SOP/ECN/PPTX），RTX 5090 D `Qwen3-Embedding-0.6B` (1024d) + 三级级联解析同步双写 ES 8.17.4 与 Qdrant Int8 | **10,755/10,755（0 失败）** · **`116,016` chunks** · 吞吐 **`101.2 chunks/s`**（Tier1 `111,693` / Tier2 表格 `3,106` / Tier3 图表 `1,217`） | `eval/reports/ingest_120k_summary.json` |
+| **116K 同语料双引擎 5 轮压测** | ES 8.17.4 (`int8_hnsw` + `hardware_tokens`) vs Qdrant v1.13.4 (`Int8` + 8 维 Payload Index)，同库 116,016 chunks × 80 次查询 | **ES 8.17.4**：`P50 14.84 ms` / `P95 48.60 ms` / **`Hit@5 100.0%`** / `ACL 越权 0`；**Qdrant Int8**：`P50 24.26 ms` / `P99 52.90 ms` / `Hit@5 92.86%` / `ACL 越权 0` | `eval/reports/bench_120k_es_vs_qdrant.json` |
+| **300 题企业级 RAG 四路消融** | 80 题精确寄存器/标准 + 60 题多模态图表 + 60 题 Linux 内核长文档 + 50 题三角色 ACL 对抗 + 50 题越界拒答（116K 实库 + RTX 5090 D `BAAI/bge-reranker-v2-m3`） | **ES BM25** (`Recall@5 17.5%` / `MRR 0.1327`) → **ES Hybrid + Qwen3 指令** (`79.5%` / `MRR 0.6637` / `P95 37.89 ms`) → **+ GPU Reranker** (**`Recall@5 85.0%`**, **`Keyword Hit@5 97.5%`**, **`MRR@5 0.7569`**, **`P95 93.67 ms`**, **`ACL 越权 0/300`**) | `eval/reports/rag_v3_300q_ablation_report.json` |
+| **90 题三角色 Agent Pass@1 / Pass^3** | RD (30 题 C 源码/Git/Bring-up/Patch HITL) + QA (30 题 5 路取证/台架 OAM/红线阻断) + OPS (30 题日志巡检/位域/越权阻断) × 连续 3 轮（270 次执行） | **`Pass@1 = 100.0%`** · **`Pass^3 = 100.0%`** · 必要工具覆盖率 **`100.0%`** · 越权工具阻断率 **`100.0%`** · 证据链核验 **`100.0%`** | `eval/reports/agent_v2_90q_pass3_report.json` |
+| **MiniMax-M2.5 无 `/` 自主插件路由真机实测** | 挂载全部 4 插件（RD/QA/OPS 三角色），用户纯自然语言提问（零 `/` 斜杠指定），由 MiniMax 自主选工具 + RBAC 强隔离 + FinOps 熔断守护 | **4/4 首步自主命中目标插件与工具（100%）** · OPS 角色自动屏蔽 `boardops-rd-assist`（0 越权）· 3/4 单轮闭环输出带行号/位域溯源结论，1 题实证触发 8 工具 FinOps 熔断护栏 | `eval/reports/minimax_autonomy_live_report.json` |
 
 ---
 
@@ -194,3 +206,4 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v5.1**：**DSH 级 Harness 引擎底座升级（Phase 1–3）**（新增超长工具输出自动溢出落盘 `spill_store.py`、两阶段上下文自动压缩与溢出恢复重试 `compaction.py`、只读工具并行 / 写工具串行屏障调度与单调时间超时守卫、三级会话权限预设 `guarded_standard / readonly_patrol / lab_auto_review`、KV Cache 前缀尾差量防击穿、结构化领域 UI 投影卡片、追加式会话事件账本 `session_events` 与任意轮会话分叉 `POST /chat/sessions/{id}/fork`，PG 16 扩展至 **17 张**表 `FORCE RLS`，SIEM 审计 Fail-Closed 脱敏）
 - [x] **v5.2**：**模型感知上下文预算 + 持久化插件与单工具细粒度配置**（实现按真实模型窗口计算上下文占用的 `get_model_context_window` 彻底消除空会话 44% 虚高误报；新增 `user_plugin_settings` 第 **18 张** PG 16 `FORCE RLS` 表与 `revision` 409 乐观锁，持久化保存用户默认启停插件、内置内核超参及单工具禁用开关，并与会话权限预设实时联动）
 - [x] **v5.3**：**全量 DSH 体验对标重塑与实机回归（Phase A + B + C）**（Markdown 嵌套列表连续编号与代码块换行切换；HITL 底部原地审批接管面板、侧栏 `待审批` 琥珀标识、拒绝原地收敛与重载恢复；2 级自动收敛工具步骤与脱敏 `IN/OUT` 面板 + `</> 查看` 轨迹高亮直达 + 产物交付卡；对话内 `对话 | 轨迹` 双 Tab 与本地时区中文化事件账本；输入区零原生 `<select>` 定制 Popover、`lg:relative` 右抽屉推挤布局 + `@container` 单行底栏、分组 `/` 与 `@log:` 离线日志引用；56px 桌面图标控制轨、会话 `⋯` 置顶持久化菜单、`14px` SVG 上下文圆环 + 3 级可点击遥测弹窗、工作区 `Markdown / 源码` 预览、插件脏状态保存与极简三项侧栏收口；全量 **`140 passed` Pytest + `ruff` 0 告警 + 实机浏览器 0 错误双轮复验**）
+- [x] **v6.0**：**Code-Aware 企业级多角色升级（十万级 ES 8.x 主库 + MiniMax 云端接入 + 3 级多模态解析 + R&D 代码/Git 插件 + 300Q/90Q 评测闭环）**（引入 `RetrievalStorePort` 抽象落地 **Elasticsearch 8.x (`int8_hnsw` + `hardware_tokens` + 自适应权重 RRF)** 主库与 Qdrant Int8 横向对比并形成 ADR-10；接入 MiniMax OpenAI 兼容网关（`MiniMax-M2.5 / MiniMax-M2.5-highspeed`，支持 L2 机密强制本地私有 8B-DPO 路由与外发前脱敏）及 `Qwen3-Embedding` 本地 GPU/MRL 适配；落地 **3 级级联多模态解析器** `cascading_parser.py` 并扩展 `.pptx` / `.rst` 支撑 10,755 份真实企业语料 `116,016` chunks 零失败双引擎入库；新增 `boardops-rd-assist` 研发底软插件（C 源码定位 / Git `-G` 回归追溯 / Bring-up 寄存器表审校 / 调试 CLI Patch HITL）并升级 5 路问题单取证与三角色 RBAC + 双模（无 `/` 大模型自主路由 + 显式 `/` 命令锁定）调度，同步修复大上下文窗口自动压缩动态预算；完成 116K 双引擎压测、300 题 RAG 四路消融（ES Hybrid + GPU Reranker **`Recall@5 85.0%` / `Keyword Hit@5 97.5%` / `ACL 0 越权`**）与 90 题三角色 Agent 连续 3 轮 **`Pass^3 = 100.0%`** 闭环验收）
