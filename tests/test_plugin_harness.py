@@ -104,7 +104,7 @@ def test_plugin_registry_dual_plugins_and_stable_kv_prefix() -> None:
     """验证标准双插件目录扫描、权限分离、渐进式 Skill 披露与 Layer 0 KV-Cache 字节稳定前缀。"""
     reg = PluginRegistry()
     names = reg.default_enabled_plugins()
-    assert set(names) == {"boardops-diagnostics", "boardops-oam-ops", "boardops-rag"}
+    assert set(names) == {"boardops-diagnostics", "boardops-oam-ops", "boardops-rag", "boardops-rd-assist"}
 
     rag_p = reg.get_plugin("boardops-rag")
     diag_p = reg.get_plugin("boardops-diagnostics")
@@ -284,7 +284,7 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
     assert r_models.status_code == 200 and len(r_models.json()["models"]) >= 2
 
     r_plugins = client.get("/plugins", headers=auth_hdr)
-    assert r_plugins.status_code == 200 and len(r_plugins.json()["plugins"]) == 3
+    assert r_plugins.status_code == 200 and len(r_plugins.json()["plugins"]) == 4
 
     r_ov = client.get("/ops/overview", headers=auth_hdr)
     assert r_ov.status_code == 200 and r_ov.json()["read_only_mode"] is True

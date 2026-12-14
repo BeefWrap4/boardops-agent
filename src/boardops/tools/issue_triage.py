@@ -7,11 +7,17 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import Any
 
+from boardops.tools.code_investigator import locate_c_code_by_log_or_symbol, trace_git_regression
 from boardops.tools.fault_tree import query_fault_tree
 from boardops.tools.log_inspector import inspect_log_bundle
 from boardops.tools.oam_gateway import StationOAMGateway, get_station_oam_gateway
+
+logger = logging.getLogger(__name__)
+_DEFAULT_BSP_REPO = Path(__file__).resolve().parents[3] / "examples" / "sample_bsp_repo"
 
 BUILTIN_ISSUE_TICKETS: dict[str, dict[str, Any]] = {
     "ISS-2026-0109": {
@@ -96,7 +102,35 @@ def collect_issue_triage_evidence(
         ft = query_fault_tree("PLL_LMK04828", "PLL_UNLOCKED", anomalies)
         fault_tree_hints.append(ft.model_dump(mode="json") if hasattr(ft, "model_dump") else ft)
 
-    # 4. 构造建议检索关键词，驱动 Agent 进一步去 Qdrant 核验 Release Notes / SOP / 手册
+    # 4. 第 5 路取证：若本地脱敏 BSP C 代码仓就绪，自动关联告警/缺陷关键字至 C 源码行号与最近回归 Git Commit
+    code_regression_hints: list[dict[str, Any]] = []
+    if _DEFAULT_BSP_REPO.exists() and (_DEFAULT_BSP_REPO / ".git").exists():
+        probe_symbols: list[str] = []
+        if "memleak" in eff_bundle.lower() or "内存" in eff_symptom:
+            probe_symbols.append("ALM_CPRI_FRAME_LOSS")
+        if "cpri" in eff_bundle.lower() or "时钟" in eff_symptom or "pll" in eff_symptom.lower():
+            probe_symbols.append("ALM_PLL1_UNLOCK")
+        for sym in probe_symbols[:2]:
+            try:
+                loc = locate_c_code_by_log_or_symbol(sym, repo_root=_DEFAULT_BSP_REPO, max_matches=3)
+                if loc["match_count"] > 0:
+                    top_file = loc["matches"][0]["file"]
+                    git_res = trace_git_regression(top_file, repo_root=_DEFAULT_BSP_REPO, max_commits=2)
+                    code_regression_hints.append(
+                        {
+                            "symbol": sym,
+                            "top_location": loc["matches"][0]["location"],
+                            "function": loc["matches"][0]["function"],
+                            "recent_commits": [
+                                {"commit": c["commit"], "date": c["date"], "subject": c["subject"]}
+                                for c in git_res.get("commits", [])
+                            ],
+                        }
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("跳过第5路源码取证符号 %s: %s", sym, exc)
+
+    # 5. 构造建议检索关键词，驱动 Agent 进一步去 ES/Qdrant 核验 Release Notes / SOP / 手册
     rag_queries: list[str] = []
     if tid:
         rag_queries.append(f"{tid} 已知缺陷 触发条件 修复版本")
@@ -120,5 +154,6 @@ def collect_issue_triage_evidence(
         "oam_optical_links": optlink_res,
         "oam_debug_telemetry": dbginfo_res,
         "fault_tree_hints": fault_tree_hints,
+        "code_regression_hints": code_regression_hints,
         "recommended_rag_queries": rag_queries,
     }

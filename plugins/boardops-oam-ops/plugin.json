@@ -1,10 +1,10 @@
 {
   "name": "boardops-oam-ops",
-  "displayName": "BoardOps Station OAM & Safe A/B Bank Upgrade",
+  "displayName": "BoardOps Lab Testbed OAM & Guarded A/B Bank Regression",
   "version": "5.3.0",
   "category": "oam",
   "accessMode": "read-write-guarded",
-  "description": "站级 WebLMT / OAM 维护网关（BBU-HUB-RRU 三级拓扑与并发会话上限租约治理）、主备区（Active/Standby Bank）受控换包与失败自动回滚，以及隔离工作区报告导出插件。",
+  "description": "实验室与自动化测试台架（Lab Testbed）站级 WebLMT 维护槽短租约治理（BBU-HUB-RRU 拓扑与只读调测）、主备区（Active/Standby Bank）受控回归换包门禁与隔离工作区报告导出插件。",
   "recommends": [
     "boardops-diagnostics",
     "boardops-rag"

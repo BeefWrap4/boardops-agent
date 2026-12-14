@@ -76,17 +76,17 @@ def infer_document_acl(
 ) -> tuple[list[str], int]:
     """根据文档来源和类型自动分配 Chunk 级 ACL 部门白名单与密级（0/1/2）。"""
     low = source_file.lower()
-    if "ecn_" in low or "errata.docx" in low or "release_notes" in low or "known_issues" in low:
-        return ["rf_hw", "baseband", "oncall", "admin"], 2
+    if "ecn_" in low or "errata.docx" in low or "release_notes" in low or "known_issues" in low or "sop_rd_" in low:
+        return ["rd", "rf_hw", "baseband", "oncall", "admin"], 2
     if "postmortem" in low:
-        return ["oncall", "rf_hw", "admin"], 2
+        return ["rd", "oncall", "rf_hw", "admin"], 2
     if doc_type == "datasheet_pdf" or low.endswith(".pdf"):
-        return ["public", "guest", "rf_hw", "baseband", "oncall", "ops", "hw_qa", "admin"], 0
+        return ["public", "guest", "rd", "qa", "ops", "rf_hw", "baseband", "oncall", "hw_qa", "admin"], 0
     if "sop" in low or doc_type == "oncall_sop":
-        return ["oncall", "rf_hw", "baseband", "ops", "admin"], 1
+        return ["rd", "qa", "ops", "oncall", "rf_hw", "baseband", "hw_qa", "admin"], 1
     if subsystem in {"clock", "power", "serdes", "fpga"}:
-        return ["rf_hw", "baseband", "oncall", "hw_qa", "admin"], 1
-    return ["rf_hw", "baseband", "oncall", "ops", "admin"], 1
+        return ["rd", "qa", "rf_hw", "baseband", "oncall", "hw_qa", "admin"], 1
+    return ["rd", "qa", "ops", "rf_hw", "baseband", "oncall", "admin"], 1
 
 
 def chunk_allowed_for_acl(payload: dict[str, Any], acl: ACLContext | None) -> bool:

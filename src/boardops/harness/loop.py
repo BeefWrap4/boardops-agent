@@ -33,12 +33,13 @@ from boardops.harness.context import (
     CONTEXT_BUDGET_CHARS,
     build_context_telemetry,
     build_runtime_context_snapshot,
+    get_model_context_window,
 )
 from boardops.harness.hooks import PermissionPreset, PolicyHookEngine
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.sandbox import resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
-from boardops.llm.client import LLMGateway, ProviderName, ToolCallChunk
+from boardops.llm.client import LLMGateway, ProviderName, ToolCallChunk, is_cloud_provider
 from boardops.ops.guardrails import redact_sensitive_info
 from boardops.ops.quota import FinOpsQuotaManager, QuotaExceededError
 from boardops.ops.security import mint_approval_token
@@ -304,7 +305,7 @@ class UniversalAgentLoop:
             if (self.settings.demo_mode and self.settings.gemini_api_key)
             else self.settings.default_llm_provider
         )
-        m = model or (self.settings.gemini_model if p == "gemini" else self.settings.local_llm_model)
+        m = model or self.settings.resolve_default_model(p)
         return p, m
 
     def compact_session(
@@ -705,11 +706,11 @@ class UniversalAgentLoop:
                 principal=principal,
             )
 
-            # 3. PreInput 安全护栏 Hook
+            # 3. PreInput 安全护栏 Hook（所有云端通道：Gemini / MiniMax / OpenAI 兼容均自动脱敏）
             blocked, safe_message, pre_hooks = self.hooks.run_pre_input(
                 message,
                 active_plugins,
-                redact_for_cloud=(active_provider == "gemini"),
+                redact_for_cloud=is_cloud_provider(active_provider),
             )
             for hk in pre_hooks:
                 yield {"event": "hook", **hk.model_dump()}
@@ -1043,9 +1044,12 @@ class UniversalAgentLoop:
             }
 
             # Pre-Step 两阶段自动压缩：压力超 82% 时先零成本剪枝旧工具输出，必要时再做配对安全摘要（不触碰 L0 前缀）
+            # 按实际模型上下文窗口动态缩放压缩预算（避免 128K/196K 模型在首轮工具调用后即被误剪枝）
+            model_ctx_tokens = get_model_context_window(active_model_used, active_provider_used)
+            dynamic_budget_chars = max(CONTEXT_BUDGET_CHARS * 2, min(160_000, int(model_ctx_tokens * 1.5)))
             messages, comp_out = auto_compact_messages(
                 messages,
-                budget_chars=CONTEXT_BUDGET_CHARS * 2,
+                budget_chars=dynamic_budget_chars,
                 trigger="pressure",
                 pressure_ratio=compact_pressure_ratio,
                 llm=self.llm,

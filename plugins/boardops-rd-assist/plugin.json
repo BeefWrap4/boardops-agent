@@ -1,0 +1,60 @@
+{
+  "name": "boardops-rd-assist",
+  "displayName": "BoardOps R&D Code-Aware Triage, Bring-up & Debug CLI",
+  "version": "6.0.0",
+  "category": "engineering",
+  "accessMode": "read-write-guarded",
+  "description": "面向通信底软研发工程师的代码/Git 回归归因、新板 Bring-up 寄存器初始化表交叉审校，以及测试分支调试回显命令（Patch Diff）受控生成插件。",
+  "recommends": [
+    "boardops-rag",
+    "boardops-diagnostics"
+  ],
+  "rules": [
+    "rules/rd-code-safety.md"
+  ],
+  "skills": [
+    "skills/code-git-regression/SKILL.md",
+    "skills/bringup-register-audit/SKILL.md",
+    "skills/debug-cli-patch/SKILL.md"
+  ],
+  "mcpConfig": "mcp_config.json",
+  "hooksConfig": "hooks.json",
+  "readTools": [
+    "locate_c_code_by_log_or_symbol",
+    "trace_git_regression",
+    "audit_register_init_table",
+    "search_codebase_symbols"
+  ],
+  "writeTools": [
+    "generate_debug_cli_patch"
+  ],
+  "slashCommands": [
+    {
+      "command": "/code",
+      "description": "根据日志关键字、告警宏或函数名定位 C 源码行号并追溯引入回归的 Git Commit（例：/code ALM_CPRI_FRAME_LOSS）"
+    },
+    {
+      "command": "/bringup",
+      "description": "交叉审校新板 Bring-up C 寄存器初始化表，拦截只读寄存器误写与提前加锁隐患（例：/bringup drivers/clock/lmk04828_init.c）"
+    },
+    {
+      "command": "/debugpatch",
+      "description": "按既有 REGISTER_DEBUG_CMD 规范生成测试分支调试回显命令 Unified Diff 补丁（需人工审批落盘）"
+    }
+  ],
+  "composerSlots": [],
+  "starterPrompts": [
+    {
+      "icon": "🧬",
+      "title": "日志报错 → C 源码行号 → Git 回归归因",
+      "subtitle": "boardops-rd-assist · C 符号定位 + 只读 Git Pickaxe + 芯片手册核验",
+      "prompt": "/code 定位 ALM_CPRI_FRAME_LOSS 对应的 C 源码函数，追溯最近修改该逻辑的 Git Commit，分析是否存在内存泄漏回归。"
+    },
+    {
+      "icon": "🧪",
+      "title": "新板 Bring-up 寄存器初始化表审校",
+      "subtitle": "boardops-rd-assist · 拦截误写只读 0x182 与 0x143 提前锁死",
+      "prompt": "/bringup 审校 drivers/clock/lmk04828_init.c 中的 LMK04828 初始化表，指出所有违规写寄存器或顺序冲突并给出修改建议。"
+    }
+  ]
+}

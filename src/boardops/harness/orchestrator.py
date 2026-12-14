@@ -157,10 +157,7 @@ class UnifiedChatOrchestrator:
         active_provider: ProviderName = provider or (
             "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
         )
-        if active_provider == "gemini":
-            active_model = model or cfg.gemini_model
-        else:
-            active_model = model or cfg.local_llm_model
+        active_model = model or cfg.resolve_default_model(active_provider)
         return active_provider, active_model
 
     def compact_session(

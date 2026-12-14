@@ -1,0 +1,12 @@
+{
+  "hooks": [
+    {
+      "event": "PreToolUse",
+      "id": "rd_debug_cli_patch_hitl_gate",
+      "matcher": "generate_debug_cli_patch",
+      "handler": "enforce_in_chat_hitl_approval",
+      "mode": "interrupt",
+      "description": "拦截测试分支调试回显命令 Patch 落盘写入请求，在对话内弹出审批卡，经研发确认后写入个人隔离工作区"
+    }
+  ]
+}

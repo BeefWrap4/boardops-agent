@@ -128,6 +128,13 @@ def can_use_plugin(principal: Principal, plugin_name: str, access_mode: str) -> 
         return _has_scope(principal, "tools:read")
     if plugin_name == "boardops-rag" and not _has_scope(principal, "rag"):
         return False
+    if plugin_name == "boardops-rd-assist":
+        # 运维/访客/只读审计角色严禁挂载研发代码仓与调试 Patch 插件（三角色越权红线）
+        if principal.role in ("guest", "viewer") or principal.dept.strip().lower() == "ops":
+            return False
+        if not _has_scope(principal, "tools:read"):
+            return False
+        return pol.allow_write_plugins
     if plugin_name in ("boardops-diagnostics", "boardops-oam-ops") and not _has_scope(
         principal, "tools:read"
     ):
@@ -192,12 +199,20 @@ def can_approve_tool(
     if pol.allow_approve_high_risk:
         return True
     is_personal_workspace_write = bool(
-        tool_name is not None and (tool_name == "write_workspace_file" or tool_name.endswith("__write_workspace_file"))
+        tool_name is not None
+        and (
+            tool_name in ("write_workspace_file", "generate_debug_cli_patch")
+            or tool_name.endswith(("__write_workspace_file", "__generate_debug_cli_patch"))
+        )
     )
     return bool(
         risk_level == "write"
         and (
-            (pol.allow_approve_personal_sandbox and plugin_name == "boardops-oam-ops" and is_personal_workspace_write)
+            (
+                pol.allow_approve_personal_sandbox
+                and plugin_name in ("boardops-oam-ops", "boardops-rd-assist")
+                and is_personal_workspace_write
+            )
             or (pol.allow_memory_write and plugin_name == "builtin")
         )
     )

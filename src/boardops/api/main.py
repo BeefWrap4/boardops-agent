@@ -962,9 +962,7 @@ def _resolve_effective_provider_model(
 ) -> tuple[ProviderName, str]:
     settings = get_settings()
     eff_provider: ProviderName = provider or settings.default_llm_provider
-    eff_model = (model or "").strip() or (
-        settings.local_llm_model if eff_provider == "local" else settings.gemini_model
-    )
+    eff_model = (model or "").strip() or settings.resolve_default_model(eff_provider)
     return eff_provider, eff_model
 
 
@@ -1087,7 +1085,7 @@ def _should_use_hardware_fastpath(
     """混合执行分流：显式硬件图纸/场景/斜杠快路径保留 8B DPO 确定性通道，其余所有通用与自然对话交由 UniversalAgentLoop 自主调度。"""
     msg = req.message.strip()
     low = msg.lower()
-    if low.startswith(("/use ", "/plugin ", "/inspect", "/triage", "/oam", "/upgrade")):
+    if low.startswith(("/use ", "/plugin ", "/inspect", "/triage", "/oam", "/upgrade", "/code", "/bringup", "/debugpatch")):
         return False
     if req.preset_diagram_id or req.image_base64 or req.scenario_id:
         return True
