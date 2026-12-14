@@ -237,7 +237,11 @@ export function applyAuthState(data) {
   document.getElementById('add-mcp-page-btn')?.classList.toggle('hidden', !allowMcp);
   const canAdmin = Boolean(STATE.policy?.allow_admin_observability);
   const adminLink = document.getElementById('nav-admin-link');
-  if (adminLink) adminLink.classList.toggle('opacity-50', !canAdmin);
+  if (adminLink) {
+    adminLink.hidden = !canAdmin;
+    adminLink.classList.toggle('hidden', !canAdmin);
+    adminLink.classList.toggle('!hidden', !canAdmin);
+  }
   const menuAdminLink = document.getElementById('menu-admin-link');
   if (menuAdminLink) menuAdminLink.hidden = !canAdmin;
 
@@ -246,11 +250,11 @@ export function applyAuthState(data) {
 
 export function updateQuotaInspector(q) {
   const used = Number(q.user_used || 0);
-  const lim = Number(q.user_limit || 120000);
+  const lim = Number(q.user_limit || 10000000);
   const pct = Math.min(100, Math.round((used / Math.max(1, lim)) * 100));
   const widthStr = `${Math.max(2, pct)}%`;
   const usedStr = `今日已用 ${used.toLocaleString()} tok`;
-  const limStr = `限额 ${Math.round(lim / 1000)}k`;
+  const limStr = lim >= 1000000 ? `限额 ${(lim / 1000000).toFixed(lim % 1000000 === 0 ? 0 : 1)}M` : `限额 ${Math.round(lim / 1000)}k`;
   document.getElementById('quota-bar').style.width = widthStr;
   document.getElementById('quota-used-text').textContent = usedStr;
   document.getElementById('quota-limit-text').textContent = limStr;

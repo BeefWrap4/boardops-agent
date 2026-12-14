@@ -328,13 +328,13 @@ export function inspectCitation(citeObj, idx = -1) {
     <div class="rounded-lg bg-white border border-blue-200 p-2.5 space-y-2">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
-          <div class="font-mono font-semibold text-blue-800 break-all">${esc(citeObj.source_file || '未知文档')} ${esc(loc)}</div>
+          <div class="font-mono font-semibold text-blue-800 break-words leading-snug">${esc(citeObj.source_file || '未知文档')} ${esc(loc)}</div>
           ${citeObj.section_title ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(citeObj.section_title)}</div>` : ''}
         </div>
         ${scoreHtml}
       </div>
       ${metaTagsHtml}
-      <div class="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto scroll-thin bg-slate-50 p-2.5 rounded border border-slate-100">${esc(parsed.body)}</div>
+      <div class="prose-msg text-xs text-slate-700 leading-relaxed max-h-64 overflow-y-auto scroll-thin bg-slate-50 p-2.5 rounded border border-slate-100">${renderMarkdown(parsed.body)}</div>
       <div class="flex justify-end">
         <button type="button" id="copy-citation-btn" class="text-[11px] text-blue-600 hover:underline font-medium">复制原文切片</button>
         <span class="sr-only" role="status"></span>

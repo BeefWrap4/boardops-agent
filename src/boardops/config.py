@@ -128,11 +128,11 @@ class Settings(BaseSettings):
     allow_stdio_mcp: bool = False
     llm_fallback_chain: str = ""  # 逗号分隔主备链，如 "gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo"
     allow_cloud_fallback_for_confidential: bool = False
-    default_tenant_daily_tokens: int = 500_000
-    default_user_daily_tokens: int = 120_000
-    agent_max_steps: int = 8
-    agent_max_tool_calls: int = 12
-    agent_max_turn_tokens: int = 32_000
+    default_tenant_daily_tokens: int = 50_000_000
+    default_user_daily_tokens: int = 10_000_000
+    agent_max_steps: int = 16
+    agent_max_tool_calls: int = 24
+    agent_max_turn_tokens: int = 200_000
     workspace_sandbox_dir: Path = Path("./.local_data/workspaces")
     oidc_issuer_url: str = ""
     oidc_default_tenant_id: str = "default"

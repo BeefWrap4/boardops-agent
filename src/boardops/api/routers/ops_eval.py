@@ -70,6 +70,11 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
     store = _api.get_trace_store()
     stats = store.get_ops_overview_stats(tenant_id=principal.tenant_id)
     plugins = _api.get_plugin_registry().list_public_metadata()
+    rag_collection = (
+        settings.es_index_name
+        if settings.rag_backend == "elasticsearch"
+        else (settings.qdrant_collection_v3 if settings.use_qdrant_native_hybrid else settings.qdrant_collection_v2)
+    )
     return {
         "read_only_mode": True,
         "auth_mode": settings.auth_mode,
@@ -79,7 +84,9 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
         "pg_rls_enabled": bool(getattr(store, "rls_enabled", False)),
         "redis_enabled": redis_layer.enabled,
         "redis_ok": redis_layer.ping() if redis_layer.enabled else False,
-        "native_hybrid": settings.use_qdrant_native_hybrid,
+        "rag_backend": settings.rag_backend,
+        "rag_collection": rag_collection,
+        "native_hybrid": settings.use_qdrant_native_hybrid or settings.rag_backend == "elasticsearch",
         "mcp_remote": bool(settings.mcp_tools_url.strip()),
         "kafka_enabled": bool(settings.kafka_bootstrap_servers.strip()),
         "kb_version": redis_layer.get_kb_version() if redis_layer.enabled else 1,
@@ -180,6 +187,11 @@ def get_eval_reports(request: Request) -> dict[str, Any]:
         "harness_v4": reports_dir / "harness_v4_eval_report.json",
         "security_redteam": reports_dir / "security_redteam_report.json",
         "feedback_flywheel": reports_dir / "feedback_flywheel_report.json",
+        "rag_v3_300q_ablation": reports_dir / "rag_v3_300q_ablation_report.json",
+        "bench_120k_es_vs_qdrant": reports_dir / "bench_120k_es_vs_qdrant.json",
+        "agent_v2_90q_pass3": reports_dir / "agent_v2_90q_pass3_report.json",
+        "ingest_120k_summary": reports_dir / "ingest_120k_summary.json",
+        "minimax_autonomy_live": reports_dir / "minimax_autonomy_live_report.json",
     }
     payload: dict[str, Any] = {}
     for key, path in files.items():

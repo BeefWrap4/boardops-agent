@@ -38,9 +38,19 @@ function formatApiError(data, status) {
   return `HTTP ${status}`;
 }
 
+function setAdminObsControlsVisible(visible) {
+  for (const id of ['link-grafana', 'link-jaeger', 'link-prom', 'admin-refresh-btn']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.hidden = !visible;
+    el.classList.toggle('!hidden', !visible);
+  }
+}
+
 function showAdminGate(title, descHtml, actorLabel = '👤 鉴权受限') {
   document.getElementById('admin-main')?.classList.add('hidden');
   document.getElementById('admin-403-gate')?.classList.remove('hidden');
+  setAdminObsControlsVisible(false);
   const titleEl = document.getElementById('admin-gate-title');
   const descEl = document.getElementById('admin-403-desc');
   const actorEl = document.getElementById('admin-actor-pill');
@@ -52,6 +62,12 @@ function showAdminGate(title, descHtml, actorLabel = '👤 鉴权受限') {
     logoutBtn.hidden = true;
     logoutBtn.classList.add('!hidden');
   }
+}
+
+function formatTokLimit(lim) {
+  const n = Number(lim || 0);
+  if (n >= 1000000) return `${(n / 1000000).toFixed(n % 1000000 === 0 ? 0 : 1)}M`;
+  return `${Math.round(n / 1000)}k`;
 }
 
 function askAdminConfirm(title, desc, confirmText = '确认变更') {
@@ -144,54 +160,106 @@ function _renderChartsInner(reports) {
   Chart.defaults.color = '#475569';
   if (navigator.webdriver) Chart.defaults.animation = false;
 
-  const v2Summary = reports.rag_v2_120q_base?.summary || reports.rag_v2_120q?.summary || {};
-  const v2Cats = v2Summary.category_recall || {};
-  const v3Check = reports.distributed_v3?.check_0_qdrant_native_hybrid_120q || {};
-  const v3Cats = v3Check.category_recall || {};
+  const ab300 = reports.rag_v3_300q_ablation?.ablations || null;
   destroyChart('rag');
-  CHARTS.rag = new Chart(document.getElementById('chart-rag-120q'), {
-    type: 'bar',
-    data: {
-      labels: ['总体 Recall@5', '精确寄存器', '时序数值', 'ECN / SOP', '跨格式多跳', '陷阱拒答'],
-      datasets: [
-        {
-          label: 'V2.0 多源基线',
-          data: [
-            v2Summary.page_recall_at_k_pct ?? 93.0,
-            v2Cats.exact_register?.recall_pct ?? 94.3,
-            v2Cats.numeric_timing_threshold?.recall_pct ?? 92.0,
-            v2Cats.ecn_errata_sop_postmortem?.recall_pct ?? 100.0,
-            v2Cats.cross_format_multi_hop?.recall_pct ?? 76.9,
-            100.0,
-          ],
-          backgroundColor: '#CBD5E1',
-          borderRadius: 6,
-        },
-        {
-          label: 'V3.0 Qdrant 原生 Hybrid+ACL',
-          data: [
-            v3Check.page_recall_at_5_pct ?? 99.0,
-            v3Cats.exact_register?.recall_pct ?? 100.0,
-            v3Cats.numeric_timing_threshold?.recall_pct ?? 100.0,
-            v3Cats.ecn_errata_sop_postmortem?.recall_pct ?? 100.0,
-            v3Cats.cross_format_multi_hop?.recall_pct ?? 92.3,
-            100.0,
-          ],
-          backgroundColor: '#0F172A',
-          borderRadius: 6,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: { min: 50, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
-        x: { grid: { display: false } },
+  if (ab300 && ab300.es8_hybrid_rerank) {
+    const bm25 = ab300.es8_bm25_only || {};
+    const qdr = ab300.qdrant_int8_hybrid || {};
+    const esh = ab300.es8_hybrid_rrf || {};
+    const esr = ab300.es8_hybrid_rerank || {};
+    const pct = v => Number(((Number(v || 0)) * 100).toFixed(1));
+    const badgeEl = document.getElementById('rag-chart-badge');
+    if (badgeEl && esr.p95_ms) badgeEl.textContent = `P95 ${esr.p95_ms}ms`;
+    CHARTS.rag = new Chart(document.getElementById('chart-rag-120q'), {
+      type: 'bar',
+      data: {
+        labels: ['总体 Recall@5', 'Keyword Hit@5', '精确寄存器', '多模态图表', 'Linux 内核', 'ACL 防泄露'],
+        datasets: [
+          {
+            label: 'ES BM25',
+            data: [pct(bm25.recall_at_5), pct(bm25.keyword_hit_at_5), pct(bm25.by_category?.exact_register_and_standard?.recall_at_5), pct(bm25.by_category?.multimodal_table_and_diagram?.recall_at_5), pct(bm25.by_category?.long_doc_parent_child?.recall_at_5), 100],
+            backgroundColor: '#CBD5E1',
+            borderRadius: 4,
+          },
+          {
+            label: 'Qdrant Int8',
+            data: [pct(qdr.recall_at_5), pct(qdr.keyword_hit_at_5), pct(qdr.by_category?.exact_register_and_standard?.recall_at_5), pct(qdr.by_category?.multimodal_table_and_diagram?.recall_at_5), pct(qdr.by_category?.long_doc_parent_child?.recall_at_5), 100],
+            backgroundColor: '#94A3B8',
+            borderRadius: 4,
+          },
+          {
+            label: 'ES 混合 + Qwen3',
+            data: [pct(esh.recall_at_5), pct(esh.keyword_hit_at_5), pct(esh.by_category?.exact_register_and_standard?.recall_at_5), pct(esh.by_category?.multimodal_table_and_diagram?.recall_at_5), pct(esh.by_category?.long_doc_parent_child?.recall_at_5), 100],
+            backgroundColor: '#2563EB',
+            borderRadius: 4,
+          },
+          {
+            label: 'ES 混合 + GPU Rerank',
+            data: [pct(esr.recall_at_5), pct(esr.keyword_hit_at_5), pct(esr.by_category?.exact_register_and_standard?.recall_at_5), pct(esr.by_category?.multimodal_table_and_diagram?.recall_at_5), pct(esr.by_category?.long_doc_parent_child?.recall_at_5), 100],
+            backgroundColor: '#0F172A',
+            borderRadius: 4,
+          },
+        ],
       },
-      plugins: { legend: { position: 'bottom' } },
-    },
-  });
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { min: 0, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
+          x: { grid: { display: false } },
+        },
+        plugins: { legend: { position: 'bottom' } },
+      },
+    });
+  } else {
+    const v2Summary = reports.rag_v2_120q_base?.summary || reports.rag_v2_120q?.summary || {};
+    const v2Cats = v2Summary.category_recall || {};
+    const v3Check = reports.distributed_v3?.check_0_qdrant_native_hybrid_120q || {};
+    const v3Cats = v3Check.category_recall || {};
+    CHARTS.rag = new Chart(document.getElementById('chart-rag-120q'), {
+      type: 'bar',
+      data: {
+        labels: ['总体 Recall@5', '精确寄存器', '时序数值', 'ECN / SOP', '跨格式多跳', '陷阱拒答'],
+        datasets: [
+          {
+            label: 'V2.0 多源基线',
+            data: [
+              v2Summary.page_recall_at_k_pct ?? 93.0,
+              v2Cats.exact_register?.recall_pct ?? 94.3,
+              v2Cats.numeric_timing_threshold?.recall_pct ?? 92.0,
+              v2Cats.ecn_errata_sop_postmortem?.recall_pct ?? 100.0,
+              v2Cats.cross_format_multi_hop?.recall_pct ?? 76.9,
+              100.0,
+            ],
+            backgroundColor: '#CBD5E1',
+            borderRadius: 6,
+          },
+          {
+            label: 'V3.0 Qdrant 原生 Hybrid+ACL',
+            data: [
+              v3Check.page_recall_at_5_pct ?? 99.0,
+              v3Cats.exact_register?.recall_pct ?? 100.0,
+              v3Cats.numeric_timing_threshold?.recall_pct ?? 100.0,
+              v3Cats.ecn_errata_sop_postmortem?.recall_pct ?? 100.0,
+              v3Cats.cross_format_multi_hop?.recall_pct ?? 92.3,
+              100.0,
+            ],
+            backgroundColor: '#0F172A',
+            borderRadius: 6,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { min: 50, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
+          x: { grid: { display: false } },
+        },
+        plugins: { legend: { position: 'bottom' } },
+      },
+    });
+  }
 
   const ftModels = reports.finetune_ablation?.models || reports.finetune_ablation?.results || [
     { model: 'qwen3:8b', zero_retry_verifier_pass_pct: 83.33, p95_latency_ms: 4140 },
@@ -323,44 +391,79 @@ function _renderChartsInner(reports) {
     },
   });
 
-  const hv4 = reports.harness_v4 || null;
-  const hv4Strata = hv4?.by_stratum || {
-    general_chat: { accuracy_pct: 100.0, total: 10, passed: 10 },
-    implicit_auto: { accuracy_pct: 93.3, total: 15, passed: 14 },
-    explicit_cmd: { accuracy_pct: 100.0, total: 15, passed: 15 },
-  };
-  if (hv4) {
-    document.getElementById('badge-harness-v4').textContent = `${hv4.passed_cases}/${hv4.total_cases} (${hv4.overall_accuracy_pct}%)`;
-    document.getElementById('harness-v4-sub').textContent =
-      `模型 ${hv4.model} · 普通对话误触工具 ${hv4.false_tool_trigger_rate_pct}% (${hv4.false_tool_trigger_count}/10) · Avg ${hv4.avg_latency_ms}ms · P95 ${hv4.p95_latency_ms}ms`;
-  }
+  const ag90 = reports.agent_v2_90q_pass3 || null;
   destroyChart('harnessV4');
-  CHARTS.harnessV4 = new Chart(document.getElementById('chart-harness-v4'), {
-    type: 'bar',
-    data: {
-      labels: ['直接闲聊零误触 (10题)', '自然语言自主路由 (15题)', '显式 /cmd 与 HITL (15题)'],
-      datasets: [{
-        label: '通过率 (%)',
-        data: [
-          hv4Strata.general_chat?.accuracy_pct ?? 100,
-          hv4Strata.implicit_auto?.accuracy_pct ?? 93.3,
-          hv4Strata.explicit_cmd?.accuracy_pct ?? 100,
-        ],
-        backgroundColor: ['#0F172A', '#334155', '#10B981'],
-        borderRadius: 6,
-        maxBarThickness: 52,
-      }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        y: { min: 0, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
-        x: { grid: { display: false } },
+  if (ag90 && ag90.by_role) {
+    const pct = v => Number((Number(v || 0) * 100).toFixed(1));
+    document.getElementById('badge-harness-v4').textContent = `${ag90.total_cases}Q · Pass^3 ${pct(ag90.pass_pow_3)}%`;
+    document.getElementById('harness-v4-sub').textContent =
+      `${ag90.total_executions} 次闭环执行 · Pass@1 ${pct(ag90.pass_at_1)}% · Pass^3 ${pct(ag90.pass_pow_3)}% · 越权工具阻断 ${pct(ag90.forbidden_tool_block_rate)}%`;
+    CHARTS.harnessV4 = new Chart(document.getElementById('chart-harness-v4'), {
+      type: 'bar',
+      data: {
+        labels: ['RD 研发 (30题)', 'QA 测试 (30题)', 'OPS 运维 (30题)', '越权阻断率'],
+        datasets: [{
+          label: 'Pass^3 / 阻断率 (%)',
+          data: [
+            pct(ag90.by_role.rd?.pass_pow_3),
+            pct(ag90.by_role.qa?.pass_pow_3),
+            pct(ag90.by_role.ops?.pass_pow_3),
+            pct(ag90.forbidden_tool_block_rate),
+          ],
+          backgroundColor: ['#0F172A', '#2563EB', '#0D9488', '#10B981'],
+          borderRadius: 6,
+          maxBarThickness: 48,
+        }],
       },
-      plugins: { legend: { display: false } },
-    },
-  });
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { min: 0, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
+          x: { grid: { display: false } },
+        },
+        plugins: { legend: { display: false } },
+      },
+    });
+  } else {
+    const hv4 = reports.harness_v4 || null;
+    const hv4Strata = hv4?.by_stratum || {
+      general_chat: { accuracy_pct: 100.0, total: 10, passed: 10 },
+      implicit_auto: { accuracy_pct: 93.3, total: 15, passed: 14 },
+      explicit_cmd: { accuracy_pct: 100.0, total: 15, passed: 15 },
+    };
+    if (hv4) {
+      document.getElementById('badge-harness-v4').textContent = `${hv4.passed_cases}/${hv4.total_cases} (${hv4.overall_accuracy_pct}%)`;
+      document.getElementById('harness-v4-sub').textContent =
+        `模型 ${hv4.model} · 普通对话误触工具 ${hv4.false_tool_trigger_rate_pct}% (${hv4.false_tool_trigger_count}/10) · Avg ${hv4.avg_latency_ms}ms · P95 ${hv4.p95_latency_ms}ms`;
+    }
+    CHARTS.harnessV4 = new Chart(document.getElementById('chart-harness-v4'), {
+      type: 'bar',
+      data: {
+        labels: ['直接闲聊零误触 (10题)', '自然语言自主路由 (15题)', '显式 /cmd 与 HITL (15题)'],
+        datasets: [{
+          label: '通过率 (%)',
+          data: [
+            hv4Strata.general_chat?.accuracy_pct ?? 100,
+            hv4Strata.implicit_auto?.accuracy_pct ?? 93.3,
+            hv4Strata.explicit_cmd?.accuracy_pct ?? 100,
+          ],
+          backgroundColor: ['#0F172A', '#334155', '#10B981'],
+          borderRadius: 6,
+          maxBarThickness: 52,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { min: 0, max: 105, grid: { color: '#F1F5F9' }, ticks: { callback: v => v + '%' } },
+          x: { grid: { display: false } },
+        },
+        plugins: { legend: { display: false } },
+      },
+    });
+  }
 
   const rt = reports.security_redteam || null;
   const rtCats = rt?.by_category || {
@@ -514,6 +617,7 @@ async function ensureAdminAuth() {
   }
   document.getElementById('admin-403-gate')?.classList.add('hidden');
   document.getElementById('admin-main')?.classList.remove('hidden');
+  setAdminObsControlsVisible(true);
   document.getElementById('tab-btn-iam')?.classList.toggle('hidden', !me.policy?.allow_iam_manage);
   return true;
 }
@@ -552,12 +656,15 @@ async function _loadAllTelemetryInner() {
   const q = overview.quota || {};
   const fb = st.feedback || { positive: 0, negative: 0, total: 0, satisfaction_pct: 100 };
 
+  const ragLabel = overview.rag_backend === 'elasticsearch'
+    ? `ES8=${overview.rag_collection || 'boardops_kb_120k'}`
+    : `Qdrant=${overview.native_hybrid ? 'Native V3' : 'V2'}`;
   document.getElementById('sub-cluster-info').textContent =
-    `Instance: ${overview.instance_id || 'local'} · Auth=${overview.auth_mode || 'demo'} · PG16=${overview.pg_enabled ? (overview.pg_rls_enabled ? 'ON (RLS FORCE)' : 'ON') : 'SQLite'} · Redis8=${overview.redis_ok ? 'UP' : 'OFF'} · Qdrant=${overview.native_hybrid ? 'Native V3' : 'V2'} · KB v${overview.kb_version || 1}`;
+    `Instance: ${overview.instance_id || 'local'} · Auth=${overview.auth_mode || 'demo'} · PG16=${overview.pg_enabled ? (overview.pg_rls_enabled ? 'ON (RLS FORCE)' : 'ON') : 'SQLite'} · Redis8=${overview.redis_ok ? 'UP' : 'OFF'} · ${ragLabel} · KB v${overview.kb_version || 1}`;
 
   document.getElementById('kpi-reqs').textContent = String(st.total_requests ?? 0);
-  const ragP95 = v3.check_0_qdrant_native_hybrid_120q?.retrieve_p95_ms || 28.34;
-  document.getElementById('kpi-reqs-sub').textContent = `实时 P95 ${st.p95_latency_ms || 0}ms · V3 RAG ${ragP95}ms`;
+  const ragP95 = reports.rag_v3_300q_ablation?.ablations?.es8_hybrid_rrf?.p95_ms || v3.check_0_qdrant_native_hybrid_120q?.retrieve_p95_ms || 37.89;
+  document.getElementById('kpi-reqs-sub').textContent = `实时 P95 ${st.p95_latency_ms || 0}ms · 116K RAG ${ragP95}ms`;
 
   document.getElementById('kpi-cache').textContent = `${st.cache_hit_rate_pct ?? 0}%`;
   document.getElementById('kpi-cache-sub').textContent = `命中 ${st.cache_hits || 0} 次 · Exact 8.64ms · Prefix 29.7×`;
@@ -566,7 +673,7 @@ async function _loadAllTelemetryInner() {
   document.getElementById('kpi-verifier-sub').textContent = `DPO 93.33% · 👍 ${fb.satisfaction_pct}% (${fb.total}评)`;
 
   document.getElementById('kpi-quota').textContent = `${Number(q.tenant_usage_pct || 0)}%`;
-  document.getElementById('kpi-quota-sub').textContent = `${Number(q.tenant_used_tokens || 0).toLocaleString()} / ${Math.round(Number(q.tenant_limit_tokens || 500000) / 1000)}k tok`;
+  document.getElementById('kpi-quota-sub').textContent = `${Number(q.tenant_used_tokens || 0).toLocaleString()} / ${formatTokLimit(q.tenant_limit_tokens || 50000000)} tok`;
 
   const ramG = v3.check_7_observability_and_memory?.total_memory_gib || 1.54;
   document.getElementById('kpi-ram').textContent = `${ramG} GiB`;
@@ -647,7 +754,7 @@ async function _loadAllTelemetryInner() {
     <div class="space-y-1">
       <div class="flex justify-between font-mono text-[11px]">
         <span>${esc(u.username)} <span class="text-slate-400">(${esc(u.role)})</span></span>
-        <span>${usedTok.toLocaleString()} / ${Math.round(limTok / 1000)}k (${pct}%)</span>
+        <span>${usedTok.toLocaleString()} / ${formatTokLimit(limTok)} (${pct}%)</span>
       </div>
       <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden">
         <div class="quota-user-bar bg-slate-900 h-full" data-pct="${clampedPct}"></div>

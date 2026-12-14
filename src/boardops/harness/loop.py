@@ -995,6 +995,9 @@ class UniversalAgentLoop:
         total_out_toks = 0
         total_cached_toks = 0
         total_tool_calls = 0
+        seen_call_sigs: set[tuple[str, str]] = set()
+        tool_call_counts: dict[str, int] = {}
+        finops_fuse_triggered = False
         final_parts: list[str] = []
         active_model_used = model
         active_provider_used = provider
@@ -1219,15 +1222,17 @@ class UniversalAgentLoop:
                 }
             )
 
-            # 单次循环工具调用数与 Token 硬熔断
-            total_tool_calls += len(step_calls)
+            # 单次循环工具调用数与 Token 硬熔断（轻量内置 load_skill 不计入业务工具步数）
+            billed_calls_in_step = sum(1 for c in step_calls if c.name != "builtin__load_skill")
+            total_tool_calls += billed_calls_in_step
             if (
                 total_tool_calls > self.settings.agent_max_tool_calls
                 or (total_in_toks + total_out_toks) > self.settings.agent_max_turn_tokens
             ):
-                note = "\n\n⚠️ 已触发 FinOps 单轮最大工具步数/Token 熔断保护，直接汇总当前已收集证据。"
-                final_parts.append(note)
-                yield {"event": "token", "delta": note}
+                # 回退刚追加的未执行 assistant(tool_calls) 消息，保证随后终态收敛调用满足 tool_call 配对不变式
+                if messages and messages[-1].get("role") == "assistant" and messages[-1].get("tool_calls"):
+                    messages.pop()
+                finops_fuse_triggered = True
                 break
 
             # 先做 PreToolUse 门禁分流：allow 只读可并发；block 直接回写；interrupt 先完成同行只读工具再挂起审批卡
@@ -1247,6 +1252,45 @@ class UniversalAgentLoop:
                         }
                     )
                     continue
+
+                # 同轮重复工具调用去重守卫：拦截完全相同参数的无效重查，引导模型直接汇总已有证据
+                if desc.risk_level == "read" and desc.full_name != "builtin__load_skill":
+                    canon_args = json.dumps(call.arguments or {}, sort_keys=True, ensure_ascii=False, default=str)
+                    call_sig = (desc.full_name, canon_args)
+                    if call_sig in seen_call_sigs:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.call_id,
+                                "name": desc.full_name,
+                                "content": json.dumps(
+                                    {
+                                        "deduplicated": True,
+                                        "notice": "相同工具与参数本轮已执行过，结果已在上下文中；请勿重复检索，直接基于已有证据汇总结论或推进下一步。",
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        )
+                        continue
+                    seen_call_sigs.add(call_sig)
+                    tool_call_counts[desc.full_name] = tool_call_counts.get(desc.full_name, 0) + 1
+                    if tool_call_counts[desc.full_name] > 3:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.call_id,
+                                "name": desc.full_name,
+                                "content": json.dumps(
+                                    {
+                                        "throttled": True,
+                                        "notice": f"工具 '{desc.short_name}' 本轮已连续调用超过 3 次，请停止继续扩散检索，立即基于现有证据输出完整结论或调用下一步目标工具。",
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        )
+                        continue
 
                 gate = self.hooks.run_pre_tool_use(
                     desc,
@@ -1744,11 +1788,47 @@ class UniversalAgentLoop:
                 }
                 return
 
-        # 8. 终态收尾：FinOps 记账、持久化消息、上下文遥测
+        # 8. 终态收尾：若触发步数/FinOps 熔断但已收集工具证据，执行一次无工具（tools=[]）终态汇总，杜绝返回空白告警
         if not completed_naturally and not was_cancelled and not final_parts:
-            cap_msg = f"⚠️ 已达到单轮最大推理步数上限（{max_steps} 步），执行已提前终止；请缩小任务范围后继续。"
-            final_parts.append(cap_msg)
-            yield {"event": "token", "delta": cap_msg}
+            if steps_log:
+                synth_msgs = [
+                    *messages,
+                    {
+                        "role": "user",
+                        "content": "请立即停止调用任何新工具，严格基于以上已获取的工具输出与检索证据，给出完整、清晰、带准确溯源的最终结论。",
+                    },
+                ]
+                try:
+                    for ev in self.llm.generate_agent_turn_stream(
+                        synth_msgs,
+                        tools=[],
+                        provider=active_provider_used,
+                        model=active_model_used,
+                        temperature=0.1,
+                        max_tokens=2048,
+                        disable_thinking=True,
+                        cancel_check=cancel_token.is_cancelled,
+                    ):
+                        etype = ev.get("type")
+                        if etype == "token":
+                            delta = str(ev.get("delta") or "")
+                            if delta:
+                                final_parts.append(delta)
+                                yield {"event": "token", "delta": delta}
+                        elif etype == "usage":
+                            total_in_toks += int(ev.get("input_tokens") or 0)
+                            total_out_toks += int(ev.get("output_tokens") or 0)
+                            total_cached_toks += int(ev.get("cached_tokens") or 0)
+                except Exception as synth_exc:  # noqa: BLE001
+                    logger.warning("FinOps fuse final synthesis fallback failed: %s", synth_exc)
+            if not final_parts:
+                cap_msg = (
+                    "⚠️ 已触发 FinOps 单轮最大工具步数/Token 熔断保护，请缩小任务范围后重试。"
+                    if finops_fuse_triggered
+                    else f"⚠️ 已达到单轮最大推理步数上限（{max_steps} 步），执行已提前终止；请缩小任务范围后继续。"
+                )
+                final_parts.append(cap_msg)
+                yield {"event": "token", "delta": cap_msg}
         answer = "".join(final_parts).strip() or ("*[已由用户中止生成]*" if was_cancelled else "已完成处理。")
         if all_citations:
             post_cite = self.hooks.run_post_rag_citations(answer, all_citations, active_plugins)
@@ -1828,6 +1908,33 @@ class UniversalAgentLoop:
             },
             principal=principal,
         )
+        if hasattr(self.store, "save_trace"):
+            try:
+                self.store.save_trace(
+                    endpoint="/chat/stream",
+                    provider=active_provider_used,
+                    model=active_model_used,
+                    latency_ms=elapsed_ms,
+                    input_summary=str(user_message_for_memory or "")[:240],
+                    output_summary=answer[:320],
+                    total_tokens=total_in_toks + total_out_toks,
+                    cache_hit=bool(total_cached_toks > 0),
+                    verified=True if (not was_cancelled and not finops_fuse_triggered) else None,
+                    retry_count=0,
+                    detail={
+                        "session_id": session_id,
+                        "run_id": run_id,
+                        "step_count": len(steps_log),
+                        "tools": [f"{s.get('plugin')}/{s.get('tool')}" for s in steps_log[:12]],
+                        "citation_count": len(all_citations),
+                        "cached_tokens": total_cached_toks,
+                        "timing": timing_stats,
+                    },
+                    tenant_id=principal.tenant_id,
+                    owner_user_id=principal.user_id,
+                )
+            except Exception as tr_exc:  # noqa: BLE001
+                logger.debug("Failed to record chat trace: %s", tr_exc)
         msg_id = self.store.append_chat_message(
             session_id,
             "assistant",
@@ -2239,10 +2346,15 @@ class UniversalAgentLoop:
             {"checkpoint_id": checkpoint_id, "outcome": "approved", "reviewer": principal.username},
             principal=principal,
         )
-        res_preview = post.safe_content[:600] if post.tainted else json.dumps(safe_result_obj, ensure_ascii=False)[:600]
+        raw_receipt = (
+            post.safe_content
+            if post.tainted
+            else json.dumps(safe_result_obj, ensure_ascii=False, indent=2)
+        )
+        res_preview = raw_receipt[:2400] + ("\n... (已截断，完整产物请查看右侧工作区文件)" if len(raw_receipt) > 2400 else "")
         msg = (
             f"✅ 已由 **`{principal.username}`** 批准并完成执行 `{ckpt['tool_name']}`"
-            f"（幂等键 `{idem_key}`）。\n\n**执行回执**：`{res_preview}`"
+            f"（幂等键 `{idem_key}`）。\n\n**执行回执**：\n```json\n{res_preview}\n```"
         )
         self.store.append_turn(
             sid,

@@ -469,7 +469,7 @@ export function updateContextInspector(tel, { hasMessages = true } = {}) {
   const skBox = document.getElementById('insp-skills');
   const sks = tel.loaded_skills || [];
   const skHtml = sks.length
-    ? sks.map(s => `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200 font-mono text-[10px]">${esc(s)}</span>`).join('')
+    ? sks.map(s => `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200 font-mono text-[10px]">${esc(s)}</span>`).join(' ')
     : '<span>模型按需通过 load_skill 读取</span>';
   if (skBox) skBox.innerHTML = skHtml;
 

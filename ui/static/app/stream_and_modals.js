@@ -347,6 +347,9 @@ export async function processSseFrame(frame, turn, subagentMap, runState) {
     }
     if (!runState.hadError) {
       const badges = [];
+      if (runState.awaitingApproval || ev.status === 'awaiting_approval') {
+        badges.push('<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold">⏸ 等待人工审批</span>');
+      }
       if (ev.model) badges.push(`<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono">${esc(ev.model)}</span>`);
       if (ev.cache_hit) badges.push(`<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">⚡ 5D Cache 命中 (${esc(ev.latency_ms)}ms)</span>`);
       if (ev.verified === true) badges.push('<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">✓ Verifier 4/4 PASS</span>');

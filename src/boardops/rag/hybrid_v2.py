@@ -614,6 +614,9 @@ class HybridRAGv2:
         if qdrant_client is not None:
             self.qdrant = qdrant_client
             self.qdrant_mode = qdrant_mode or "custom"
+        elif self.settings.rag_backend == "elasticsearch" and retrieval_store is None:
+            self.qdrant = None  # type: ignore[assignment]
+            self.qdrant_mode = f"elasticsearch:{self.settings.es_url}"
         else:
             self.qdrant, self.qdrant_mode = create_qdrant_client(self.settings)
 
@@ -623,7 +626,7 @@ class HybridRAGv2:
             self.rag_backend = retrieval_store.backend_name
             self.use_native_hybrid = bool(retrieval_store.supports_native_hybrid)
             self.collection = retrieval_store.collection_name
-        elif self.settings.rag_backend == "elasticsearch" and qdrant_client is None:
+        elif self.settings.rag_backend == "elasticsearch":
             self.rag_backend = "elasticsearch"
             self.use_native_hybrid = True
             self.collection = self.settings.es_index_name
@@ -742,7 +745,8 @@ class HybridRAGv2:
         cur_store = getattr(self, "retrieval_store", None)
         if cur_store is not None and hasattr(cur_store, "close"):
             cur_store.close()
-        self.qdrant.close()
+        if self.qdrant is not None:
+            self.qdrant.close()
 
     def _ensure_collection(self, vector_dim: int) -> None:
         self._get_retrieval_store().ensure_index(vector_dim)
@@ -1171,7 +1175,10 @@ class HybridRAGv2:
                 q_vec: list[float] | None = query_vector
                 if q_vec is None:
                     try:
-                        q_vec = self.embedder.embed_batch([expanded_query], batch_size=1)[0]
+                        try:
+                            q_vec = self.embedder.embed_batch([expanded_query], batch_size=1, is_query=True)[0]
+                        except TypeError:
+                            q_vec = self.embedder.embed_batch([expanded_query], batch_size=1)[0]
                     except Exception as emb_exc:  # noqa: BLE001
                         logger.warning(
                             "Dense embedder unavailable (%s); degrading %s V3 retrieval to lexical + ACL.",

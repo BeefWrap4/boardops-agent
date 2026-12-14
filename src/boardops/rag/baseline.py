@@ -184,7 +184,7 @@ def create_qdrant_client(settings: Settings) -> tuple[QdrantClient, str]:
     try:
         resp = httpx.get(f"{settings.qdrant_url.rstrip('/')}/collections", timeout=1.5)
         if resp.status_code == 200:
-            return QdrantClient(url=settings.qdrant_url), f"server({settings.qdrant_url})"
+            return QdrantClient(url=settings.qdrant_url, check_compatibility=False), f"server({settings.qdrant_url})"
     except httpx.HTTPError as exc:
         logger.debug("连接远程 Qdrant 失败: %s", exc)
 

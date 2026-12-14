@@ -304,7 +304,12 @@ def generate_debug_cli_patch(
     if f'"{clean_cmd}"' in orig_text:
         raise ValueError(f"调试命令 '{clean_cmd}' 已存在于 {target_file} 中，避免重复注册")
 
-    safe_desc = re.sub(r'["\\\r\n]', " ", (description or f"Query {clean_cmd} telemetry").strip())[:100]
+    raw_desc = re.sub(r'["\\\r\n]+', " ", (description or f"Query {clean_cmd} telemetry").strip())
+    if len(raw_desc) > 160:
+        cut = raw_desc[:160].rsplit(" ", 1)[0].strip()
+        safe_desc = cut if len(cut) >= 40 else raw_desc[:160].strip()
+    else:
+        safe_desc = raw_desc
     safe_fields = [re.sub(r"[^A-Za-z0-9_.:-]", "", str(f)) for f in (query_fields or ["status"]) if str(f).strip()][:8]
     if not safe_fields:
         safe_fields = ["status"]

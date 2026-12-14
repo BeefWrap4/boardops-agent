@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -141,6 +142,28 @@ async def _lifespan(_app: FastAPI):
     cfg.validate_production_security()
     if cfg.metrics_port > 0:
         start_internal_metrics_server(cfg.metrics_port)
+    # 生产/本地服务启动时在后台预热本地 GPU Embedder 与 Reranker，消除首问冷启动 10s+ 抖动
+    if (
+        cfg.embed_provider == "local_hf"
+        and not cfg.demo_mode
+        and not os.getenv("PYTEST_CURRENT_TEST")
+    ):
+        def _bg_warmup() -> None:
+            try:
+                rag = get_rag_v2_engine()
+                if hasattr(rag.embedder, "embed_batch"):
+                    rag.embedder.embed_batch(["warmup"], batch_size=1)
+                if hasattr(rag.reranker, "rerank"):
+                    rag.reranker.rerank("warmup", [{"child_text": "warmup"}], top_k=1)
+                logger.info(
+                    "RAG warm-up complete (backend=%s, collection=%s)",
+                    getattr(rag, "rag_backend", "unknown"),
+                    getattr(rag, "collection", ""),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("RAG background warm-up skipped: %s", exc)
+
+        threading.Thread(target=_bg_warmup, name="boardops-rag-warmup", daemon=True).start()
     yield
     _shutdown_singletons()
 
@@ -664,12 +687,16 @@ def get_rag_engine() -> BaselineRAG:
 
 
 def get_rag_v2_engine() -> HybridRAGv2:
-    """获取进程内单例 V2/V3 HybridRAGv2 引擎（支持 Qdrant 原生 Dense+Sparse+ACL、持久化 kb_version 与多维缓存）。"""
+    """获取进程内单例 V2/V3 HybridRAGv2 引擎（支持 ES 8.x 主库 / Qdrant 原生混合、持久化 kb_version 与多维缓存）。"""
     global _RAG_V2_ENGINE
     if _RAG_V2_ENGINE is None:
         with _SINGLETON_LOCK:
             if _RAG_V2_ENGINE is None:
-                client, mode = _get_shared_qdrant()
+                cfg = get_settings()
+                if cfg.rag_backend == "elasticsearch":
+                    client, mode = None, f"elasticsearch:{cfg.es_url}"
+                else:
+                    client, mode = _get_shared_qdrant()
                 _RAG_V2_ENGINE = HybridRAGv2(
                     qdrant_client=client,
                     qdrant_mode=mode,  # type: ignore[arg-type]

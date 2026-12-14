@@ -4,7 +4,7 @@
   "version": "5.3.0",
   "category": "knowledge",
   "accessMode": "read-only",
-  "description": "只读通信与硬件多源知识库混合检索（Qdrant 原生 Dense+Sparse+Chunk 级 ACL：芯片手册 / OAM 巡检 SOP / 版本发布与已知问题单 / 历史复盘）与波形/时序图多模态理解插件。",
+  "description": "只读通信与硬件多源知识库混合检索（Elasticsearch 8.x int8_hnsw + hardware_tokens 主库 / Qdrant Int8 对照 · 116K 切片 Chunk 级 ACL）与波形/时序图多模态理解插件。",
   "recommends": [],
   "rules": [
     "rules/rag-grounding.md"
