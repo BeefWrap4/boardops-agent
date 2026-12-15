@@ -244,16 +244,16 @@ class MultimodalHardwareAnalyzer:
                 warnings=warnings_out,
             )
 
-        # 本地私有化视觉路径：通过 Ollama OpenAI 兼容多模态接口调用视觉模型（避免纯文本默认模型覆盖 llava）
+        # 本地私有化视觉路径：通过 Ollama OpenAI 兼容多模态接口调用视觉模型（避免纯文本默认模型覆盖本地 VLM）
         cand_local_m = (model or "").strip()
         if not cand_local_m or (
             cand_local_m == self.settings.local_llm_model
             and not any(
                 tag in cand_local_m.lower()
-                for tag in ("llava", "-vl", "vision", "minicpm-v", "gemma3")
+                for tag in ("llava", "vl", "vision", "minicpm-v", "gemma3")
             )
         ):
-            active_model = "llava:latest"
+            active_model = (self.settings.local_vision_model or "").strip() or "qwen2.5vl:7b"
         else:
             active_model = cand_local_m
         client = OpenAI(

@@ -766,13 +766,15 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(
     assert isinstance(redos_res, dict)
     assert redos_res.get("match_count") == 0
 
-    # 5) Multimodal analyzer does not send MiniMax model name to local Ollama
+    # 5) Multimodal analyzer does not send MiniMax model name to local Ollama, and defaults local vision to configured local_vision_model
     mm = MultimodalHardwareAnalyzer(
         Settings(
             demo_mode=False,
             allow_dev_defaults=True,
             default_llm_provider="minimax",
             minimax_model="MiniMax-M2.5",
+            local_llm_model="boardops-qwen3-8b:v2-dpo",
+            local_vision_model="qwen2.5vl:7b",
             gemini_api_key="",
         )
     )
@@ -783,6 +785,7 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(
             question="check",
             provider="minimax",
         )
+    assert mm.settings.local_vision_model == "qwen2.5vl:7b"
 
     # 6) 6 previously public endpoints require auth under AUTH_MODE=required
     import boardops.api.main as api_main
