@@ -3,7 +3,10 @@ import { boardopsApi } from './api/client';
 import { ChatWorkbench } from './components/ChatWorkbench';
 import { DifyBridgePanel } from './components/DifyBridgePanel';
 import { LoginDialog, RenameSessionDialog } from './components/Modals';
+import { ModelProvidersPanel } from './components/ModelProvidersPanel';
+import { OpsMetricsPanel } from './components/OpsMetricsPanel';
 import { PluginSettingsPanel } from './components/PluginSettingsPanel';
+import { SetupWizard } from './components/SetupWizard';
 import { Sidebar } from './components/Sidebar';
 import { TrajectoryView } from './components/TrajectoryView';
 import { useAuth } from './hooks/useAuth';
@@ -16,23 +19,36 @@ import type {
   ProviderName,
 } from './types/api';
 
-type StudioTabId = 'chat' | 'trajectory' | 'plugins' | 'dify';
+type StudioTabId = 'chat' | 'trajectory' | 'plugins' | 'providers' | 'ops' | 'dify';
 
 const STUDIO_TABS: ReadonlyArray<{ id: StudioTabId; label: string }> = [
-  { id: 'chat', label: '对话与 HITL 审批' },
-  { id: 'trajectory', label: '轨迹账本与分叉' },
-  { id: 'plugins', label: '插件与 409 乐观锁' },
-  { id: 'dify', label: 'Dify 双轨桥接' },
+  { id: 'chat', label: '对话与审批' },
+  { id: 'trajectory', label: '轨迹账本' },
+  { id: 'plugins', label: '插件与策略' },
+  { id: 'providers', label: '模型供应商' },
+  { id: 'ops', label: '实时运营' },
+  { id: 'dify', label: 'Dify 桥接' },
 ];
 
 export function App() {
-  const { auth, loading: authLoading, loginWithPassword, switchDemoAccount, logout } = useAuth();
+  const {
+    auth,
+    setupStatus,
+    needsSetup,
+    loading: authLoading,
+    completeSetup,
+    loginWithPassword,
+    switchDemoAccount,
+    logout,
+  } = useAuth();
   const chat = useChatStream();
   const tabBaseId = useId();
   const tabRefs = useRef<Record<StudioTabId, HTMLButtonElement | null>>({
     chat: null,
     trajectory: null,
     plugins: null,
+    providers: null,
+    ops: null,
     dify: null,
   });
 
@@ -46,6 +62,10 @@ export function App() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [renamingSession, setRenamingSession] = useState<ChatSession | null>(null);
+  const [exitedSetupRoute, setExitedSetupRoute] = useState(false);
+
+  const isSetupRoute = !exitedSetupRoute && window.location.pathname === '/setup';
+  const showSetupScreen = !authLoading && (needsSetup || isSetupRoute);
 
   const principal = auth?.principal ?? null;
   const canApproveWrite = useMemo(() => {
@@ -76,9 +96,17 @@ export function App() {
     if (modelRes.status === 'fulfilled') {
       const list = modelRes.value.models || [];
       setModels(list);
-      if (list.length > 0 && !selectedModelKey) {
-        const first = list[0];
-        setSelectedModelKey(`${first.provider}::${first.id || first.model || ''}`);
+      const validKeys = new Set(list.map((m) => `${m.provider}::${m.id || m.model || ''}`));
+      if (list.length > 0 && (!selectedModelKey || !validKeys.has(selectedModelKey))) {
+        const defProv = modelRes.value.default_provider;
+        const defMod = modelRes.value.default_model;
+        const defKey = defProv && defMod ? `${defProv}::${defMod}` : '';
+        if (defKey && validKeys.has(defKey)) {
+          setSelectedModelKey(defKey);
+        } else {
+          const first = list[0];
+          setSelectedModelKey(`${first.provider}::${first.id || first.model || ''}`);
+        }
       }
     }
     if (plugRes.status === 'fulfilled') {
@@ -178,12 +206,28 @@ export function App() {
     tabRefs.current[nextTab]?.focus();
   };
 
+  if (showSetupScreen) {
+    return (
+      <SetupWizard
+        setupStatus={setupStatus}
+        onComplete={async (payload) => {
+          await completeSetup(payload);
+          setExitedSetupRoute(true);
+        }}
+        onEnterStudio={() => {
+          window.history.replaceState({}, '', '/studio');
+          setExitedSetupRoute(true);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-white text-ink">
       <header className="h-14 shrink-0 border-b border-line bg-white px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="text-sm font-semibold tracking-tight text-ink whitespace-nowrap">
-            BoardOps-Agent v6.3
+            BoardOps-Agent
           </h1>
           <nav
             aria-label="主工作台切换"
@@ -351,6 +395,30 @@ export function App() {
                     }}
                   />
                 )}
+              </div>
+
+              <div
+                role="tabpanel"
+                aria-labelledby={`${tabBaseId}-tab-providers`}
+                hidden={activeTab !== 'providers'}
+                className="flex-1 min-h-0"
+              >
+                {activeTab === 'providers' && (
+                  <ModelProvidersPanel
+                    onProvidersChanged={() => {
+                      void loadWorkspaceData();
+                    }}
+                  />
+                )}
+              </div>
+
+              <div
+                role="tabpanel"
+                aria-labelledby={`${tabBaseId}-tab-ops`}
+                hidden={activeTab !== 'ops'}
+                className="flex-1 min-h-0"
+              >
+                {activeTab === 'ops' && <OpsMetricsPanel />}
               </div>
 
               <div

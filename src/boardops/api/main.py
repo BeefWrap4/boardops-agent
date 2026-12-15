@@ -43,6 +43,7 @@ from boardops.harness.sandbox import create_sandbox_executor
 from boardops.harness.tool_hub import ToolHub
 from boardops.llm.client import LLMGateway, ProviderName
 from boardops.ops.audit_sink import get_audit_sink
+from boardops.ops.instance_secrets import ensure_instance_secrets
 from boardops.ops.pg_store import (
     PostgresTraceStore,
     create_langgraph_checkpointer,
@@ -139,6 +140,7 @@ def _shutdown_singletons() -> None:
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     cfg = get_settings()
+    ensure_instance_secrets(cfg)
     cfg.validate_production_security()
     if cfg.metrics_port > 0:
         start_internal_metrics_server(cfg.metrics_port)
@@ -704,12 +706,12 @@ def _get_shared_qdrant():
 
 
 def get_llm_gateway() -> LLMGateway:
-    """获取进程内唯一共享 LLMGateway 单例，统一复用连接池与跨端点熔断器状态。"""
+    """获取进程内唯一共享 LLMGateway 单例，统一复用连接池、动态模型供应商注册表与跨端点熔断器状态。"""
     global _LLM_GATEWAY
     if _LLM_GATEWAY is None:
         with _SINGLETON_LOCK:
             if _LLM_GATEWAY is None:
-                _LLM_GATEWAY = LLMGateway(get_settings())
+                _LLM_GATEWAY = LLMGateway(get_settings(), store=get_trace_store())
     return _LLM_GATEWAY
 
 
@@ -1036,11 +1038,28 @@ def _require_scope(principal: Principal, scope: str) -> None:
 def _resolve_effective_provider_model(
     provider: ProviderName | None,
     model: str | None,
+    *,
+    tenant_id: str = "default",
 ) -> tuple[ProviderName, str]:
     settings = get_settings()
+    gateway = get_llm_gateway()
     if provider is not None:
         eff_provider: ProviderName = provider
-    elif (
+        dyn_match = gateway._resolve_dynamic_provider(eff_provider, model=model, tenant_id=tenant_id)
+        eff_model = (
+            (model or "").strip()
+            or (str(dyn_match.get("default_model") or "").strip() if dyn_match else "")
+            or settings.resolve_default_model(eff_provider)
+        )
+        return eff_provider, eff_model
+
+    dyn_def = gateway.resolve_dynamic_default(tenant_id=tenant_id)
+    if dyn_def is not None:
+        eff_provider, dyn_default_model = dyn_def
+        eff_model = (model or "").strip() or dyn_default_model
+        return eff_provider, eff_model
+
+    if (
         settings.demo_mode
         and settings.default_llm_provider == "local"
         and settings.gemini_api_key.strip()
@@ -1059,7 +1078,9 @@ def _enforce_llm_budget(
     provider: ProviderName | None = None,
 ) -> tuple[ProviderName, str]:
     """跨全站所有 LLM 端点统一解析实际模型并执行租户模型白名单、租户 RPM 与日 Token 预算检查。"""
-    eff_provider, eff_model = _resolve_effective_provider_model(provider, model)
+    eff_provider, eff_model = _resolve_effective_provider_model(
+        provider, model, tenant_id=principal.tenant_id
+    )
     qm = get_quota_manager()
     if not qm.is_model_allowed(principal, eff_model):
         raise HTTPException(

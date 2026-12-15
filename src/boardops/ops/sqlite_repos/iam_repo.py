@@ -186,6 +186,83 @@ class SqliteIamRepoMixin:
             d["password_hash"] = r["password_hash"]
         return d
 
+    def count_users(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        return int(row["cnt"] or 0) if row else 0
+
+    def create_initial_admin_atomic(
+        self,
+        *,
+        user_id: str,
+        tenant_id: str,
+        tenant_name: str,
+        username: str,
+        display_name: str,
+        password_hash: str,
+        quota_rpm: int = 120,
+        quota_daily_tokens: int = 50_000_000,
+    ) -> dict[str, Any] | None:
+        """原子初始化首个平台管理员（防并发 TOCTOU：若 users 表已有任意用户则直接返回 None）。"""
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            if row and int(row["cnt"] or 0) > 0:
+                return None
+            self._conn.execute(
+                """
+                INSERT INTO tenants (tenant_id, name, quota_rpm, quota_daily_tokens, allowed_models_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id) DO UPDATE SET name = excluded.name
+                """,
+                (
+                    tenant_id,
+                    tenant_name.strip() or "BoardOps Engineering Org",
+                    int(quota_rpm),
+                    int(quota_daily_tokens),
+                    json.dumps(["*"], ensure_ascii=False),
+                    now,
+                ),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO users (
+                    user_id, tenant_id, username, display_name, password_hash,
+                    role, dept, security_clearance, quota_daily_tokens, is_active, created_at, last_login_at
+                ) VALUES (?, ?, ?, ?, ?, 'platform_admin', 'admin', 2, NULL, 1, ?, ?)
+                """,
+                (
+                    user_id,
+                    tenant_id,
+                    username,
+                    display_name,
+                    password_hash,
+                    now,
+                    now,
+                ),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO iam_audit_logs (audit_id, actor_user_id, tenant_id, action, target_id, detail_json, created_at)
+                VALUES (?, ?, ?, 'setup_initialize', ?, ?, ?)
+                """,
+                (
+                    f"iam_{uuid.uuid4().hex[:12]}",
+                    user_id,
+                    tenant_id,
+                    user_id,
+                    json.dumps(
+                        {"username": username, "tenant_name": tenant_name, "source": "setup_wizard"},
+                        ensure_ascii=False,
+                    ),
+                    now,
+                ),
+            )
+        u = self.get_user_by_id(user_id)
+        if u:
+            u.pop("password_hash", None)
+        return u
+
     def get_user_by_username(self, username: str) -> dict[str, Any] | None:
         with self._lock:
             r = self._conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()

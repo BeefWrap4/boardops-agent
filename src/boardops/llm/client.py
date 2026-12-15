@@ -281,8 +281,9 @@ def parse_fallback_chain(chain_spec: str) -> list[tuple[ProviderName, str]]:
 class LLMGateway:
     """统一模型网关：业务层只调用本类，透明调度本地私有模型（Ollama/vLLM）与云端主力（MiniMax / OpenAI 兼容 / Gemini）。"""
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(self, settings: Settings | None = None, *, store: Any | None = None) -> None:
         self.settings = settings or get_settings()
+        self._store = store
         # 懒加载客户端指针：真正发请求时才初始化连接，避免无网络/未填 Key 时启动即报错
         self._client_lock = threading.Lock()
         self._local_client: OpenAI | None = None
@@ -290,14 +291,84 @@ class LLMGateway:
         self._cloud_openai_client: OpenAI | None = None
         self._gemini_client: genai.Client | None = None
         self._gemini_beta_client: genai.Client | None = None
+        self._dynamic_clients: dict[tuple[str, str], Any] = {}
 
-    def _is_ollama_backend(self) -> bool:
+    def bind_store(self, store: Any) -> None:
+        """绑定持久化仓储以支持动态模型供应商热解析。"""
+        with self._client_lock:
+            self._store = store
+
+    def invalidate_dynamic_providers(self) -> None:
+        """供应商增删改后立即释放动态客户端缓存，实现零重启热重载。"""
+        with self._client_lock:
+            for client in self._dynamic_clients.values():
+                if client is not None and hasattr(client, "close"):
+                    try:
+                        client.close()
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Dynamic LLM client close skipped: %s", exc)
+            self._dynamic_clients.clear()
+
+    def _resolve_dynamic_provider(
+        self,
+        provider: str,
+        model: str | None = None,
+        *,
+        tenant_id: str = "default",
+    ) -> dict[str, Any] | None:
+        if self._store is None or not hasattr(self._store, "list_llm_providers"):
+            return None
+        from boardops.llm.provider_registry import ModelProviderRegistry
+
+        return ModelProviderRegistry(self._store, self.settings).resolve_runtime_provider(
+            provider,
+            model=model,
+            tenant_id=tenant_id,
+        )
+
+    def resolve_dynamic_default(
+        self, *, tenant_id: str = "default"
+    ) -> tuple[ProviderName, str] | None:
+        """查询租户当前启用的默认动态模型供应商与默认模型。"""
+        if self._store is None or not hasattr(self._store, "list_llm_providers"):
+            return None
+        from boardops.llm.provider_registry import ModelProviderRegistry
+
+        row = ModelProviderRegistry(self._store, self.settings).resolve_default_provider(
+            tenant_id=tenant_id
+        )
+        if not row:
+            return None
+        ptype = str(row.get("provider_type") or "")
+        dmodel = str(row.get("default_model") or "").strip()
+        if ptype in ("local", "gemini", "minimax", "openai_compat") and dmodel:
+            return ptype, dmodel  # type: ignore[return-value]
+        return None
+
+    def _is_ollama_backend(
+        self,
+        *,
+        model: str | None = None,
+        tenant_id: str = "default",
+    ) -> bool:
         """仅在本地推理地址指向 Ollama 时注入 `extra_body={'think': False}`，避免 vLLM/OpenAI 返回 HTTP 400。"""
+        dyn = self._resolve_dynamic_provider("local", model=model, tenant_id=tenant_id)
+        if dyn is not None:
+            base = str(dyn.get("base_url") or "").lower()
+            key = str(dyn.get("api_key") or "").lower()
+            return ("11434" in base) or ("ollama" in base) or ("ollama" in key)
         base = (self.settings.local_llm_base_url or "").lower()
         key = (self.settings.local_llm_api_key or "").lower()
         return ("11434" in base) or ("ollama" in base) or ("ollama" in key)
 
-    def _is_cloud_provider_configured(self, provider: str) -> bool:
+    def _is_cloud_provider_configured(self, provider: str, *, tenant_id: str = "default") -> bool:
+        dyn = self._resolve_dynamic_provider(provider, tenant_id=tenant_id)
+        if dyn is not None:
+            if provider == "gemini":
+                return bool(dyn.get("api_key"))
+            return bool(dyn.get("base_url")) and (
+                bool(dyn.get("api_key")) or not dyn.get("is_cloud")
+            )
         if provider == "gemini":
             return bool(self.settings.gemini_api_key.strip())
         if provider == "minimax":
@@ -314,29 +385,52 @@ class LLMGateway:
         requested_model: str | None,
         *,
         security_level: int = 0,
+        tenant_id: str = "default",
     ) -> tuple[ProviderName, str, bool]:
         """数据主权硬路由：L2 涉密内容且禁出云时，强制拦截云端模型并切换本地私有小模型（如 boardops-qwen3-8b:v2-dpo）。"""
-        eff_provider: ProviderName = requested_provider or self.settings.default_llm_provider
-        eff_model = (requested_model or "").strip() or self.settings.resolve_default_model(
-            eff_provider
-        )
+        if requested_provider is None:
+            dyn_def = self.resolve_dynamic_default(tenant_id=tenant_id)
+            if dyn_def is not None:
+                eff_provider, dyn_default_model = dyn_def
+                eff_model = (requested_model or "").strip() or dyn_default_model
+            else:
+                eff_provider = self.settings.default_llm_provider
+                eff_model = (requested_model or "").strip() or self.settings.resolve_default_model(
+                    eff_provider
+                )
+        else:
+            eff_provider = requested_provider
+            dyn_match = self._resolve_dynamic_provider(
+                eff_provider, model=requested_model, tenant_id=tenant_id
+            )
+            eff_model = (
+                (requested_model or "").strip()
+                or (str(dyn_match.get("default_model") or "").strip() if dyn_match else "")
+                or self.settings.resolve_default_model(eff_provider)
+            )
         if (
             security_level >= 2
             and is_cloud_provider(eff_provider)
             and not self.settings.allow_cloud_fallback_for_confidential
         ):
+            dyn_local = self._resolve_dynamic_provider("local", tenant_id=tenant_id)
+            local_model = (
+                str(dyn_local.get("default_model") or "").strip()
+                if dyn_local
+                else self.settings.local_llm_model
+            ) or self.settings.local_llm_model
             logger.info(
                 "数据主权路由：命中 L%d 涉密上下文，阻止发往云端 %s:%s，强制落本地私有模型 %s",
                 security_level,
                 eff_provider,
                 eff_model,
-                self.settings.local_llm_model,
+                local_model,
             )
-            return "local", self.settings.local_llm_model, True
+            return "local", local_model, True
         return eff_provider, eff_model, False
 
     def close(self) -> None:
-        """关闭已创建的本地/云端 HTTP 连接池。"""
+        """关闭已创建的本地/云端/动态 HTTP 连接池。"""
         with self._client_lock:
             for attr in (
                 "_local_client",
@@ -352,6 +446,13 @@ class LLMGateway:
                     except Exception as close_exc:  # noqa: BLE001
                         logger.debug("LLM client close skipped: %s", close_exc)
                 setattr(self, attr, None)
+            for client in self._dynamic_clients.values():
+                if client is not None and hasattr(client, "close"):
+                    try:
+                        client.close()
+                    except Exception as close_exc:  # noqa: BLE001
+                        logger.debug("Dynamic LLM client close skipped: %s", close_exc)
+            self._dynamic_clients.clear()
 
     def _get_local_client(self) -> OpenAI:
         """获取本地 OpenAI 兼容客户端（用于连接 Ollama 或 vLLM）。"""
@@ -399,7 +500,26 @@ class LLMGateway:
                     )
         return self._cloud_openai_client
 
-    def _get_openai_compat_client(self, provider: ProviderName) -> OpenAI:
+    def _get_openai_compat_client(
+        self,
+        provider: ProviderName,
+        *,
+        model: str | None = None,
+        tenant_id: str = "default",
+    ) -> OpenAI:
+        dyn = self._resolve_dynamic_provider(provider, model=model, tenant_id=tenant_id)
+        if dyn is not None and dyn.get("base_url"):
+            cache_key = (str(dyn["provider_id"]), str(dyn.get("updated_at") or ""))
+            with self._client_lock:
+                cached = self._dynamic_clients.get(cache_key)
+                if cached is None:
+                    cached = OpenAI(
+                        base_url=str(dyn["base_url"]),
+                        api_key=str(dyn.get("api_key") or "local-no-key"),
+                        max_retries=0,
+                    )
+                    self._dynamic_clients[cache_key] = cached
+                return cached
         if provider == "minimax":
             return self._get_minimax_client()
         if provider == "openai_compat":
@@ -410,7 +530,7 @@ class LLMGateway:
         """获取 Gemini v1 正式版客户端（用于 Interactions API 文本/多模态调用）。"""
         if not self.settings.gemini_api_key:
             raise ValueError(
-                "未配置 GEMINI_API_KEY。请在 .env 中填入 AI Studio Key，"
+                "未配置 GEMINI_API_KEY。请在页面「模型供应商」中配置 Gemini 密钥或 .env 中填入 AI Studio Key，"
                 "或切换 provider='local' 使用本地 Ollama/vLLM 私有化推理。"
             )
         if self._gemini_client is None:
@@ -422,6 +542,28 @@ class LLMGateway:
                         http_options={"timeout": timeout_ms},
                     )
         return self._gemini_client
+
+    def _get_effective_gemini_client(
+        self,
+        *,
+        model: str | None = None,
+        tenant_id: str = "default",
+    ) -> genai.Client:
+        """优先返回租户动态配置的 Gemini 客户端；未配置动态供应商时平滑回退至 _get_gemini_client()。"""
+        dyn = self._resolve_dynamic_provider("gemini", model=model, tenant_id=tenant_id)
+        if dyn is not None and dyn.get("api_key"):
+            cache_key = (str(dyn["provider_id"]), str(dyn.get("updated_at") or ""))
+            with self._client_lock:
+                cached = self._dynamic_clients.get(cache_key)
+                if cached is None:
+                    timeout_ms = max(5_000, int(self.settings.llm_timeout_sec * 1000))
+                    cached = genai.Client(
+                        api_key=str(dyn["api_key"]),
+                        http_options={"timeout": timeout_ms},
+                    )
+                    self._dynamic_clients[cache_key] = cached
+                return cached
+        return self._get_gemini_client()
 
     def _get_gemini_beta_client(self) -> genai.Client:
         """获取 Gemini v1beta 客户端（Decisions API 校准评分接口需要 v1beta）。"""
@@ -445,6 +587,7 @@ class LLMGateway:
         fallback_chain: list[tuple[ProviderName, str]] | None = None,
         model_allowed_fn: Callable[[str], bool] | None = None,
         security_level: int = 0,
+        tenant_id: str = "default",
     ) -> list[tuple[ProviderName, str]]:
         """构建无环去重的有序容灾候选列表（强制遵守数据主权防出云红线与租户模型白名单）。"""
         candidates: list[tuple[ProviderName, str]] = [(primary_provider, primary_model)]
@@ -475,7 +618,7 @@ class LLMGateway:
             if model_allowed_fn is not None and not model_allowed_fn(cand[1]):
                 continue
             if is_cloud_provider(cand[0]):
-                if not self._is_cloud_provider_configured(cand[0]):
+                if not self._is_cloud_provider_configured(cand[0], tenant_id=tenant_id):
                     continue
                 if forbid_cloud:
                     logger.info(
@@ -500,6 +643,7 @@ class LLMGateway:
         cached_content: str | None,
         json_mode: bool,
         disable_thinking: bool,
+        tenant_id: str = "default",
     ) -> LLMResponse:
         t0 = time.perf_counter()
         if active_provider in ("local", "minimax", "openai_compat"):
@@ -532,14 +676,14 @@ class LLMGateway:
             if active_provider == "local" and disable_thinking:
                 if "qwen3" in active_model.lower():
                     msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
-                if self._is_ollama_backend():
+                if self._is_ollama_backend(model=active_model, tenant_id=tenant_id):
                     req_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
             _apply_minimax_m4_kwargs(
                 active_provider, active_model, req_kwargs, disable_thinking=disable_thinking
             )
-            resp = self._get_openai_compat_client(active_provider).chat.completions.create(
-                **req_kwargs
-            )
+            resp = self._get_openai_compat_client(
+                active_provider, model=active_model, tenant_id=tenant_id
+            ).chat.completions.create(**req_kwargs)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
             prompt_toks = getattr(usage, "prompt_tokens", 0) or 0
@@ -592,7 +736,7 @@ class LLMGateway:
         if cached_content:
             kwargs["cached_content"] = cached_content
 
-        gemini_client = self._get_gemini_client()
+        gemini_client = self._get_effective_gemini_client(model=active_model, tenant_id=tenant_id)
         interaction = None
         last_exc: Exception | None = None
         for attempt in range(3):
@@ -659,13 +803,14 @@ class LLMGateway:
         json_mode: bool = False,
         disable_thinking: bool = False,
         security_level: int = 0,
+        tenant_id: str = "default",
     ) -> LLMResponse:
         """执行文本生成：强制数据主权路由与无环迭代多跳容灾（支持本地私有化 / MiniMax / OpenAI 兼容 / Gemini）。"""
         active_provider, active_model, _ = self.route_for_security_level(
-            provider, model, security_level=security_level
+            provider, model, security_level=security_level, tenant_id=tenant_id
         )
         candidates = self._build_failover_candidates(
-            active_provider, active_model, security_level=security_level
+            active_provider, active_model, security_level=security_level, tenant_id=tenant_id
         )
         last_exc: Exception | None = None
         for idx, (cand_p, cand_m) in enumerate(candidates):
@@ -680,6 +825,7 @@ class LLMGateway:
                     cached_content=cached_content if cand_p == "gemini" else None,
                     json_mode=json_mode,
                     disable_thinking=disable_thinking,
+                    tenant_id=tenant_id,
                 )
                 if idx > 0:
                     res.fallback_used = True
@@ -713,13 +859,14 @@ class LLMGateway:
         max_tokens: int = 1536,
         disable_thinking: bool = True,
         security_level: int = 0,
+        tenant_id: str = "default",
     ) -> Iterator[str]:
         """真流式 Token 生成器（强制数据主权路由 + 故障自动容灾，支持本地/MiniMax/OpenAI兼容/Gemini）。"""
         primary_provider, primary_model, _ = self.route_for_security_level(
-            provider, model, security_level=security_level
+            provider, model, security_level=security_level, tenant_id=tenant_id
         )
         candidates = self._build_failover_candidates(
-            primary_provider, primary_model, security_level=security_level
+            primary_provider, primary_model, security_level=security_level, tenant_id=tenant_id
         )
         last_exc: Exception | None = None
         for idx, (active_provider, active_model) in enumerate(candidates):
@@ -761,7 +908,7 @@ class LLMGateway:
                     if (
                         active_provider == "local"
                         and disable_thinking
-                        and self._is_ollama_backend()
+                        and self._is_ollama_backend(model=active_model, tenant_id=tenant_id)
                     ):
                         stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
                     _apply_minimax_m4_kwargs(
@@ -771,7 +918,7 @@ class LLMGateway:
                         disable_thinking=disable_thinking,
                     )
                     stream = self._get_openai_compat_client(
-                        active_provider
+                        active_provider, model=active_model, tenant_id=tenant_id
                     ).chat.completions.create(**stream_kwargs)
                     think_filter = _ThinkTagStreamFilter()
                     try:
@@ -814,7 +961,7 @@ class LLMGateway:
                     safe_sys, _ = redact_sensitive_info(system_instruction)
                     kwargs["system_instruction"] = safe_sys
 
-                gemini_stream = self._get_gemini_client().interactions.create(**kwargs)
+                gemini_stream = self._get_effective_gemini_client(model=active_model, tenant_id=tenant_id).interactions.create(**kwargs)
                 try:
                     for event in gemini_stream:
                         ev_type = getattr(event, "event_type", "")
@@ -859,13 +1006,14 @@ class LLMGateway:
         max_tokens: int = 1536,
         disable_thinking: bool = True,
         security_level: int = 0,
+        tenant_id: str = "default",
     ) -> Iterator[dict[str, Any]]:
         """KV-Cache 友好型多轮消息流式生成（强制数据主权路由、全结构出云脱敏与多跳容灾）。"""
         primary_provider, primary_model, _ = self.route_for_security_level(
-            provider, model, security_level=security_level
+            provider, model, security_level=security_level, tenant_id=tenant_id
         )
         candidates = self._build_failover_candidates(
-            primary_provider, primary_model, security_level=security_level
+            primary_provider, primary_model, security_level=security_level, tenant_id=tenant_id
         )
         last_exc: Exception | None = None
         for idx, (active_provider, active_model) in enumerate(candidates):
@@ -900,7 +1048,7 @@ class LLMGateway:
                     if (
                         active_provider == "local"
                         and disable_thinking
-                        and self._is_ollama_backend()
+                        and self._is_ollama_backend(model=active_model, tenant_id=tenant_id)
                     ):
                         stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
                     _apply_minimax_m4_kwargs(
@@ -910,7 +1058,7 @@ class LLMGateway:
                         disable_thinking=disable_thinking,
                     )
                     stream = self._get_openai_compat_client(
-                        active_provider
+                        active_provider, model=active_model, tenant_id=tenant_id
                     ).chat.completions.create(**stream_kwargs)
                     think_filter = _ThinkTagStreamFilter()
                     in_toks = 0
@@ -993,7 +1141,9 @@ class LLMGateway:
                 in_toks = 0
                 out_toks = 0
                 cached_toks = 0
-                gemini_stream = self._get_gemini_client().interactions.create(**g_kwargs)
+                gemini_stream = self._get_effective_gemini_client(
+                    model=active_model, tenant_id=tenant_id
+                ).interactions.create(**g_kwargs)
                 try:
                     for event in gemini_stream:
                         ev_type = getattr(event, "event_type", "")
@@ -1062,6 +1212,7 @@ class LLMGateway:
         cancel_check: Callable[[], bool] | None = None,
         model_allowed_fn: Callable[[str], bool] | None = None,
         security_level: int = 0,
+        tenant_id: str = "default",
     ) -> Iterator[dict[str, Any]]:
         """v4.0 通用微内核统一多后端 Function Calling + LLM 自动 Fallback 路由 + 级联取消生成器。
 
@@ -1073,7 +1224,7 @@ class LLMGateway:
         - {"type": "usage", "provider": str, "model": str, "input_tokens": int, "output_tokens": int, "cached_tokens": int}
         """
         primary_provider, primary_model, _ = self.route_for_security_level(
-            provider, model, security_level=security_level
+            provider, model, security_level=security_level, tenant_id=tenant_id
         )
         candidates = self._build_failover_candidates(
             primary_provider,
@@ -1081,6 +1232,7 @@ class LLMGateway:
             fallback_chain=fallback_chain,
             model_allowed_fn=model_allowed_fn,
             security_level=security_level,
+            tenant_id=tenant_id,
         )
 
         # 按函数名字母序稳定排序工具清单，最大化 vLLM / Ollama / MiniMax / Gemini Prefix KV Cache 命中率
@@ -1103,6 +1255,7 @@ class LLMGateway:
                         disable_thinking=disable_thinking,
                         cancel_check=cancel_check,
                         provider=cand_provider,
+                        tenant_id=tenant_id,
                     )
                 else:
                     gen = self._stream_agent_turn_gemini(
@@ -1113,6 +1266,7 @@ class LLMGateway:
                         max_tokens=max_tokens,
                         disable_thinking=disable_thinking,
                         cancel_check=cancel_check,
+                        tenant_id=tenant_id,
                     )
                 for ev in gen:
                     if ev.get("type") in ("token", "tool_call"):
@@ -1155,6 +1309,7 @@ class LLMGateway:
         disable_thinking: bool,
         cancel_check: Callable[[], bool] | None,
         provider: ProviderName = "local",
+        tenant_id: str = "default",
     ) -> Iterator[dict[str, Any]]:
         prepared: list[dict[str, Any]] = [
             _redact_message_for_cloud(m) if is_cloud_provider(provider) else dict(m)
@@ -1187,13 +1342,19 @@ class LLMGateway:
         if eff_tools:
             stream_kwargs["tools"] = eff_tools
             stream_kwargs["tool_choice"] = "auto"
-        if provider == "local" and disable_thinking and self._is_ollama_backend():
+        if (
+            provider == "local"
+            and disable_thinking
+            and self._is_ollama_backend(model=active_model, tenant_id=tenant_id)
+        ):
             stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
         _apply_minimax_m4_kwargs(
             provider, active_model, stream_kwargs, disable_thinking=disable_thinking
         )
 
-        stream = self._get_openai_compat_client(provider).chat.completions.create(**stream_kwargs)
+        stream = self._get_openai_compat_client(
+            provider, model=active_model, tenant_id=tenant_id
+        ).chat.completions.create(**stream_kwargs)
         think_filter = _ThinkTagStreamFilter()
         in_toks = 0
         out_toks = 0
@@ -1315,6 +1476,7 @@ class LLMGateway:
         max_tokens: int,
         disable_thinking: bool,
         cancel_check: Callable[[], bool] | None,
+        tenant_id: str = "default",
     ) -> Iterator[dict[str, Any]]:
         sys_parts = [
             redact_sensitive_info(str(m.get("content", "")))[0]
@@ -1430,7 +1592,7 @@ class LLMGateway:
                 "call": ToolCallChunk(call_id=cid, name=name, arguments=parsed_args),
             }
 
-        gemini_stream = self._get_gemini_client().interactions.create(**kwargs)
+        gemini_stream = self._get_effective_gemini_client(model=active_model, tenant_id=tenant_id).interactions.create(**kwargs)
         try:
             for event in gemini_stream:
                 if cancel_check and cancel_check():
@@ -1591,13 +1753,65 @@ class LLMGateway:
         return scores
 
 
-def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
-    """动态枚举可选模型目录（本地 Ollama 在线检测 + 云端 Gemini 配置清单），供对话台 Model Picker 使用。"""
+def list_available_models(
+    settings: Settings | None = None,
+    *,
+    store: Any | None = None,
+    tenant_id: str = "default",
+) -> dict[str, Any]:
+    """动态枚举可选模型目录（租户数据库动态供应商优先 + 本地 Ollama 探测 + .env 兜底），供工作台 Model Picker 使用。"""
     import httpx
 
     from boardops.harness.context import get_model_context_window
 
     cfg = settings or get_settings()
+    dynamic_models: list[dict[str, Any]] = []
+    dynamic_default: tuple[str, str] | None = None
+    seen_pairs: set[tuple[str, str]] = set()
+
+    if store is not None and hasattr(store, "list_llm_providers"):
+        try:
+            dyn_rows = store.list_llm_providers(
+                tenant_id=tenant_id,
+                enabled_only=True,
+                include_secret=False,
+            )
+            for row in dyn_rows:
+                ptype = str(row.get("provider_type") or "openai_compat")
+                pname = str(row.get("name") or ptype)
+                is_def = bool(row.get("is_default"))
+                dmodel = str(row.get("default_model") or "").strip()
+                row_models = [str(m).strip() for m in (row.get("models") or []) if str(m).strip()]
+                if dmodel and dmodel not in row_models:
+                    row_models.insert(0, dmodel)
+                if is_def and dmodel and dynamic_default is None:
+                    dynamic_default = (ptype, dmodel)
+                for mid in row_models:
+                    pair = (ptype, mid)
+                    if pair in seen_pairs:
+                        continue
+                    seen_pairs.add(pair)
+                    badge = (
+                        f"{pname} · 默认"
+                        if (is_def and mid == dmodel)
+                        else f"{pname} · 动态接入"
+                    )
+                    dynamic_models.append(
+                        {
+                            "provider": ptype,
+                            "provider_id": row.get("provider_id"),
+                            "provider_name": pname,
+                            "source": "dynamic",
+                            "id": mid,
+                            "label": f"{mid} ({pname})",
+                            "size_gb": None,
+                            "badge": badge,
+                            "context_window_tokens": get_model_context_window(mid, ptype),
+                            "available": True,
+                        }
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Dynamic model provider enumeration skipped: %s", exc)
     local_models: list[dict[str, Any]] = []
     ollama_reachable = False
 
@@ -1727,20 +1941,30 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
         ]
     )
 
-    default_provider = (
-        "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
-    )
-    default_model = (
-        local_models[0]["id"]
-        if default_provider == "local"
-        else cfg.resolve_default_model(default_provider)
-    )
+    if dynamic_default is not None:
+        default_provider, default_model = dynamic_default
+    else:
+        default_provider = (
+            "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
+        )
+        default_model = (
+            local_models[0]["id"]
+            if default_provider == "local"
+            else cfg.resolve_default_model(default_provider)
+        )
+
+    merged_static = [
+        m
+        for m in [*local_models, *cloud_models]
+        if (str(m.get("provider") or ""), str(m.get("id") or "")) not in seen_pairs
+    ]
     return {
         "default_provider": default_provider,
         "default_model": default_model,
         "ollama_reachable": ollama_reachable,
         "minimax_configured": bool(cfg.minimax_api_key.strip()),
         "gemini_configured": bool(cfg.gemini_api_key),
+        "dynamic_provider_count": len({m.get("provider_id") for m in dynamic_models}),
         "demo_mode": cfg.demo_mode,
-        "models": [*local_models, *cloud_models],
+        "models": [*dynamic_models, *merged_static],
     }

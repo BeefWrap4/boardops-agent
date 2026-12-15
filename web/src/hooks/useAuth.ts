@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, boardopsApi } from '../api/client';
-import type { AuthPayload } from '../types/api';
+import type { AuthPayload, SetupInitializePayload, SetupStatusPayload } from '../types/api';
 
 export interface UseAuthState {
   auth: AuthPayload | null;
+  setupStatus: SetupStatusPayload | null;
+  needsSetup: boolean;
   loading: boolean;
   error: string | null;
   refreshAuth: () => Promise<AuthPayload | null>;
+  completeSetup: (payload: SetupInitializePayload) => Promise<AuthPayload>;
   loginWithPassword: (username: string, password: string) => Promise<AuthPayload>;
   switchDemoAccount: (username: string) => Promise<AuthPayload>;
   logout: () => Promise<void>;
@@ -14,6 +17,7 @@ export interface UseAuthState {
 
 export function useAuth(): UseAuthState {
   const [auth, setAuth] = useState<AuthPayload | null>(null);
+  const [setupStatus, setSetupStatus] = useState<SetupStatusPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,15 +25,22 @@ export function useAuth(): UseAuthState {
     setLoading(true);
     setError(null);
     try {
-      const payload = await boardopsApi.getMe();
-      setAuth(payload);
-      return payload;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      const [statusRes, meRes] = await Promise.allSettled([
+        boardopsApi.getSetupStatus(),
+        boardopsApi.getMe(),
+      ]);
+      if (statusRes.status === 'fulfilled') {
+        setSetupStatus(statusRes.value);
+      }
+      if (meRes.status === 'fulfilled') {
+        setAuth(meRes.value);
+        return meRes.value;
+      }
+      if (meRes.reason instanceof ApiError && meRes.reason.status === 401) {
         setAuth(null);
         return null;
       }
-      setError(err instanceof Error ? err.message : '认证状态加载失败');
+      setError(meRes.reason instanceof Error ? meRes.reason.message : '认证状态加载失败');
       return null;
     } finally {
       setLoading(false);
@@ -39,6 +50,34 @@ export function useAuth(): UseAuthState {
   useEffect(() => {
     void refreshAuth();
   }, [refreshAuth]);
+
+  const completeSetup = useCallback(async (payload: SetupInitializePayload) => {
+    const res = await boardopsApi.initializeSetup(payload);
+    setAuth(res);
+    setSetupStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            needs_setup: false,
+            initialized: true,
+            has_configured_provider: prev.has_configured_provider || Boolean(res.provider),
+          }
+        : {
+            needs_setup: false,
+            initialized: true,
+            auth_mode: res.auth_mode,
+            demo_mode: false,
+            has_configured_provider: Boolean(res.provider),
+            default_tenant_id: res.principal.tenant_id,
+            provider_presets: [],
+          },
+    );
+    setError(null);
+    if (window.location.pathname === '/setup') {
+      window.history.replaceState({}, '', '/studio');
+    }
+    return res;
+  }, []);
 
   const loginWithPassword = useCallback(async (username: string, password: string) => {
     const payload = await boardopsApi.login(username, password);
@@ -64,9 +103,12 @@ export function useAuth(): UseAuthState {
 
   return {
     auth,
+    setupStatus,
+    needsSetup: Boolean(setupStatus?.needs_setup),
     loading,
     error,
     refreshAuth,
+    completeSetup,
     loginWithPassword,
     switchDemoAccount,
     logout,

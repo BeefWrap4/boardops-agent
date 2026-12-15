@@ -228,3 +228,42 @@ class MultimodalPresetRequest(BaseModel):
     question: str | None = Field(default=None, max_length=4000)
     provider: ProviderName | None = None
     model: str | None = None
+
+
+class ModelProviderCreateRequest(BaseModel):
+    """动态模型供应商创建请求体（API Key 服务端 AES-256-GCM 加密存储）。"""
+
+    name: str = Field(min_length=1, max_length=128)
+    provider_type: ProviderName = "openai_compat"
+    base_url: str = Field(default="", max_length=1024)
+    api_key: str = Field(default="", max_length=1024)
+    models: list[str] = Field(default_factory=list, max_length=64)
+    default_model: str = Field(default="", max_length=128)
+    is_default: bool = False
+    is_cloud: bool | None = None
+    enabled: bool = True
+
+
+class ModelProviderUpdateRequest(BaseModel):
+    """动态模型供应商热更新请求体。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    provider_type: ProviderName | None = None
+    base_url: str | None = Field(default=None, max_length=1024)
+    api_key: str | None = Field(default=None, max_length=1024)
+    clear_api_key: bool = False
+    models: list[str] | None = Field(default=None, max_length=64)
+    default_model: str | None = Field(default=None, max_length=128)
+    is_default: bool | None = None
+    is_cloud: bool | None = None
+    enabled: bool | None = None
+
+
+class SetupInitializeRequest(BaseModel):
+    """零配置首启向导请求体（仅在数据库无任何用户时开放，完成后永久锁定 404）。"""
+
+    org_name: str = Field(default="BoardOps Engineering Org", min_length=1, max_length=128)
+    username: str = Field(default="admin", min_length=3, max_length=64)
+    display_name: str = Field(default="Platform Administrator", max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+    initial_provider: ModelProviderCreateRequest | None = None

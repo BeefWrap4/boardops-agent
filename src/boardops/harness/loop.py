@@ -602,7 +602,10 @@ class UniversalAgentLoop:
                 }
             if sub_max_sec >= 2 and hasattr(self.llm, "route_for_security_level"):
                 sub_provider, sub_model, _ = self.llm.route_for_security_level(
-                    sub_provider, sub_model, security_level=sub_max_sec
+                    sub_provider,
+                    sub_model,
+                    security_level=sub_max_sec,
+                    tenant_id=principal.tenant_id,
                 )
             step_text: list[str] = []
             calls: list[ToolCallChunk] = []
@@ -616,6 +619,7 @@ class UniversalAgentLoop:
                 disable_thinking=True,
                 cancel_check=_is_cancelled,
                 model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
+                tenant_id=principal.tenant_id,
             ):
                 if ev["type"] == "token":
                     step_text.append(ev["delta"])
@@ -1372,6 +1376,7 @@ class UniversalAgentLoop:
                         cancel_check=cancel_token.is_cancelled,
                         model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
                         security_level=max_context_security_level,
+                        tenant_id=principal.tenant_id,
                     ):
                         etype = ev.get("type")
                         if etype == "model_fallback":
@@ -2222,6 +2227,7 @@ class UniversalAgentLoop:
                         cancel_check=cancel_token.is_cancelled,
                         model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
                         security_level=max_context_security_level,
+                        tenant_id=principal.tenant_id,
                     ):
                         etype = ev.get("type")
                         if etype == "token":

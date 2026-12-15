@@ -8,7 +8,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 from boardops.api import main as _api
-from boardops.api.schemas import RuntimeMCPConnectRequest, UserPluginSettingsUpdateRequest
+from boardops.api.schemas import (
+    ModelProviderCreateRequest,
+    ModelProviderUpdateRequest,
+    RuntimeMCPConnectRequest,
+    UserPluginSettingsUpdateRequest,
+)
 from boardops.auth import (
     can_connect_external_mcp,
     can_manage_iam,
@@ -22,6 +27,7 @@ from boardops.harness.plugin_settings import (
     normalize_plugin_configs,
 )
 from boardops.llm.client import list_available_models
+from boardops.llm.provider_registry import PROVIDER_PRESETS, ModelProviderRegistry
 from boardops.ops.audit_sink import get_audit_sink
 from boardops.ops.net_guard import sanitize_url_for_log
 
@@ -120,9 +126,13 @@ def delete_runtime_mcp(server_id: str, request: Request) -> dict[str, Any]:
 
 @router.get("/models")
 def get_selectable_models(request: Request) -> dict[str, Any]:
-    """返回受鉴权且按租户 allowed_models 白名单过滤的可选模型目录，供对话台 Model Picker 使用。"""
+    """返回受鉴权且按租户 allowed_models 白名单过滤的可选模型目录（优先呈现租户动态模型供应商）。"""
     principal = _api._resolve_principal(request)
-    catalog = list_available_models(_api.get_settings())
+    catalog = list_available_models(
+        _api.get_settings(),
+        store=_api.get_trace_store(),
+        tenant_id=principal.tenant_id,
+    )
     qm = _api.get_quota_manager()
     filtered_models = [
         m
@@ -130,6 +140,158 @@ def get_selectable_models(request: Request) -> dict[str, Any]:
         if qm.is_model_allowed(principal, str(m.get("id") or m.get("model") or ""))
     ]
     return {**catalog, "models": filtered_models}
+
+
+def _require_provider_admin(request: Request):
+    principal = _api._resolve_principal(request)
+    if not can_manage_iam(principal):
+        raise HTTPException(
+            status_code=403,
+            detail=f"模型供应商热配置仅限 platform_admin 角色，当前角色为 '{principal.role}'。",
+        )
+    return principal
+
+
+@router.get("/settings/providers")
+def list_model_providers(request: Request) -> dict[str, Any]:
+    """列出当前租户已配置的动态模型供应商（不回传加密密文或明文 API Key）与常用供应商预设。"""
+    principal = _api._require_admin(request)
+    store = _api.get_trace_store()
+    settings = _api.get_settings()
+    reg = ModelProviderRegistry(store, settings)
+    providers = reg.list_providers(tenant_id=principal.tenant_id)
+    eff_provider, eff_model = _api._resolve_effective_provider_model(
+        None, None, tenant_id=principal.tenant_id
+    )
+    return {
+        "providers": providers,
+        "presets": PROVIDER_PRESETS,
+        "effective_default_provider": eff_provider,
+        "effective_default_model": eff_model,
+        "can_manage": can_manage_iam(principal),
+    }
+
+
+@router.post("/settings/providers")
+def create_model_provider(
+    req: ModelProviderCreateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """新增租户动态模型供应商（AES-256-GCM 信封加密存储 API Key 并立即热重载 LLMGateway）。"""
+    admin = _require_provider_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    reg = ModelProviderRegistry(store, _api.get_settings())
+    try:
+        created = reg.create_provider(
+            tenant_id=admin.tenant_id,
+            name=req.name,
+            provider_type=req.provider_type,
+            base_url=req.base_url,
+            api_key=req.api_key,
+            models=req.models,
+            default_model=req.default_model,
+            is_default=req.is_default,
+            is_cloud=req.is_cloud,
+            enabled=req.enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _api.get_llm_gateway().invalidate_dynamic_providers()
+    store.record_iam_audit(
+        actor_user_id=admin.user_id,
+        tenant_id=admin.tenant_id,
+        action="llm_provider_create",
+        target_id=str(created["provider_id"]),
+        detail={
+            "name": created["name"],
+            "provider_type": created["provider_type"],
+            "base_url": sanitize_url_for_log(str(created.get("base_url") or "")),
+            "default_model": created.get("default_model"),
+            "is_default": created.get("is_default"),
+        },
+    )
+    return created
+
+
+@router.patch("/settings/providers/{provider_id}")
+def update_model_provider(
+    provider_id: str,
+    req: ModelProviderUpdateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """热更新动态模型供应商配置（支持仅改默认模型/启停而保留已加密 API Key），立即生效无需重启。"""
+    admin = _require_provider_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    reg = ModelProviderRegistry(store, _api.get_settings())
+    try:
+        updated = reg.update_provider(
+            provider_id,
+            tenant_id=admin.tenant_id,
+            name=req.name,
+            provider_type=req.provider_type,
+            base_url=req.base_url,
+            api_key=req.api_key,
+            clear_api_key=req.clear_api_key,
+            models=req.models,
+            default_model=req.default_model,
+            is_default=req.is_default,
+            is_cloud=req.is_cloud,
+            enabled=req.enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Model provider '{provider_id}' not found.")
+    _api.get_llm_gateway().invalidate_dynamic_providers()
+    store.record_iam_audit(
+        actor_user_id=admin.user_id,
+        tenant_id=admin.tenant_id,
+        action="llm_provider_update",
+        target_id=provider_id,
+        detail={
+            "name": updated["name"],
+            "default_model": updated.get("default_model"),
+            "is_default": updated.get("is_default"),
+            "enabled": updated.get("enabled"),
+        },
+    )
+    return updated
+
+
+@router.delete("/settings/providers/{provider_id}")
+def delete_model_provider(provider_id: str, request: Request) -> dict[str, Any]:
+    """删除租户动态模型供应商并立即释放热连接池缓存。"""
+    admin = _require_provider_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    reg = ModelProviderRegistry(store, _api.get_settings())
+    deleted = reg.delete_provider(provider_id, tenant_id=admin.tenant_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Model provider '{provider_id}' not found.")
+    _api.get_llm_gateway().invalidate_dynamic_providers()
+    store.record_iam_audit(
+        actor_user_id=admin.user_id,
+        tenant_id=admin.tenant_id,
+        action="llm_provider_delete",
+        target_id=provider_id,
+        detail={},
+    )
+    return {"deleted": True, "provider_id": provider_id}
+
+
+@router.post("/settings/providers/{provider_id}/test")
+def test_model_provider(provider_id: str, request: Request) -> dict[str, Any]:
+    """对已保存的动态模型供应商执行真实 DNS 钉扎连通性探测与模型列表发现。"""
+    admin = _require_provider_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    reg = ModelProviderRegistry(store, _api.get_settings())
+    try:
+        return reg.test_provider_connection(provider_id, tenant_id=admin.tenant_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/plugins/settings")

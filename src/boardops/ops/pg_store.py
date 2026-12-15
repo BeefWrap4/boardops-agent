@@ -347,6 +347,29 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                 PRIMARY KEY (tenant_id, owner_user_id)
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS llm_providers (
+                provider_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                name TEXT NOT NULL,
+                provider_type TEXT NOT NULL DEFAULT 'openai_compat',
+                base_url TEXT NOT NULL DEFAULT '',
+                encrypted_api_key TEXT NOT NULL DEFAULT '',
+                api_key_masked TEXT NOT NULL DEFAULT '',
+                models_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                default_model TEXT NOT NULL DEFAULT '',
+                is_default BOOLEAN NOT NULL DEFAULT FALSE,
+                is_cloud BOOLEAN NOT NULL DEFAULT TRUE,
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                last_test_status TEXT NOT NULL DEFAULT '',
+                last_test_latency_ms DOUBLE PRECISION,
+                last_test_error TEXT NOT NULL DEFAULT '',
+                last_tested_at TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_llm_providers_tenant ON llm_providers(tenant_id, enabled, is_default)",
         ]
         self._can_set_role = True
         with self._pool.connection() as conn:
@@ -414,7 +437,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
         self._init_rls_policies()
 
     def _init_rls_policies(self) -> None:
-        """为全部 18 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
+        """为全部 19 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
         all_rls_tables = (
             "chat_sessions",
             "chat_messages",
@@ -434,6 +457,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             "outbox_events",
             "session_events",
             "user_plugin_settings",
+            "llm_providers",
         )
         rls_stmts = [
             """
@@ -530,6 +554,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             "iam_audit_logs",
             "action_idempotency_keys",
             "outbox_events",
+            "llm_providers",
         )
         for tbl in tenant_only_tables:
             rls_stmts.extend(

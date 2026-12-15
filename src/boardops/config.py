@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     jwt_secret: str = "boardops-v4-dev-jwt-secret-change-in-prod"
     jwt_expire_hours: int = 24
     secret_encryption_key: str = "boardops-v4-dev-envelope-key-32b"
+    instance_secrets_path: Path | None = None
+    auto_generate_instance_secrets: bool = True
     api_key_default_expire_days: int = 90
     allow_stdio_mcp: bool = False
     llm_fallback_chain: str = (
@@ -220,13 +222,14 @@ class Settings(BaseSettings):
             and len(self.bootstrap_admin_password.strip()) < 16
         ):
             raise RuntimeError("安全配置拦截：BOOTSTRAP_ADMIN_PASSWORD 必须至少 16 个字符。")
-        dev_defaults = {
-            "boardops-v3-dev-hmac-secret",
-            "boardops-v4-dev-jwt-secret-change-in-prod",
-            "boardops-v4-dev-envelope-key-32b",
-            "boardops-v3-hmac-prod-secret",
-        }
         from urllib.parse import urlparse
+
+        from boardops.ops.instance_secrets import (
+            DEV_PLACEHOLDER_SECRETS,
+            is_weak_or_placeholder_secret,
+        )
+
+        dev_defaults = DEV_PLACEHOLDER_SECRETS
 
         for url_name, url_val in (
             ("LOCAL_LLM_BASE_URL", self.local_llm_base_url),
@@ -275,8 +278,7 @@ class Settings(BaseSettings):
             ("SECRET_ENCRYPTION_KEY", self.secret_encryption_key),
             ("MCP_APPROVAL_SECRET", self.mcp_approval_secret),
         ):
-            clean = (val or "").strip()
-            if len(clean) < 32 or clean in dev_defaults:
+            if is_weak_or_placeholder_secret(val):
                 raise RuntimeError(
                     f"安全配置拦截：{name} 必须配置为至少 32 字符的随机高熵密钥，严禁使用仓库默认占位值（本地开发请设置 ALLOW_DEV_DEFAULTS=true）。"
                 )

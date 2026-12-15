@@ -2,7 +2,7 @@ export type RoleName = 'guest' | 'viewer' | 'engineer' | 'oncall_admin' | 'platf
 
 export type PermissionPreset = 'readonly_patrol' | 'guarded_standard' | 'lab_auto_review';
 
-export type ProviderName = 'local' | 'gemini' | 'openai' | 'minimax';
+export type ProviderName = 'local' | 'gemini' | 'openai_compat' | 'minimax';
 
 export interface Principal {
   user_id: string;
@@ -129,15 +129,174 @@ export interface ModelDescriptor {
   model?: string;
   label?: string;
   provider: ProviderName;
+  provider_id?: string;
+  provider_name?: string;
+  source?: 'dynamic' | 'static' | string;
+  badge?: string;
   available?: boolean;
   context_window?: number;
+  context_window_tokens?: number;
   supports_vision?: boolean;
 }
 
 export interface ModelsCatalogPayload {
   default_provider?: string;
   default_model?: string;
+  dynamic_provider_count?: number;
   models: ModelDescriptor[];
+}
+
+export interface ProviderPreset {
+  preset_id: string;
+  label: string;
+  provider_type: ProviderName;
+  base_url: string;
+  default_model: string;
+  models: string[];
+  is_cloud: boolean;
+  requires_api_key: boolean;
+}
+
+export interface SetupStatusPayload {
+  needs_setup: boolean;
+  initialized: boolean;
+  auth_mode: string;
+  demo_mode: boolean;
+  has_configured_provider: boolean;
+  default_tenant_id: string;
+  provider_presets: ProviderPreset[];
+}
+
+export interface ModelProviderWritePayload {
+  name: string;
+  provider_type: ProviderName;
+  base_url?: string;
+  api_key?: string;
+  models?: string[];
+  default_model?: string;
+  is_default?: boolean;
+  is_cloud?: boolean;
+  enabled?: boolean;
+}
+
+export interface SetupInitializePayload {
+  org_name: string;
+  username: string;
+  display_name: string;
+  password: string;
+  initial_provider?: ModelProviderWritePayload | null;
+}
+
+export interface ModelProviderRecord {
+  provider_id: string;
+  tenant_id: string;
+  name: string;
+  provider_type: ProviderName;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+  models: string[];
+  default_model: string;
+  is_default: boolean;
+  is_cloud: boolean;
+  enabled: boolean;
+  last_test_status: string;
+  last_test_latency_ms: number | null;
+  last_test_error: string;
+  last_tested_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelProvidersListPayload {
+  providers: ModelProviderRecord[];
+  presets: ProviderPreset[];
+  effective_default_provider: string;
+  effective_default_model: string;
+  can_manage: boolean;
+}
+
+export interface ModelProviderTestResult {
+  ok: boolean;
+  provider_id: string;
+  status_code: number;
+  latency_ms: number;
+  discovered_models: string[];
+  error: string;
+  provider: ModelProviderRecord | null;
+}
+
+export interface OpsTimeseriesBucket {
+  bucket_start: string;
+  label: string;
+  requests: number;
+  cache_hits: number;
+  verified_pass: number;
+  verified_fail: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  approvals_created: number;
+  approvals_pending: number;
+  tool_calls: number;
+  tool_errors: number;
+}
+
+export interface OpsModelBreakdown {
+  provider: string;
+  model: string;
+  requests: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface OpsEndpointBreakdown {
+  endpoint: string;
+  requests: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface OpsTimeseriesPayload {
+  window_hours: number;
+  bucket: 'hour' | 'day' | string;
+  generated_at: string;
+  summary: {
+    total_requests: number;
+    total_tokens: number;
+    cache_hits: number;
+    cache_hit_rate_pct: number;
+    avg_latency_ms: number;
+    p50_latency_ms: number;
+    p95_latency_ms: number;
+    verified_total: number;
+    verifier_pass_rate_pct: number;
+    tool_calls: number;
+    tool_errors: number;
+    pending_approvals: number;
+    approvals_by_status: Record<string, number>;
+    ingest_jobs_by_status: Record<string, number>;
+  };
+  series: OpsTimeseriesBucket[];
+  by_model: OpsModelBreakdown[];
+  by_endpoint: OpsEndpointBreakdown[];
+}
+
+export interface OpsOverviewPayload {
+  instance_id: string;
+  auth_mode: string;
+  demo_mode: boolean;
+  pg_enabled: boolean;
+  pg_rls_enabled: boolean;
+  redis_enabled: boolean;
+  redis_ok: boolean;
+  rag_backend: string;
+  rag_collection: string;
+  sandbox_backend: string;
+  dynamic_provider_count?: number;
+  stats: Record<string, unknown>;
 }
 
 export interface PluginToolDescriptor {

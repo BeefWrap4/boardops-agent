@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -15,13 +17,18 @@ from boardops.api.schemas import (
     IamUserCreateRequest,
     IamUserUpdateRequest,
     OidcExchangeRequest,
+    SetupInitializeRequest,
     TenantQuotaUpdateRequest,
 )
 from boardops.auth import ROLE_POLICIES, Principal, can_manage_iam, get_role_policy
+from boardops.auth.crypto import hash_password
+from boardops.llm.provider_registry import PROVIDER_PRESETS, ModelProviderRegistry
+from boardops.ops.audit_sink import get_audit_sink
 from boardops.ops.quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["auth-iam"])
+_SETUP_USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{3,64}$")
 
 
 def _auth_payload(principal: Principal, token: str | None = None) -> dict[str, Any]:
@@ -69,6 +76,176 @@ def _require_platform_admin(request: Request) -> Principal:
             detail=f"静态 IAM 治理仅限 platform_admin 角色，当前角色为 '{principal.role}'。",
         )
     return principal
+
+
+def _validate_setup_password(password: str) -> None:
+    if len(password) < 12:
+        raise HTTPException(status_code=400, detail="初始管理员密码长度不得少于 12 位。")
+    classes = sum(
+        [
+            any(c.islower() for c in password),
+            any(c.isupper() for c in password),
+            any(c.isdigit() for c in password),
+            any(not c.isalnum() for c in password),
+        ]
+    )
+    if classes < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="初始管理员密码需至少包含字母、数字或特殊字符中的两种组合。",
+        )
+
+
+@router.get("/setup/status")
+def setup_status(request: Request) -> dict[str, Any]:
+    """查询实例首启初始化状态（公开只读，严禁泄露用户数或任何敏感凭据）。"""
+    _api._enforce_demo_rate_limit(request)
+    settings = _api.get_settings()
+    # 触发 AuthService 幂等初始化（若设置了 BOOTSTRAP_ADMIN_PASSWORD / DEMO_MODE 则按配置建档）
+    _api.get_auth_service()
+    store = _api.get_trace_store()
+    needs_setup = store.count_users() == 0
+    default_tenant = (settings.system_admin_tenant or "default").strip() or "default"
+    has_provider = bool(
+        store.list_llm_providers(tenant_id=default_tenant, enabled_only=True)
+        or settings.minimax_api_key.strip()
+        or settings.gemini_api_key.strip()
+        or (settings.cloud_llm_base_url.strip() and settings.cloud_llm_api_key.strip())
+    )
+    return {
+        "needs_setup": needs_setup,
+        "initialized": not needs_setup,
+        "auth_mode": settings.auth_mode,
+        "demo_mode": settings.demo_mode,
+        "has_configured_provider": has_provider,
+        "default_tenant_id": default_tenant,
+        "provider_presets": PROVIDER_PRESETS if needs_setup else [],
+    }
+
+
+@router.post("/setup/initialize")
+def setup_initialize(
+    req: SetupInitializeRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """零配置首启向导原子提交：仅当数据库零用户时创建首个 platform_admin（并可选挂载首个模型供应商），完成后永久返回 404。"""
+    _api._enforce_login_rate_limit(request, req.username, check_account=False)
+    settings = _api.get_settings()
+    auth_svc = _api.get_auth_service()
+    store = _api.get_trace_store()
+    if store.count_users() > 0:
+        raise HTTPException(
+            status_code=404,
+            detail="实例已完成初始化，首启引导入口已永久关闭。",
+        )
+    clean_username = req.username.strip()
+    if not _SETUP_USERNAME_RE.fullmatch(clean_username):
+        raise HTTPException(
+            status_code=400,
+            detail="用户名须为 3-64 位字母、数字或 . _ @ - 字符。",
+        )
+    _validate_setup_password(req.password)
+
+    # 先校验可选初始模型供应商参数合法性，避免建完管理员后供应商参数报错产生半初始化体验
+    tenant_id = (settings.system_admin_tenant or "default").strip() or "default"
+    if req.initial_provider is not None:
+        from boardops.llm.provider_registry import (
+            VALID_PROVIDER_TYPES,
+            _parse_allowed_private_hosts,
+            validate_provider_url_syntax,
+        )
+
+        ip = req.initial_provider
+        ptype = ip.provider_type.strip().lower()
+        if ptype not in VALID_PROVIDER_TYPES:
+            raise HTTPException(status_code=400, detail=f"不支持的模型供应商类型 '{ptype}'。")
+        eff_cloud = (ptype != "local") if ip.is_cloud is None else bool(ip.is_cloud)
+        if ptype == "local":
+            eff_cloud = False
+        ok_u, u_reason, _ = validate_provider_url_syntax(
+            ip.base_url,
+            provider_type=ptype,
+            is_cloud=eff_cloud,
+            allowed_private_hosts=_parse_allowed_private_hosts(settings),
+        )
+        if not ok_u:
+            raise HTTPException(status_code=400, detail=u_reason)
+        if not (ip.default_model.strip() or any(str(m).strip() for m in ip.models)):
+            raise HTTPException(status_code=400, detail="初始模型供应商至少需填写一个默认模型 ID。")
+
+    if not _api._LOGIN_PBKDF2_SEMAPHORE.acquire(timeout=5.0):
+        raise HTTPException(
+            status_code=503, detail="认证服务繁忙，请稍后重试。", headers={"Retry-After": "2"}
+        )
+    try:
+        pw_hash = hash_password(req.password)
+    finally:
+        _api._LOGIN_PBKDF2_SEMAPHORE.release()
+
+    uid = f"u_admin_{uuid.uuid4().hex[:8]}"
+    created_user = store.create_initial_admin_atomic(
+        user_id=uid,
+        tenant_id=tenant_id,
+        tenant_name=req.org_name.strip() or "BoardOps Engineering Org",
+        username=clean_username,
+        display_name=req.display_name.strip() or "Platform Administrator",
+        password_hash=pw_hash,
+        quota_rpm=settings.distributed_rate_limit_per_min,
+        quota_daily_tokens=settings.default_tenant_daily_tokens,
+    )
+    if created_user is None:
+        raise HTTPException(
+            status_code=404,
+            detail="实例已完成初始化，首启引导入口已永久关闭。",
+        )
+
+    created_provider: dict[str, Any] | None = None
+    if req.initial_provider is not None:
+        ip = req.initial_provider
+        reg = ModelProviderRegistry(store, settings)
+        created_provider = reg.create_provider(
+            tenant_id=tenant_id,
+            name=ip.name,
+            provider_type=ip.provider_type,
+            base_url=ip.base_url,
+            api_key=ip.api_key,
+            models=ip.models,
+            default_model=ip.default_model,
+            is_default=True,
+            is_cloud=ip.is_cloud,
+            enabled=True,
+        )
+        _api.get_llm_gateway().invalidate_dynamic_providers()
+
+    principal = Principal(
+        user_id=created_user["user_id"],
+        tenant_id=created_user["tenant_id"],
+        username=created_user["username"],
+        display_name=created_user["display_name"],
+        role="platform_admin",
+        dept=created_user.get("dept") or "admin",
+        security_clearance=int(created_user.get("security_clearance", 2)),
+        auth_method="jwt",
+        scopes=["*"],
+        quota_daily_tokens=created_user.get("quota_daily_tokens"),
+    )
+    token = auth_svc.issue_jwt(principal)
+    _api._set_auth_cookie(request, response, token)
+    get_audit_sink().emit(
+        "setup_initialized",
+        {
+            "tenant_id": tenant_id,
+            "actor": principal.username,
+            "org_name": req.org_name.strip(),
+            "provider_configured": created_provider is not None,
+        },
+    )
+    return {
+        **_auth_payload(principal, token),
+        "initialized": True,
+        "provider": created_provider,
+    }
 
 
 @router.post("/auth/login")

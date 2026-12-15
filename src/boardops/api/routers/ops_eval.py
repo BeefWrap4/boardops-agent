@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
@@ -106,6 +106,11 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
         ),
         "sandbox_backend": _api._get_sandbox_executor().backend_name,
         "oidc_configured": _api.get_auth_service().oidc_provider.configured,
+        "dynamic_provider_count": len(
+            store.list_llm_providers(tenant_id=principal.tenant_id, enabled_only=True)
+        )
+        if hasattr(store, "list_llm_providers")
+        else 0,
         "runtime_mcp_servers": store.list_runtime_mcp_servers(
             tenant_id=principal.tenant_id,
             user_id=principal.user_id,
@@ -118,6 +123,23 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
             "prometheus": settings.observability_prometheus_url,
         },
     }
+
+
+@router.get("/ops/metrics/timeseries")
+def get_ops_metrics_timeseries(
+    request: Request,
+    window_hours: int = 24,
+    bucket: Literal["hour", "day"] = "hour",
+) -> dict[str, Any]:
+    """实时运营态时序观测接口：基于真实 traces / session_events / tool_checkpoints / ingest_jobs 聚合（严禁混入静态离线评测数据）。"""
+    principal = _api._require_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    eff_hours = max(1, min(int(window_hours), 24 * 90))
+    return _api.get_trace_store().get_ops_timeseries(
+        tenant_id=principal.tenant_id,
+        window_hours=eff_hours,
+        bucket=bucket,
+    )
 
 
 @router.get("/ops/tool-checkpoints")
@@ -163,8 +185,9 @@ def serve_admin_ui() -> FileResponse:
 
 
 @router.get("/studio", include_in_schema=False)
+@router.get("/setup", include_in_schema=False)
 def serve_studio_ui() -> FileResponse:
-    """挂载 React + TypeScript 工程工作台（BoardOps Studio：强类型 SSE/HITL、轨迹回放与 Dify 联调，零内联严格 CSP）。"""
+    """挂载 React + TypeScript 工程工作台与零配置首启向导（零内联严格 CSP）。"""
     if not _api.UI_STUDIO_PATH.exists():
         raise HTTPException(
             status_code=404,

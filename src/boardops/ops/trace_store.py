@@ -311,6 +311,28 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, owner_user_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS llm_providers (
+                    provider_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    name TEXT NOT NULL,
+                    provider_type TEXT NOT NULL DEFAULT 'openai_compat',
+                    base_url TEXT NOT NULL DEFAULT '',
+                    encrypted_api_key TEXT NOT NULL DEFAULT '',
+                    api_key_masked TEXT NOT NULL DEFAULT '',
+                    models_json TEXT NOT NULL DEFAULT '[]',
+                    default_model TEXT NOT NULL DEFAULT '',
+                    is_default INTEGER NOT NULL DEFAULT 0,
+                    is_cloud INTEGER NOT NULL DEFAULT 1,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_test_status TEXT NOT NULL DEFAULT '',
+                    last_test_latency_ms REAL,
+                    last_test_error TEXT NOT NULL DEFAULT '',
+                    last_tested_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_llm_providers_tenant ON llm_providers(tenant_id, enabled, is_default);
                 """
             )
             # 兼容既有 SQLite 文件：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列

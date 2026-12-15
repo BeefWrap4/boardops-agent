@@ -191,6 +191,84 @@ class PgIamRepoMixin:
             d["password_hash"] = r["password_hash"]
         return d
 
+    def count_users(self) -> int:
+        with self._system_lookup_connection() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        return int(row["cnt"] or 0) if row else 0
+
+    def create_initial_admin_atomic(
+        self,
+        *,
+        user_id: str,
+        tenant_id: str,
+        tenant_name: str,
+        username: str,
+        display_name: str,
+        password_hash: str,
+        quota_rpm: int = 120,
+        quota_daily_tokens: int = 50_000_000,
+    ) -> dict[str, Any] | None:
+        """原子初始化首个平台管理员（PG 事务咨询锁彻底杜绝多副本竞态重复建档）。"""
+        now = datetime.now(UTC).isoformat()
+        with self._system_lookup_connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(74829105)")
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            if row and int(row["cnt"] or 0) > 0:
+                return None
+            conn.execute(
+                """
+                INSERT INTO tenants (tenant_id, name, quota_rpm, quota_daily_tokens, allowed_models_json, created_at)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s)
+                ON CONFLICT(tenant_id) DO UPDATE SET name = EXCLUDED.name
+                """,
+                (
+                    tenant_id,
+                    tenant_name.strip() or "BoardOps Engineering Org",
+                    int(quota_rpm),
+                    int(quota_daily_tokens),
+                    json.dumps(["*"], ensure_ascii=False),
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO users (
+                    user_id, tenant_id, username, display_name, password_hash,
+                    role, dept, security_clearance, quota_daily_tokens, is_active, created_at, last_login_at
+                ) VALUES (%s, %s, %s, %s, %s, 'platform_admin', 'admin', 2, NULL, TRUE, %s, %s)
+                """,
+                (
+                    user_id,
+                    tenant_id,
+                    username,
+                    display_name,
+                    password_hash,
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO iam_audit_logs (audit_id, actor_user_id, tenant_id, action, target_id, detail_json, created_at)
+                VALUES (%s, %s, %s, 'setup_initialize', %s, %s::jsonb, %s)
+                """,
+                (
+                    f"iam_{uuid.uuid4().hex[:12]}",
+                    user_id,
+                    tenant_id,
+                    user_id,
+                    json.dumps(
+                        {"username": username, "tenant_name": tenant_name, "source": "setup_wizard"},
+                        ensure_ascii=False,
+                    ),
+                    now,
+                ),
+            )
+        u = self.get_user_by_id(user_id)
+        if u:
+            u.pop("password_hash", None)
+        return u
+
     def get_user_by_username(self, username: str) -> dict[str, Any] | None:
         with self._system_lookup_connection() as conn:
             r = conn.execute("SELECT * FROM users WHERE username = %s", (username,)).fetchone()

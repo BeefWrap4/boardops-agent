@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from boardops.ops.metrics_rollup import build_ops_timeseries_rollup
 
 
 class SqliteHarnessRepoMixin:
@@ -441,6 +443,200 @@ class SqliteHarnessRepoMixin:
             self._conn.commit()
             return cur.rowcount > 0
 
+    # ==================== v7.0 动态模型供应商注册表（AES-256-GCM 凭据加密 + 热重载） ====================
+
+    @staticmethod
+    def _row_to_llm_provider(
+        r: sqlite3.Row, *, include_secret: bool = False
+    ) -> dict[str, Any]:
+        item: dict[str, Any] = {
+            "provider_id": r["provider_id"],
+            "tenant_id": r["tenant_id"],
+            "name": r["name"],
+            "provider_type": r["provider_type"],
+            "base_url": r["base_url"],
+            "has_api_key": bool(r["encrypted_api_key"]),
+            "api_key_masked": r["api_key_masked"],
+            "models": json.loads(r["models_json"] or "[]"),
+            "default_model": r["default_model"],
+            "is_default": bool(r["is_default"]),
+            "is_cloud": bool(r["is_cloud"]),
+            "enabled": bool(r["enabled"]),
+            "last_test_status": r["last_test_status"],
+            "last_test_latency_ms": float(r["last_test_latency_ms"])
+            if r["last_test_latency_ms"] is not None
+            else None,
+            "last_test_error": r["last_test_error"],
+            "last_tested_at": r["last_tested_at"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if include_secret:
+            item["encrypted_api_key"] = r["encrypted_api_key"]
+        return item
+
+    def upsert_llm_provider(
+        self,
+        *,
+        provider_id: str,
+        tenant_id: str = "default",
+        name: str,
+        provider_type: str = "openai_compat",
+        base_url: str = "",
+        encrypted_api_key: str = "",
+        api_key_masked: str = "",
+        clear_api_key: bool = False,
+        models: list[str] | None = None,
+        default_model: str = "",
+        is_default: bool = False,
+        is_cloud: bool = True,
+        enabled: bool = True,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        clean_models = [str(m).strip() for m in (models or []) if str(m).strip()]
+        eff_default_model = default_model.strip() or (clean_models[0] if clean_models else "")
+        if eff_default_model and eff_default_model not in clean_models:
+            clean_models.insert(0, eff_default_model)
+        with self._lock, self._conn:
+            if is_default:
+                self._conn.execute(
+                    "UPDATE llm_providers SET is_default = 0 WHERE tenant_id = ? AND provider_id != ?",
+                    (tenant_id, provider_id),
+                )
+            cur = self._conn.execute(
+                """
+                INSERT INTO llm_providers (
+                    provider_id, tenant_id, name, provider_type, base_url,
+                    encrypted_api_key, api_key_masked, models_json, default_model,
+                    is_default, is_cloud, enabled, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider_id) DO UPDATE SET
+                    name = excluded.name,
+                    provider_type = excluded.provider_type,
+                    base_url = excluded.base_url,
+                    encrypted_api_key = CASE
+                        WHEN ? = 1 THEN ''
+                        WHEN excluded.encrypted_api_key != '' THEN excluded.encrypted_api_key
+                        ELSE llm_providers.encrypted_api_key
+                    END,
+                    api_key_masked = CASE
+                        WHEN ? = 1 THEN ''
+                        WHEN excluded.encrypted_api_key != '' THEN excluded.api_key_masked
+                        ELSE llm_providers.api_key_masked
+                    END,
+                    models_json = excluded.models_json,
+                    default_model = excluded.default_model,
+                    is_default = excluded.is_default,
+                    is_cloud = excluded.is_cloud,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at
+                WHERE llm_providers.tenant_id = excluded.tenant_id
+                """,
+                (
+                    provider_id,
+                    tenant_id,
+                    name.strip(),
+                    provider_type,
+                    base_url.strip(),
+                    encrypted_api_key,
+                    api_key_masked,
+                    json.dumps(clean_models, ensure_ascii=False),
+                    eff_default_model,
+                    1 if is_default else 0,
+                    1 if is_cloud else 0,
+                    1 if enabled else 0,
+                    now,
+                    now,
+                    1 if clear_api_key else 0,
+                    1 if clear_api_key else 0,
+                ),
+            )
+            if cur.rowcount == 0:
+                raise PermissionError(
+                    f"LLM provider '{provider_id}' belongs to another tenant."
+                )
+        return self.get_llm_provider(provider_id, tenant_id=tenant_id) or {"provider_id": provider_id}
+
+    def get_llm_provider(
+        self,
+        provider_id: str,
+        *,
+        tenant_id: str | None = None,
+        include_secret: bool = False,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            if tenant_id is not None:
+                r = self._conn.execute(
+                    "SELECT * FROM llm_providers WHERE provider_id = ? AND tenant_id = ?",
+                    (provider_id, tenant_id),
+                ).fetchone()
+            else:
+                r = self._conn.execute(
+                    "SELECT * FROM llm_providers WHERE provider_id = ?",
+                    (provider_id,),
+                ).fetchone()
+        return self._row_to_llm_provider(r, include_secret=include_secret) if r else None
+
+    def list_llm_providers(
+        self,
+        *,
+        tenant_id: str = "default",
+        enabled_only: bool = False,
+        include_secret: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            if enabled_only:
+                rows = self._conn.execute(
+                    "SELECT * FROM llm_providers WHERE tenant_id = ? AND enabled = 1 ORDER BY is_default DESC, updated_at DESC",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM llm_providers WHERE tenant_id = ? ORDER BY is_default DESC, updated_at DESC",
+                    (tenant_id,),
+                ).fetchall()
+        return [self._row_to_llm_provider(r, include_secret=include_secret) for r in rows]
+
+    def delete_llm_provider(
+        self,
+        provider_id: str,
+        *,
+        tenant_id: str = "default",
+    ) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM llm_providers WHERE provider_id = ? AND tenant_id = ?",
+                (provider_id, tenant_id),
+            )
+            return cur.rowcount > 0
+
+    def update_llm_provider_health(
+        self,
+        provider_id: str,
+        *,
+        tenant_id: str = "default",
+        status: str,
+        latency_ms: float | None = None,
+        error: str = "",
+    ) -> dict[str, Any] | None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE llm_providers
+                SET last_test_status = ?,
+                    last_test_latency_ms = ?,
+                    last_test_error = ?,
+                    last_tested_at = ?,
+                    updated_at = ?
+                WHERE provider_id = ? AND tenant_id = ?
+                """,
+                (status[:32], latency_ms, error[:500], now, now, provider_id, tenant_id),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_llm_provider(provider_id, tenant_id=tenant_id)
+
     def save_message_feedback(
         self,
         *,
@@ -621,3 +817,112 @@ class SqliteHarnessRepoMixin:
             "runtime_mcp_count": int(mcp_cnt["cnt"] or 0) if mcp_cnt else 0,
             "feedback": self.get_feedback_summary(tenant_id=tenant_id),
         }
+
+    def get_ops_timeseries(
+        self,
+        *,
+        tenant_id: str | None = None,
+        window_hours: int = 24,
+        bucket: str = "hour",
+    ) -> dict[str, Any]:
+        """按小时/按天聚合真实运行时序指标（请求量、延迟 P50/P95、Token、工具错误与审批队列）。"""
+        eff_hours = max(1, min(int(window_hours), 24 * 90))
+        now_utc = datetime.now(UTC)
+        cutoff_iso = (now_utc - timedelta(hours=eff_hours + 24)).isoformat()
+        with self._lock:
+            if tenant_id is not None:
+                tr_rows = self._conn.execute(
+                    """
+                    SELECT created_at, endpoint, provider, model, cache_hit, verified, latency_ms, total_tokens
+                    FROM request_traces
+                    WHERE tenant_id = ? AND created_at >= ?
+                    ORDER BY created_at ASC
+                    LIMIT 20000
+                    """,
+                    (tenant_id, cutoff_iso),
+                ).fetchall()
+                ckpt_rows = self._conn.execute(
+                    """
+                    SELECT status, created_at FROM tool_approval_checkpoints
+                    WHERE tenant_id = ? AND (created_at >= ? OR status = 'pending')
+                    LIMIT 5000
+                    """,
+                    (tenant_id, cutoff_iso),
+                ).fetchall()
+                appr_rows = self._conn.execute(
+                    """
+                    SELECT status, created_at FROM approval_tickets
+                    WHERE tenant_id = ? AND (created_at >= ? OR status = 'pending')
+                    LIMIT 5000
+                    """,
+                    (tenant_id, cutoff_iso),
+                ).fetchall()
+                ev_rows = self._conn.execute(
+                    """
+                    SELECT event_type, payload_json, created_at FROM session_events
+                    WHERE tenant_id = ? AND created_at >= ?
+                    LIMIT 20000
+                    """,
+                    (tenant_id, cutoff_iso),
+                ).fetchall()
+                ing_rows = self._conn.execute(
+                    "SELECT status FROM ingest_jobs WHERE tenant_id = ?",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                tr_rows = self._conn.execute(
+                    """
+                    SELECT created_at, endpoint, provider, model, cache_hit, verified, latency_ms, total_tokens
+                    FROM request_traces
+                    WHERE created_at >= ?
+                    ORDER BY created_at ASC
+                    LIMIT 20000
+                    """,
+                    (cutoff_iso,),
+                ).fetchall()
+                ckpt_rows = self._conn.execute(
+                    """
+                    SELECT status, created_at FROM tool_approval_checkpoints
+                    WHERE created_at >= ? OR status = 'pending'
+                    LIMIT 5000
+                    """,
+                    (cutoff_iso,),
+                ).fetchall()
+                appr_rows = self._conn.execute(
+                    """
+                    SELECT status, created_at FROM approval_tickets
+                    WHERE created_at >= ? OR status = 'pending'
+                    LIMIT 5000
+                    """,
+                    (cutoff_iso,),
+                ).fetchall()
+                ev_rows = self._conn.execute(
+                    """
+                    SELECT event_type, payload_json, created_at FROM session_events
+                    WHERE created_at >= ?
+                    LIMIT 20000
+                    """,
+                    (cutoff_iso,),
+                ).fetchall()
+                ing_rows = self._conn.execute("SELECT status FROM ingest_jobs").fetchall()
+
+        traces = [dict(r) for r in tr_rows]
+        approvals = [dict(r) for r in ckpt_rows] + [dict(r) for r in appr_rows]
+        session_events = [
+            {
+                "event_type": r["event_type"],
+                "payload": json.loads(r["payload_json"] or "{}"),
+                "created_at": r["created_at"],
+            }
+            for r in ev_rows
+        ]
+        ingest_jobs = [dict(r) for r in ing_rows]
+        return build_ops_timeseries_rollup(
+            traces=traces,
+            approvals=approvals,
+            session_events=session_events,
+            ingest_jobs=ingest_jobs,
+            window_hours=eff_hours,
+            bucket=bucket,
+            now=now_utc,
+        )

@@ -4,10 +4,18 @@ import type {
   DifyKnowledgeBasesPayload,
   DifyRetrievalResponse,
   DifyWorkflowDslPayload,
+  ModelProviderRecord,
+  ModelProviderTestResult,
+  ModelProviderWritePayload,
+  ModelProvidersListPayload,
   ModelsCatalogPayload,
+  OpsOverviewPayload,
+  OpsTimeseriesPayload,
   PluginsCatalogPayload,
   SessionEventsPayload,
   SessionMessagesPayload,
+  SetupInitializePayload,
+  SetupStatusPayload,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -56,6 +64,17 @@ export async function apiRequest<T>(
 }
 
 export const boardopsApi = {
+  getSetupStatus: () => apiRequest<SetupStatusPayload>('/setup/status'),
+
+  initializeSetup: (payload: SetupInitializePayload) =>
+    apiRequest<AuthPayload & { initialized: boolean; provider?: ModelProviderRecord | null }>(
+      '/setup/initialize',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
   getMe: () => apiRequest<AuthPayload>('/auth/me'),
 
   login: (username: string, password: string) =>
@@ -137,6 +156,42 @@ export const boardopsApi = {
     ),
 
   getModels: () => apiRequest<ModelsCatalogPayload>('/models'),
+
+  listModelProviders: () => apiRequest<ModelProvidersListPayload>('/settings/providers'),
+
+  createModelProvider: (payload: ModelProviderWritePayload) =>
+    apiRequest<ModelProviderRecord>('/settings/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateModelProvider: (
+    providerId: string,
+    payload: Partial<ModelProviderWritePayload> & { clear_api_key?: boolean },
+  ) =>
+    apiRequest<ModelProviderRecord>(`/settings/providers/${encodeURIComponent(providerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteModelProvider: (providerId: string) =>
+    apiRequest<{ deleted: boolean; provider_id: string }>(
+      `/settings/providers/${encodeURIComponent(providerId)}`,
+      { method: 'DELETE' },
+    ),
+
+  testModelProvider: (providerId: string) =>
+    apiRequest<ModelProviderTestResult>(
+      `/settings/providers/${encodeURIComponent(providerId)}/test`,
+      { method: 'POST' },
+    ),
+
+  getOpsOverview: () => apiRequest<OpsOverviewPayload>('/ops/overview'),
+
+  getOpsTimeseries: (windowHours = 24, bucket: 'hour' | 'day' = 'hour') =>
+    apiRequest<OpsTimeseriesPayload>(
+      `/ops/metrics/timeseries?window_hours=${windowHours}&bucket=${bucket}`,
+    ),
 
   getPlugins: () => apiRequest<PluginsCatalogPayload>('/plugins'),
 
