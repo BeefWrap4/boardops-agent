@@ -5,7 +5,8 @@
   without embedding secrets in command lines.
 
 .EXAMPLE
-  .\scripts\start_local_services.ps1
+  .\scripts\start_local_services.ps1 -DevDefaults
+  .\scripts\start_local_services.ps1 -EnvFile .local_data\dual_node.env
   .\scripts\start_local_services.ps1 -Status
   .\scripts\start_local_services.ps1 -Stop
   .\scripts\start_local_services.ps1 -OllamaOnly
@@ -16,6 +17,8 @@ param(
     [switch]$Stop,
     [switch]$OllamaOnly,
     [switch]$ApiOnly,
+    [switch]$DevDefaults,
+    [string]$EnvFile = "",
     [string]$HostAddr = "0.0.0.0",
     [int]$Port = 8008,
     [string]$ModelsDir = ""
@@ -141,7 +144,27 @@ if ($wantApi) {
         if (-not (Test-Path -LiteralPath $uvicornExe)) {
             throw "Virtualenv uvicorn not found at $uvicornExe. Run 'uv sync --extra dev --extra agent --extra distributed' first."
         }
+        if ($EnvFile) {
+            if (-not (Test-Path -LiteralPath $EnvFile)) {
+                throw "EnvFile not found: $EnvFile"
+            }
+            foreach ($rawLine in (Get-Content -LiteralPath $EnvFile -Encoding UTF8)) {
+                $line = $rawLine.Trim()
+                if (-not $line -or $line.StartsWith("#")) { continue }
+                $eqIdx = $line.IndexOf("=")
+                if ($eqIdx -gt 0) {
+                    $k = $line.Substring(0, $eqIdx).Trim()
+                    $v = $line.Substring($eqIdx + 1).Trim().Trim("'").Trim('"')
+                    [Environment]::SetEnvironmentVariable($k, $v, "Process")
+                }
+            }
+        }
+        if ($DevDefaults) {
+            $env:ALLOW_DEV_DEFAULTS = "true"
+            $env:SEED_DEFAULT_USERS = "true"
+        }
         $env:PYTHONUNBUFFERED = "1"
+        $env:PYTHONUTF8 = "1"
         $aOut = Join-Path $LogDir "boardops_api.stdout.log"
         $aErr = Join-Path $LogDir "boardops_api.stderr.log"
         $pApi = Start-Process -FilePath $uvicornExe -ArgumentList @("boardops.api.main:app", "--host", $HostAddr, "--port", "$Port") -WorkingDirectory $RepoRoot -WindowStyle Hidden -RedirectStandardOutput $aOut -RedirectStandardError $aErr -PassThru
@@ -153,9 +176,15 @@ if ($wantApi) {
                 $ready = $true
                 break
             }
+            if ($pApi.HasExited) {
+                break
+            }
         }
         if ($ready) {
             Write-Host "[OK] BoardOps API started (PID=$($pApi.Id), http://127.0.0.1:$Port/)."
+        } elseif ($pApi.HasExited) {
+            Write-Warning "BoardOps API exited early (ExitCode=$($pApi.ExitCode)); tail of ${aErr}:"
+            if (Test-Path -LiteralPath $aErr) { Get-Content -LiteralPath $aErr -Tail 12 }
         } else {
             Write-Warning "BoardOps API process started (PID=$($pApi.Id)) but :$Port is not ready yet; check $aErr"
         }
