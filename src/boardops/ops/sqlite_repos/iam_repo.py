@@ -66,7 +66,9 @@ class SqliteIamRepoMixin:
                     name,
                     quota_rpm,
                     quota_daily_tokens,
-                    json.dumps(["*"] if allowed_models is None else allowed_models, ensure_ascii=False),
+                    json.dumps(
+                        ["*"] if allowed_models is None else allowed_models, ensure_ascii=False
+                    ),
                     now,
                 ),
             )
@@ -98,7 +100,9 @@ class SqliteIamRepoMixin:
                     name,
                     quota_rpm,
                     quota_daily_tokens,
-                    json.dumps(["*"] if allowed_models is None else allowed_models, ensure_ascii=False),
+                    json.dumps(
+                        ["*"] if allowed_models is None else allowed_models, ensure_ascii=False
+                    ),
                     now,
                 ),
             )
@@ -107,7 +111,9 @@ class SqliteIamRepoMixin:
 
     def get_tenant(self, tenant_id: str) -> dict[str, Any] | None:
         with self._lock:
-            r = self._conn.execute("SELECT * FROM tenants WHERE tenant_id = ?", (tenant_id,)).fetchone()
+            r = self._conn.execute(
+                "SELECT * FROM tenants WHERE tenant_id = ?", (tenant_id,)
+            ).fetchone()
         if not r:
             return None
         return {
@@ -169,7 +175,9 @@ class SqliteIamRepoMixin:
             "role": r["role"],
             "dept": r["dept"],
             "security_clearance": int(r["security_clearance"]),
-            "quota_daily_tokens": int(r["quota_daily_tokens"]) if r["quota_daily_tokens"] is not None else None,
+            "quota_daily_tokens": int(r["quota_daily_tokens"])
+            if r["quota_daily_tokens"] is not None
+            else None,
             "is_active": bool(r["is_active"]),
             "created_at": r["created_at"],
             "last_login_at": r["last_login_at"],
@@ -258,7 +266,9 @@ class SqliteIamRepoMixin:
     def touch_user_login(self, user_id: str) -> None:
         now = datetime.now(UTC).isoformat()
         with self._lock:
-            self._conn.execute("UPDATE users SET last_login_at = ? WHERE user_id = ?", (now, user_id))
+            self._conn.execute(
+                "UPDATE users SET last_login_at = ? WHERE user_id = ?", (now, user_id)
+            )
             self._conn.commit()
 
     def create_api_key(
@@ -310,7 +320,9 @@ class SqliteIamRepoMixin:
 
     def get_api_key_by_hash(self, key_hash: str) -> dict[str, Any] | None:
         with self._lock:
-            r = self._conn.execute("SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
+            r = self._conn.execute(
+                "SELECT * FROM api_keys WHERE key_hash = ?", (key_hash,)
+            ).fetchone()
         if not r:
             return None
         return {
@@ -326,7 +338,9 @@ class SqliteIamRepoMixin:
             "created_at": r["created_at"],
         }
 
-    def list_api_keys(self, *, tenant_id: str = "default", user_id: str | None = None) -> list[dict[str, Any]]:
+    def list_api_keys(
+        self, *, tenant_id: str = "default", user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if user_id is not None:
                 rows = self._conn.execute(
@@ -379,7 +393,9 @@ class SqliteIamRepoMixin:
     def touch_api_key_used(self, key_id: str) -> None:
         now = datetime.now(UTC).isoformat()
         with self._lock:
-            self._conn.execute("UPDATE api_keys SET last_used_at = ? WHERE key_id = ?", (now, key_id))
+            self._conn.execute(
+                "UPDATE api_keys SET last_used_at = ? WHERE key_id = ?", (now, key_id)
+            )
             self._conn.commit()
 
     def record_iam_audit(
@@ -399,12 +415,22 @@ class SqliteIamRepoMixin:
                 INSERT INTO iam_audit_logs (audit_id, actor_user_id, tenant_id, action, target_id, detail_json, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (aid, actor_user_id, tenant_id, action, target_id, json.dumps(detail or {}, ensure_ascii=False), now),
+                (
+                    aid,
+                    actor_user_id,
+                    tenant_id,
+                    action,
+                    target_id,
+                    json.dumps(detail or {}, ensure_ascii=False),
+                    now,
+                ),
             )
             self._conn.commit()
         return aid
 
-    def list_iam_audit_logs(self, *, tenant_id: str = "default", limit: int = 50) -> list[dict[str, Any]]:
+    def list_iam_audit_logs(
+        self, *, tenant_id: str = "default", limit: int = 50
+    ) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM iam_audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",

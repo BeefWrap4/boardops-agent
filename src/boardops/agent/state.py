@@ -19,7 +19,9 @@ class TraceStep(BaseModel):
 class StructuredDiagnosis(BaseModel):
     """LLM 综合推理后输出的结构化诊断报告（严格校验字段类型）。"""
 
-    root_device: str = Field(description="定位到的根因器件名，证据不足时填 UNKNOWN_INSUFFICIENT_EVIDENCE")
+    root_device: str = Field(
+        description="定位到的根因器件名，证据不足时填 UNKNOWN_INSUFFICIENT_EVIDENCE"
+    )
     root_category: str = Field(description="标准故障分类枚举值")
     confidence: Literal["HIGH", "MEDIUM", "LOW"] = "MEDIUM"
     escalate_to_human: bool = Field(
@@ -28,7 +30,9 @@ class StructuredDiagnosis(BaseModel):
     )
     root_cause_summary: str = Field(description="简洁清晰的中文根因结论")
     evidence_chain: list[str] = Field(default_factory=list, description="支撑根因的逐条因果证据链")
-    action_steps: list[str] = Field(default_factory=list, description="可执行的软件/硬件排查修复步骤")
+    action_steps: list[str] = Field(
+        default_factory=list, description="可执行的软件/硬件排查修复步骤"
+    )
     citations: list[str] = Field(
         default_factory=list,
         description="引用的芯片手册出处列表，严格格式如 '[ti_lmk04828_datasheet.pdf P.48]'",

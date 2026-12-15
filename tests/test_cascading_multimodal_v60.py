@@ -69,7 +69,9 @@ def _create_3tier_pdf(path: Path) -> None:
     doc = pymupdf.open()
     # Page 1: Tier 1 pure digital text
     p1 = doc.new_page()
-    p1.insert_text((72, 72), "1. Overview\nLMK04828 is an ultra-low noise clock jitter cleaner for 5G BBU.")
+    p1.insert_text(
+        (72, 72), "1. Overview\nLMK04828 is an ultra-low noise clock jitter cleaner for 5G BBU."
+    )
 
     # Page 2: Tier 2 structured register table
     p2 = doc.new_page()

@@ -136,7 +136,10 @@ class OpenAICompatVLMDescriber:
                         "role": "user",
                         "content": [
                             {"type": "text", "text": user_text},
-                            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:image/png;base64,{b64}"},
+                            },
                         ],
                     },
                 ],
@@ -209,8 +212,7 @@ def classify_pdf_page(page: pymupdf.Page, page_num: int) -> PageProbeResult:
 
     # Tier 3 判定：明确图题 + 较大位图或中高密度矢量框图/时序图（探针阶段严禁调用慢速 find_tables）
     is_visual_diagram = bool(
-        caption
-        and (max_img_ratio >= 0.08 or (stream_bytes >= 12_000 and not has_table_caption))
+        caption and (max_img_ratio >= 0.08 or (stream_bytes >= 12_000 and not has_table_caption))
     )
     if is_visual_diagram:
         bbox = primary_bbox or [
@@ -278,8 +280,7 @@ def _render_tier2_tables_markdown(page: pymupdf.Page) -> str:
         clean_rows: list[list[str]] = []
         for row in rows:
             cleaned = [
-                re.sub(r"\s+", " ", str(cell or "")).replace("|", "/").strip()
-                for cell in row
+                re.sub(r"\s+", " ", str(cell or "")).replace("|", "/").strip() for cell in row
             ]
             if any(cleaned):
                 clean_rows.append(cleaned)
@@ -312,7 +313,9 @@ def _crop_and_save_diagram(
     """按 bbox 裁剪（或整页渲染）有界像素上限的高清 PNG 并落盘，防超大 MediaBox OOM 与跨文档同名覆写。"""
     output_dir.mkdir(parents=True, exist_ok=True)
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", source_stem)[:50] or "diagram"
-    suffix_hash = hashlib.sha256(f"{unique_seed}:{source_stem}:{page_num}".encode("utf-8", errors="ignore")).hexdigest()[:8]
+    suffix_hash = hashlib.sha256(
+        f"{unique_seed}:{source_stem}:{page_num}".encode("utf-8", errors="ignore")
+    ).hexdigest()[:8]
     out_file = output_dir / f"{safe_stem}_{suffix_hash}_p{page_num}.png"
     pr = page.rect
     clip = None
@@ -402,7 +405,10 @@ class CascadingMultimodalParser:
                 page_md = raw_text
 
                 # Tier 2：仅对单文档前 max_tier2_geom_pages_per_doc 页关键寄存器表执行几何表格重建，防止超大 PDF 耗时爆炸
-                if probe.tier == "tier2_table_ocr" and stats.tier2_pages <= self.max_tier2_geom_pages_per_doc:
+                if (
+                    probe.tier == "tier2_table_ocr"
+                    and stats.tier2_pages <= self.max_tier2_geom_pages_per_doc
+                ):
                     tbl_md = clean_hardware_markdown(_render_tier2_tables_markdown(page))
                     if tbl_md:
                         page_md = f"{raw_text}\n\n{tbl_md}".strip() if raw_text else tbl_md
@@ -447,7 +453,9 @@ class CascadingMultimodalParser:
                 if probe.tier == "tier3_vlm_diagram":
                     img_ref = ""
                     png_bytes: bytes | None = None
-                    if (self.save_tier3_crops or self.vlm_describer is not None) and stats.crops_saved < self.max_vlm_pages_per_doc:
+                    if (
+                        self.save_tier3_crops or self.vlm_describer is not None
+                    ) and stats.crops_saved < self.max_vlm_pages_per_doc:
                         try:
                             png_bytes, img_ref = _crop_and_save_diagram(
                                 page,
@@ -460,7 +468,9 @@ class CascadingMultimodalParser:
                             )
                             stats.crops_saved += 1
                         except Exception as crop_exc:  # noqa: BLE001
-                            logger.debug("Tier3 crop failed for %s P.%d: %s", eff_source, page_num, crop_exc)
+                            logger.debug(
+                                "Tier3 crop failed for %s P.%d: %s", eff_source, page_num, crop_exc
+                            )
 
                     vlm_summary = ""
                     if (
@@ -484,15 +494,22 @@ class CascadingMultimodalParser:
                                 vlm_exc,
                             )
 
-                    diagram_body = vlm_summary or (
-                        f"Diagram Figure Anchor: {probe.diagram_caption or heading}\n"
-                        f"{page_md[:700]}"
-                    ).strip()
+                    diagram_body = (
+                        vlm_summary
+                        or (
+                            f"Diagram Figure Anchor: {probe.diagram_caption or heading}\n"
+                            f"{page_md[:700]}"
+                        ).strip()
+                    )
                     if diagram_body:
                         diag_regs = extract_hardware_entities(diagram_body, limit=16)
                         meta_hdr = (
                             f"[File: {eff_source} | Page: {page_num} | Tier: tier3_vlm_diagram"
-                            + (f" | Caption: {probe.diagram_caption}" if probe.diagram_caption else "")
+                            + (
+                                f" | Caption: {probe.diagram_caption}"
+                                if probe.diagram_caption
+                                else ""
+                            )
                             + "]"
                         )
                         diag_id = str(

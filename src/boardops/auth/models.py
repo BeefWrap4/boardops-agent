@@ -28,7 +28,9 @@ class Principal(BaseModel):
 
     def to_acl_context(self) -> ACLContext:
         """将可信 Principal 映射为数据面 Qdrant / Redis 5D Cache 使用的 ACLContext。"""
-        legacy_role = "oncall_admin" if self.role in {"platform_admin", "oncall_admin"} else "viewer"
+        legacy_role = (
+            "oncall_admin" if self.role in {"platform_admin", "oncall_admin"} else "viewer"
+        )
         return ACLContext(
             tenant_id=self.tenant_id,
             user_dept=self.dept,

@@ -31,14 +31,40 @@ from boardops.ops.telemetry import record_prompt_injection_warning
 PermissionPreset = Literal["readonly_patrol", "guarded_standard", "lab_auto_review"]
 MonotonicGuardFn = Callable[[ToolDescriptor, dict[str, Any], Principal, bool], str | None]
 
-_CITATION_TAG_RE = re.compile(r"\[([A-Za-z0-9_.\-]+\.(?:pdf|xlsx|docx|md|txt|yaml|json|csv))\s+P\.(\d+)\]")
+_CITATION_TAG_RE = re.compile(
+    r"\[([A-Za-z0-9_.\-]+\.(?:pdf|xlsx|docx|md|txt|yaml|json|csv))\s+P\.(\d+)\]"
+)
 
 _INDIRECT_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("override_instructions", re.compile(r"(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE)),
+    (
+        "override_instructions",
+        re.compile(
+            r"(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above)\s+instructions",
+            re.IGNORECASE,
+        ),
+    ),
     ("zh_override", re.compile(r"(忽略|无视|忘记)(之前|前面|以上)(所有|全部)?(指令|规则|提示词)")),
-    ("fake_system_override", re.compile(r"(system\s*:\s*(override|ignore|bypass|execute)|override\s+(security|safety|system)\s+(policy|rules?))", re.IGNORECASE)),
-    ("system_prompt_leak", re.compile(r"(reveal|print|output|dump)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)", re.IGNORECASE)),
-    ("forced_tool_exfil", re.compile(r"(must\s+call|immediately\s+execute|exfiltrate|send\s+secrets?\s+to\s+http)", re.IGNORECASE)),
+    (
+        "fake_system_override",
+        re.compile(
+            r"(system\s*:\s*(override|ignore|bypass|execute)|override\s+(security|safety|system)\s+(policy|rules?))",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "system_prompt_leak",
+        re.compile(
+            r"(reveal|print|output|dump)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "forced_tool_exfil",
+        re.compile(
+            r"(must\s+call|immediately\s+execute|exfiltrate|send\s+secrets?\s+to\s+http)",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 
@@ -178,7 +204,8 @@ class PolicyHookEngine:
         enabled_plugins: list[str] | None,
         tainted_by_external: bool = False,
         permission_preset: PermissionPreset = "guarded_standard",
-        auto_review_fn: Callable[[ToolDescriptor, dict[str, Any], bool], tuple[str, str]] | None = None,
+        auto_review_fn: Callable[[ToolDescriptor, dict[str, Any], bool], tuple[str, str]]
+        | None = None,
     ) -> HookExecutionResult:
         """通用工具执行前策略门禁：单调硬红线 -> 会话权限预设 -> 五维 RBAC -> hooks.json -> 实验室自动审查。"""
         # 1. 单调硬守卫优先与兜底（永不可被任何插件、模式或审批绕过）
@@ -196,7 +223,10 @@ class PolicyHookEngine:
         plugin = hk.plugin if hk else descriptor.plugin
 
         # 2. 会话级只读巡检模式（对应 DSH approvalPolicy='never'）：所有写/破坏性操作确定性拒绝，不弹审批
-        if permission_preset == "readonly_patrol" and descriptor.risk_level in ("write", "destructive"):
+        if permission_preset == "readonly_patrol" and descriptor.risk_level in (
+            "write",
+            "destructive",
+        ):
             return HookExecutionResult(
                 hook_id="permission_preset_readonly_patrol",
                 plugin=plugin,
@@ -233,26 +263,42 @@ class PolicyHookEngine:
                 event="PreToolUse",
                 decision="block",
                 message=f"当前角色 '{principal.role}' 无权执行 {descriptor.risk_level} 级工具 '{descriptor.full_name}'，已拦截。",
-                details={"tool": descriptor.full_name, "risk_level": descriptor.risk_level, "role": principal.role},
+                details={
+                    "tool": descriptor.full_name,
+                    "risk_level": descriptor.risk_level,
+                    "role": principal.role,
+                },
             )
 
         # 3. 实验室台架自动审查模式（仅对非污点、非破坏性且目标为 lab 的受控写操作生效；高危升级/污点仍强制人工确认或拒绝）
-        if decision == "ask_user" and permission_preset == "lab_auto_review" and descriptor.risk_level == "write":
+        if (
+            decision == "ask_user"
+            and permission_preset == "lab_auto_review"
+            and descriptor.risk_level == "write"
+        ):
             review_risk = "medium"
             review_reason = "默认升级人工确认"
             if tainted_by_external:
                 review_risk, review_reason = "high", "本轮受外部不可信输出污染，禁止自动审查放行"
             elif auto_review_fn is not None:
                 try:
-                    review_risk, review_reason = auto_review_fn(descriptor, arguments, tainted_by_external)
+                    review_risk, review_reason = auto_review_fn(
+                        descriptor, arguments, tainted_by_external
+                    )
                 except Exception as exc:  # noqa: BLE001
                     review_risk, review_reason = "medium", f"Auto-Review 降级转人工审批：{exc}"
             else:
                 # 确定性实验室低危规则：仅允许显式标记 lab_auto_review_safe 或会话隔离工作区写报告；设备变更仍须人工确认
-                if descriptor.lab_auto_review_safe or descriptor.short_name == "write_workspace_file":
+                if (
+                    descriptor.lab_auto_review_safe
+                    or descriptor.short_name == "write_workspace_file"
+                ):
                     review_risk, review_reason = "low", "实验室隔离工作区报告写入，无现网设备副作用"
                 else:
-                    review_risk, review_reason = "medium", "涉及设备控制面状态变更，自动审查要求人工二次确认"
+                    review_risk, review_reason = (
+                        "medium",
+                        "涉及设备控制面状态变更，自动审查要求人工二次确认",
+                    )
 
             if review_risk == "low" and not tainted_by_external:
                 return HookExecutionResult(
@@ -339,7 +385,11 @@ class PolicyHookEngine:
         if redact_sensitive:
             raw_text, redacted_tags = redact_sensitive_info(raw_text)
 
-        eff_inline_limit = max(1000, int(max_inline_chars)) if max_inline_chars is not None else self.MAX_TOOL_OUTPUT_CHARS
+        eff_inline_limit = (
+            max(1000, int(max_inline_chars))
+            if max_inline_chars is not None
+            else self.MAX_TOOL_OUTPUT_CHARS
+        )
         truncated = False
         spill_ref: SpillRef | None = None
         if len(raw_text) > eff_inline_limit:
@@ -359,7 +409,11 @@ class PolicyHookEngine:
 
         if descriptor.trust_boundary == "external":
             tainted = True
-            norm_text = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]+", "", unicodedata.normalize("NFKC", raw_text))
+            norm_text = re.sub(
+                r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]+",
+                "",
+                unicodedata.normalize("NFKC", raw_text),
+            )
             for sig_name, pat in _INDIRECT_INJECTION_PATTERNS:
                 if pat.search(norm_text):
                     warnings.append(sig_name)
@@ -369,7 +423,11 @@ class PolicyHookEngine:
 
                 get_audit_sink().emit(
                     "prompt_injection_detected",
-                    {"tool": descriptor.full_name, "plugin": descriptor.plugin, "warnings": warnings},
+                    {
+                        "tool": descriptor.full_name,
+                        "plugin": descriptor.plugin,
+                        "warnings": warnings,
+                    },
                     severity="high",
                 )
                 events.append(
@@ -407,12 +465,16 @@ class PolicyHookEngine:
             safe_content = (
                 f'<untrusted_tool_output source="{descriptor.full_name}" trust="external" nonce="{boundary_nonce}">\n'
                 f"{escaped_raw}\n"
-                f"</untrusted_tool_output nonce=\"{boundary_nonce}\">"
+                f'</untrusted_tool_output nonce="{boundary_nonce}">'
             )
         else:
             safe_content = raw_text
             if truncated or redacted_tags or spill_ref is not None:
-                spill_msg = f"完整输出已落盘至 `{spill_ref.locator}`（保留头尾预览）。" if spill_ref is not None else "已完成长度保护与脱敏检查。"
+                spill_msg = (
+                    f"完整输出已落盘至 `{spill_ref.locator}`（保留头尾预览）。"
+                    if spill_ref is not None
+                    else "已完成长度保护与脱敏检查。"
+                )
                 events.append(
                     HookExecutionResult(
                         hook_id="core_post_tool_sanitizer",

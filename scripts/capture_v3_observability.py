@@ -59,7 +59,9 @@ def main() -> None:
 
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=EDGE_PATH, headless=True)
-        context = browser.new_context(viewport={"width": 1440, "height": 960}, device_scale_factor=1.5)
+        context = browser.new_context(
+            viewport={"width": 1440, "height": 960}, device_scale_factor=1.5
+        )
         page = context.new_page()
 
         # 1. Grafana SRE Dashboard（自动兼容 GF_AUTH_ANONYMOUS_ENABLED=false 登录页）

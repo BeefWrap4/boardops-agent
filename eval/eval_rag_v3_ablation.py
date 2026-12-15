@@ -112,7 +112,8 @@ def _eval_config(
                 retrieval_src_hits += 1
                 retrieval_mrr_sum += 1.0 / hit_rank
             joined = " ".join(
-                f"{p.get('source_file', '')} {p.get('child_text', '')}".lower() for p in top_payloads
+                f"{p.get('source_file', '')} {p.get('child_text', '')}".lower()
+                for p in top_payloads
             )
             if exp_kws and any(k in joined for k in exp_kws):
                 stat["kw_hits"] += 1
@@ -147,7 +148,9 @@ def _eval_config(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="300 题企业级 RAG 消融评测（ES 8.x vs Qdrant + Reranker）")
+    parser = argparse.ArgumentParser(
+        description="300 题企业级 RAG 消融评测（ES 8.x vs Qdrant + Reranker）"
+    )
     parser.add_argument("--eval-set", type=Path, default=DEFAULT_EVAL_SET)
     parser.add_argument("--es-index", type=str, default="boardops_kb_120k")
     parser.add_argument("--qdrant-collection", type=str, default="boardops_kb_120k")
@@ -155,12 +158,18 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     args = parser.parse_args()
 
-    items = [json.loads(ln) for ln in args.eval_set.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    items = [
+        json.loads(ln)
+        for ln in args.eval_set.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
     settings = get_settings()
     emb = create_embedder(settings)
     try:
         try:
-            q_vecs = list(emb.embed_batch([it["question"] for it in items], batch_size=64, is_query=True))
+            q_vecs = list(
+                emb.embed_batch([it["question"] for it in items], batch_size=64, is_query=True)
+            )
         except TypeError:
             q_vecs = list(emb.embed_batch([it["question"] for it in items], batch_size=64))
     finally:
@@ -168,7 +177,11 @@ def main() -> None:
             emb.close()
 
     reranker = LocalBgeReranker(settings.local_reranker_path) if args.with_reranker else None
-    results: dict[str, Any] = {"eval_set": str(args.eval_set), "question_count": len(items), "ablations": {}}
+    results: dict[str, Any] = {
+        "eval_set": str(args.eval_set),
+        "question_count": len(items),
+        "ablations": {},
+    }
 
     es_store = ElasticsearchRetrievalStore(
         base_url=settings.es_url,
@@ -203,7 +216,9 @@ def main() -> None:
         es_store.close()
 
     q_client = QdrantClient(url=settings.qdrant_url, timeout=30.0, check_compatibility=False)
-    q_store = QdrantRetrievalStore(q_client, args.qdrant_collection, use_native_hybrid=True, owns_client=True)
+    q_store = QdrantRetrievalStore(
+        q_client, args.qdrant_collection, use_native_hybrid=True, owns_client=True
+    )
     try:
         if q_store.index_exists():
             results["ablations"]["qdrant_int8_hybrid"] = _eval_config(

@@ -73,7 +73,11 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
     rag_collection = (
         settings.es_index_name
         if settings.rag_backend == "elasticsearch"
-        else (settings.qdrant_collection_v3 if settings.use_qdrant_native_hybrid else settings.qdrant_collection_v2)
+        else (
+            settings.qdrant_collection_v3
+            if settings.use_qdrant_native_hybrid
+            else settings.qdrant_collection_v2
+        )
     )
     return {
         "read_only_mode": True,
@@ -86,7 +90,8 @@ def get_ops_overview(request: Request) -> dict[str, Any]:
         "redis_ok": redis_layer.ping() if redis_layer.enabled else False,
         "rag_backend": settings.rag_backend,
         "rag_collection": rag_collection,
-        "native_hybrid": settings.use_qdrant_native_hybrid or settings.rag_backend == "elasticsearch",
+        "native_hybrid": settings.use_qdrant_native_hybrid
+        or settings.rag_backend == "elasticsearch",
         "mcp_remote": bool(settings.mcp_tools_url.strip()),
         "kafka_enabled": bool(settings.kafka_bootstrap_servers.strip()),
         "kb_version": redis_layer.get_kb_version() if redis_layer.enabled else 1,
@@ -250,7 +255,9 @@ def get_multimodal_preset_image(preset_id: str, request: Request) -> Response:
 
 
 @router.post("/multimodal/analyze-preset", response_model=MultimodalAnalysisResult)
-def analyze_multimodal_preset(req: MultimodalPresetRequest, request: Request) -> MultimodalAnalysisResult:
+def analyze_multimodal_preset(
+    req: MultimodalPresetRequest, request: Request
+) -> MultimodalAnalysisResult:
     """调用多模态模型深度解读内置芯片手册图表页（需认证、Scope、配额、出云 DLP 脱敏与并发信号量保护）。"""
     principal = _api._resolve_principal(request)
     _api._require_scope(principal, "chat")
@@ -283,14 +290,18 @@ def analyze_multimodal_preset(req: MultimodalPresetRequest, request: Request) ->
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             logger.exception("Multimodal preset analysis failed")
-            raise HTTPException(status_code=502, detail="多模态图表分析失败，请检查后端日志。") from exc
+            raise HTTPException(
+                status_code=502, detail="多模态图表分析失败，请检查后端日志。"
+            ) from exc
 
 
 @router.post("/multimodal/analyze-upload", response_model=MultimodalAnalysisResult)
 async def analyze_multimodal_upload(
     request: Request,
     file: Annotated[UploadFile, File()],
-    question: Annotated[str, Form()] = "请解读该示波器波形/硬件图纸中的关键信号特征、潜在异常和排查建议。",
+    question: Annotated[
+        str, Form()
+    ] = "请解读该示波器波形/硬件图纸中的关键信号特征、潜在异常和排查建议。",
     provider: Annotated[ProviderName | None, Form()] = None,
     model: Annotated[str | None, Form()] = None,
 ) -> MultimodalAnalysisResult:
@@ -310,9 +321,14 @@ async def analyze_multimodal_upload(
         raise HTTPException(status_code=400, detail="上传文件为空。")
     mime = (file.content_type or "image/png").split(";", 1)[0].strip().lower()
     if mime not in ("image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"):
-        raise HTTPException(status_code=400, detail="仅支持上传 PNG/JPEG/GIF/WEBP 位图格式（拒绝 SVG 等可执行格式）。")
+        raise HTTPException(
+            status_code=400,
+            detail="仅支持上传 PNG/JPEG/GIF/WEBP 位图格式（拒绝 SVG 等可执行格式）。",
+        )
     if not _api._validate_image_magic_bytes(raw_bytes, mime):
-        raise HTTPException(status_code=400, detail="上传文件头魔数与声明图片格式不匹配，已拒绝解析。")
+        raise HTTPException(
+            status_code=400, detail="上传文件头魔数与声明图片格式不匹配，已拒绝解析。"
+        )
     vision_model = model if (eff_provider == "local" and not model) else eff_model
 
     def _run_analysis() -> MultimodalAnalysisResult:

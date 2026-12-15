@@ -128,7 +128,9 @@ def test_r5_p1_1_approval_thread_reuse_finalized_non_reset_and_action_mismatch(
         payload={"thread_id": "th_r5_final_1", "tenant_id": "default"},
         tenant_id="default",
     )
-    assert store.claim_approval_ticket("th_r5_final_1", new_status="EXECUTING", approver="lead", tenant_id="default")
+    assert store.claim_approval_ticket(
+        "th_r5_final_1", new_status="EXECUTING", approver="lead", tenant_id="default"
+    )
     store.upsert_approval_ticket(
         thread_id="th_r5_final_1",
         scenario_id="spi_bus_lockout",
@@ -162,7 +164,9 @@ def test_r5_p1_1_approval_thread_reuse_finalized_non_reset_and_action_mismatch(
             (paused.thread_id,),
         )
     with pytest.raises(ValueError, match="mismatch"):
-        agent.resume_approval(paused.thread_id, approved=True, approver="oncall_lead", tenant_id="default")
+        agent.resume_approval(
+            paused.thread_id, approved=True, approver="oncall_lead", tenant_id="default"
+        )
 
     # API /agent/diagnose 拒绝同租户复用已存在 thread_id（返回 409）
     with _fresh_api_client(monkeypatch, tmp_path) as client:
@@ -232,10 +236,14 @@ def test_r5_p1_3_multi_fastpath_respects_rag_scope(tmp_path: Path) -> None:
 
     class _BoomRAG:
         def search(self, *args: Any, **kwargs: Any) -> Any:
-            raise AssertionError("RAG must NOT be invoked when boardops-rag is disabled / principal lacks rag scope")
+            raise AssertionError(
+                "RAG must NOT be invoked when boardops-rag is disabled / principal lacks rag scope"
+            )
 
         def query(self, *args: Any, **kwargs: Any) -> Any:
-            raise AssertionError("RAG must NOT be invoked when boardops-rag is disabled / principal lacks rag scope")
+            raise AssertionError(
+                "RAG must NOT be invoked when boardops-rag is disabled / principal lacks rag scope"
+            )
 
     shared_agent = BoardDiagnosisAgent(
         llm_gateway=_StubHighRiskLLM(),  # type: ignore[arg-type]
@@ -261,7 +269,9 @@ def test_r5_p1_3_multi_fastpath_respects_rag_scope(tmp_path: Path) -> None:
             message="/multi",
             enabled_plugins=["boardops-diagnostics"],
             use_cache=False,
-            acl_context=ACLContext(tenant_id="default", role="engineer", dept="rf_hw", clearance_level=1),
+            acl_context=ACLContext(
+                tenant_id="default", role="engineer", dept="rf_hw", clearance_level=1
+            ),
             tenant_id="default",
             owner_user_id="u_key_norag",
         )
@@ -312,26 +322,50 @@ def test_r5_p1_4_p3_4_quota_atomic_inflight_midnight_and_tenant_eviction() -> No
     assert len(qm._local_usage) <= 1024
 
 
-def test_r5_p1_5_p1_9_tool_hub_mcp_allowlist_remote_name_dedup_and_malformed_schema(tmp_path: Path) -> None:
+def test_r5_p1_5_p1_9_tool_hub_mcp_allowlist_remote_name_dedup_and_malformed_schema(
+    tmp_path: Path,
+) -> None:
     """[R5-P1-5/R5-P1-9] ToolHub 保留远端含点/斜杠工具名、去重碰撞函数名、防畸形 Schema 崩溃并尊重显式 mcp 白名单。"""
     invoked_remote: list[str] = []
 
     class _FakeStore:
         def list_runtime_mcp_servers(self, *, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
             return [
-                {"server_id": "srv_a", "name": "ext-alpha", "enabled": True, "default_risk_level": "read"},
-                {"server_id": "srv_b", "name": "ext-beta", "enabled": True, "default_risk_level": "read"},
+                {
+                    "server_id": "srv_a",
+                    "name": "ext-alpha",
+                    "enabled": True,
+                    "default_risk_level": "read",
+                },
+                {
+                    "server_id": "srv_b",
+                    "name": "ext-beta",
+                    "enabled": True,
+                    "default_risk_level": "read",
+                },
             ]
 
     class _FakeMCPHub:
-        def list_tools_for_runtime_server(self, server_id: str, *, tenant_id: str, user_id: str) -> list[Any]:
+        def list_tools_for_runtime_server(
+            self, server_id: str, *, tenant_id: str, user_id: str
+        ) -> list[Any]:
             if server_id == "srv_a":
                 return [
                     "not-a-dict-junk",
-                    {"name": "hw.bus/read", "description": "Read bus", "inputSchema": "broken-schema"},
-                    {"name": "hw_bus_read", "description": "Collision tool", "inputSchema": {"type": "object"}},
+                    {
+                        "name": "hw.bus/read",
+                        "description": "Read bus",
+                        "inputSchema": "broken-schema",
+                    },
+                    {
+                        "name": "hw_bus_read",
+                        "description": "Collision tool",
+                        "inputSchema": {"type": "object"},
+                    },
                 ]
-            return [{"name": "beta_ping", "description": "Beta ping", "inputSchema": {"type": "object"}}]
+            return [
+                {"name": "beta_ping", "description": "Beta ping", "inputSchema": {"type": "object"}}
+            ]
 
         def invoke_runtime_server_tool(
             self,
@@ -385,7 +419,9 @@ def test_r5_p1_5_p1_9_tool_hub_mcp_allowlist_remote_name_dedup_and_malformed_sch
     assert all(not t.plugin.startswith("mcp-") for t in pinned_tools)
 
 
-def test_r5_p1_6_p2_7_p3_6_harness_post_tool_redaction_update_plan_compact_and_hooks(tmp_path: Path) -> None:
+def test_r5_p1_6_p2_7_p3_6_harness_post_tool_redaction_update_plan_compact_and_hooks(
+    tmp_path: Path,
+) -> None:
     """[R5-P1-6/R5-P2-7/R5-P3-6/UI-P2-1] update_plan 消毒、大小写不敏感边界转义、内部写工具恢复脱敏、compact 返回用量。"""
     reg = PluginRegistry()
     store = TraceAndMemoryStore(tmp_path / "r5_harness.db")
@@ -501,7 +537,12 @@ def test_r5_p1_6_p2_7_p3_6_harness_post_tool_redaction_update_plan_compact_and_h
         idempotency_key="idem_ckpt_r5_1",
         loop_messages=[{"role": "user", "content": "run internal write"}],
         pending_call_id="call_r5_1",
-        acl={"tenant_id": "default", "role": "oncall_admin", "dept": "oncall", "clearance_level": 2},
+        acl={
+            "tenant_id": "default",
+            "role": "oncall_admin",
+            "dept": "oncall",
+            "clearance_level": 2,
+        },
     )
     resumed = loop.resume_tool_checkpoint("ckpt_r5_int_1", approved=True, principal=p)
     assert resumed["status"] == "completed"
@@ -525,7 +566,9 @@ def test_r5_p1_6_p2_7_p3_6_harness_post_tool_redaction_update_plan_compact_and_h
 
 def test_r5_p1_7_p1_8_p2_11_multimodal_magic_utf16_xlsx_docx_and_gbk_md(tmp_path: Path) -> None:
     """[R5-P1-7/R5-P1-8/R5-P2-11] 多模态图片魔数强拒、UTF-16 XML XXE 拦截、GB18030 与 UTF-8 BOM Markdown 正常解析。"""
-    analyzer = MultimodalHardwareAnalyzer(settings=Settings(demo_mode=False, allow_dev_defaults=True))
+    analyzer = MultimodalHardwareAnalyzer(
+        settings=Settings(demo_mode=False, allow_dev_defaults=True)
+    )
     with pytest.raises(ValueError, match="魔数"):
         analyzer.analyze_image_bytes(
             b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
@@ -547,7 +590,11 @@ def test_r5_p1_7_p1_8_p2_11_multimodal_magic_utf16_xlsx_docx_and_gbk_md(tmp_path
 
     # R5-P2-11: GB18030 中文 SOP 与 UTF-8 BOM Markdown 正常解析
     gbk_md = tmp_path / "sop_gbk.md"
-    gbk_md.write_bytes("# 单板电源故障排查 SOP\n\n检查 1.8V_RAIL 电压并测量 LMK04828 锁定状态。\n".encode("gb18030"))
+    gbk_md.write_bytes(
+        "# 单板电源故障排查 SOP\n\n检查 1.8V_RAIL 电压并测量 LMK04828 锁定状态。\n".encode(
+            "gb18030"
+        )
+    )
     docs_gbk = _parse_markdown(gbk_md)
     assert docs_gbk and any("1.8V_RAIL" in d.child_text for d in docs_gbk)
 
@@ -557,7 +604,9 @@ def test_r5_p1_7_p1_8_p2_11_multimodal_magic_utf16_xlsx_docx_and_gbk_md(tmp_path
     assert docs_bom and any("射频校准规范" in d.section_title for d in docs_bom)
 
 
-def test_r5_p1_10_p1_11_workers_dlq_failure_retrying_and_alarm_pending_dedup(tmp_path: Path) -> None:
+def test_r5_p1_10_p1_11_workers_dlq_failure_retrying_and_alarm_pending_dedup(
+    tmp_path: Path,
+) -> None:
     """[R5-P1-10/R5-P1-11] ingest_worker 死信发布失败回退 RETRYING 绝不丢死信；alarm_worker 跟踪待补发集合。"""
     store = TraceAndMemoryStore(tmp_path / "r5_worker.db")
     staged = tmp_path / "doc.md"
@@ -602,7 +651,9 @@ def test_r5_p1_10_p1_11_workers_dlq_failure_retrying_and_alarm_pending_dedup(tmp
     assert job["status"] == "RETRYING"
 
     # R5-P1-11: 验证 alarm_worker 包含 pending_dedup_publish 补发机制
-    alarm_src = (PROJECT_ROOT / "src" / "boardops" / "workers" / "alarm_worker.py").read_text(encoding="utf-8")
+    alarm_src = (PROJECT_ROOT / "src" / "boardops" / "workers" / "alarm_worker.py").read_text(
+        encoding="utf-8"
+    )
     assert "pending_dedup_publish" in alarm_src
     assert "pending_dedup_publish.discard" in alarm_src
 
@@ -646,21 +697,27 @@ def test_r5_p2_2_p2_4_p2_5_p2_9_p3_5_p3_7_storage_oidc_llm_stream_mcp(tmp_path: 
         store.update_user(user_id="u_only_admin", tenant_id="t_solo", is_active=False)
 
     # R5-P3-5: release_idempotency_key 仅删除 __in_progress__ 占位，不误删已完成回执
-    assert store.claim_idempotency_key(
-        idempotency_key="idem_r5_1",
-        action_name="act",
-        thread_id="th_r5",
-        target_device="dev",
-        tenant_id="default",
-    ) is True
+    assert (
+        store.claim_idempotency_key(
+            idempotency_key="idem_r5_1",
+            action_name="act",
+            thread_id="th_r5",
+            target_device="dev",
+            tenant_id="default",
+        )
+        is True
+    )
     assert store.release_idempotency_key(idempotency_key="idem_r5_1", tenant_id="default") is True
-    assert store.claim_idempotency_key(
-        idempotency_key="idem_r5_1",
-        action_name="act",
-        thread_id="th_r5",
-        target_device="dev",
-        tenant_id="default",
-    ) is True
+    assert (
+        store.claim_idempotency_key(
+            idempotency_key="idem_r5_1",
+            action_name="act",
+            thread_id="th_r5",
+            target_device="dev",
+            tenant_id="default",
+        )
+        is True
+    )
     store.save_idempotency_result(
         idempotency_key="idem_r5_1",
         action_name="act",
@@ -707,11 +764,18 @@ def test_r5_p2_2_p2_4_p2_5_p2_9_p3_5_p3_7_storage_oidc_llm_stream_mcp(tmp_path: 
             return iter(fake_chunks)
 
     gw = LLMGateway(settings=Settings(demo_mode=False, allow_dev_defaults=True))
-    gw._get_local_client = lambda: SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))  # type: ignore[method-assign]
+    gw._get_local_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=_FakeCompletions())
+    )  # type: ignore[method-assign]
     events_llm = list(
         gw._stream_agent_turn_local(
             messages=[{"role": "user", "content": "hi"}],
-            sorted_tools=[{"type": "function", "function": {"name": "tool_a", "parameters": {"type": "object"}}}],
+            sorted_tools=[
+                {
+                    "type": "function",
+                    "function": {"name": "tool_a", "parameters": {"type": "object"}},
+                }
+            ],
             active_model="qwen3:8b",
             temperature=0.0,
             max_tokens=128,
@@ -756,8 +820,14 @@ def test_r5_p2_1_p2_16_p3_1_to_p3_3_api_auth_static_cache_and_tenant_isolation(
             headers={"Authorization": f"Bearer {tok_admin}"},
         )
         assert r_out.status_code == 200
-        assert client.get("/auth/me", headers={"Authorization": f"Bearer {tok_admin}"}).status_code == 401
-        assert client.get("/auth/me", headers={"Authorization": f"Bearer {tok_cookie}"}).status_code == 401
+        assert (
+            client.get("/auth/me", headers={"Authorization": f"Bearer {tok_admin}"}).status_code
+            == 401
+        )
+        assert (
+            client.get("/auth/me", headers={"Authorization": f"Bearer {tok_cookie}"}).status_code
+            == 401
+        )
         client.cookies.clear()
 
         # R5-P3-2: 非 IAM Scope 的 API Key 不可读取 GET /auth/api-keys；guest 不可从 GET /plugins 看见租户 MCP
@@ -769,7 +839,12 @@ def test_r5_p2_1_p2_16_p3_1_to_p3_3_api_auth_static_cache_and_tenant_isolation(
         )
         assert r_mk.status_code == 200
         chat_key = r_mk.json()["plaintext_key"]
-        assert client.get("/auth/api-keys", headers={"Authorization": f"Bearer {chat_key}"}).status_code == 403
+        assert (
+            client.get(
+                "/auth/api-keys", headers={"Authorization": f"Bearer {chat_key}"}
+            ).status_code
+            == 403
+        )
 
         api_main.get_trace_store().upsert_runtime_mcp_server(
             server_id="mcp_secret_srv",
@@ -809,8 +884,12 @@ def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() ->
     idx_js = read_frontend_index_js(PROJECT_ROOT)
     adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
     app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
-    dist_compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.distributed.yml").read_text(encoding="utf-8"))
-    single_compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    dist_compose = yaml.safe_load(
+        (PROJECT_ROOT / "docker-compose.distributed.yml").read_text(encoding="utf-8")
+    )
+    single_compose = yaml.safe_load(
+        (PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    )
     nginx_conf = (PROJECT_ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
     ci_yml = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -819,14 +898,24 @@ def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() ->
     assert 'id="session-context-bar"' in idx_html
     assert 'id="inspector-resize-handle"' in idx_html
     assert 'id="inspector-rail"' in idx_html
-    assert ("lg:relative" in idx_html or "xl:relative" in idx_html) and "xl:static" not in idx_html and "lg:static" not in idx_html
-    assert (".lg\\:relative" in app_css or ".xl\\:relative" in app_css) and ".drawer-resize-handle" in app_css
+    assert (
+        ("lg:relative" in idx_html or "xl:relative" in idx_html)
+        and "xl:static" not in idx_html
+        and "lg:static" not in idx_html
+    )
+    assert (
+        ".lg\\:relative" in app_css or ".xl\\:relative" in app_css
+    ) and ".drawer-resize-handle" in app_css
     assert "session-select-btn" in idx_js
     assert '<div role="button" tabindex="0" class="session-row' not in idx_js
     assert "syncSidebarAria" in idx_js
 
     # Admin 无障碍、断网降级、防重入与 14 容器对齐
-    assert 'role="tablist"' in adm_html and 'role="tab"' in adm_html and 'aria-selected="true"' in adm_html
+    assert (
+        'role="tablist"' in adm_html
+        and 'role="tab"' in adm_html
+        and 'aria-selected="true"' in adm_html
+    )
     assert "14 容器" in adm_html and "13 容器" not in adm_html
     assert "ADMIN_STATE.loading" in adm_js
     assert "apiFetch('/auth/me').catch(() => null)" in adm_js
@@ -838,11 +927,18 @@ def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() ->
         assert dep_q["condition"] == "service_healthy", f"{svc} qdrant must use service_healthy"
     for svc in ("boardops-api-1", "boardops-api-2"):
         dep_m = dist_compose["services"][svc]["depends_on"]["mcp-hw-tools"]
-        assert dep_m["condition"] == "service_healthy", f"{svc} mcp-hw-tools must use service_healthy"
+        assert dep_m["condition"] == "service_healthy", (
+            f"{svc} mcp-hw-tools must use service_healthy"
+        )
     assert "healthcheck" in single_compose["services"]["qdrant"]
     assert "ALL" in single_compose["services"]["boardops-api"].get("cap_drop", [])
-    assert "no-new-privileges:true" in single_compose["services"]["boardops-api"].get("security_opt", [])
-    assert single_compose["services"]["boardops-api"]["depends_on"]["qdrant"]["condition"] == "service_healthy"
+    assert "no-new-privileges:true" in single_compose["services"]["boardops-api"].get(
+        "security_opt", []
+    )
+    assert (
+        single_compose["services"]["boardops-api"]["depends_on"]["qdrant"]["condition"]
+        == "service_healthy"
+    )
 
     # Nginx 防伪造代理头 & CI 前端 JS 门禁
     assert "proxy_set_header X-Forwarded-Host $http_host;" in nginx_conf

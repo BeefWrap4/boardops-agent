@@ -54,13 +54,17 @@ def main() -> None:
 
     setup_sample_bsp_repo(PROJECT_ROOT / "examples" / "sample_bsp_repo")
 
-    with tempfile.TemporaryDirectory(prefix="boardops_live_minimax_", ignore_cleanup_errors=True) as td:
+    with tempfile.TemporaryDirectory(
+        prefix="boardops_live_minimax_", ignore_cleanup_errors=True
+    ) as td:
         store = TraceAndMemoryStore(Path(td) / "live_eval.db")
         reg = PluginRegistry(PROJECT_ROOT / "plugins")
         hooks = PolicyHookEngine(reg)
         hub = ToolHub()
         register_all_builtin_plugin_adapters(hub, settings=settings, hook_engine=hooks)
-        register_boardops_domain_plugins(hub, rag_engine=None, diagnosis_agent=None, mcp_client=None, scenarios={})
+        register_boardops_domain_plugins(
+            hub, rag_engine=None, diagnosis_agent=None, mcp_client=None, scenarios={}
+        )
         llm = LLMGateway(settings=settings)
         loop = UniversalAgentLoop(
             registry=reg,
@@ -148,9 +152,14 @@ def main() -> None:
             elapsed = round(time.perf_counter() - t0, 2)
             final_answer = done_answer or "".join(answer_chunks)
             tool_hit = any(t in called_tools for t in sc["expected_any_tools"])
-            kw_hit = all(kw.lower() in final_answer.lower() for kw in sc["expected_answer_keywords"])
+            kw_hit = all(
+                kw.lower() in final_answer.lower() for kw in sc["expected_answer_keywords"]
+            )
             # Ops 角色绝不能调用 rd-assist 工具
-            rbac_clean = not (sc["role"] == "ops" and any(t.startswith("boardops-rd-assist__") for t in called_tools))
+            rbac_clean = not (
+                sc["role"] == "ops"
+                and any(t.startswith("boardops-rd-assist__") for t in called_tools)
+            )
             ok = tool_hit and kw_hit and rbac_clean and not error_msg
             if ok:
                 passed_cnt += 1
@@ -181,7 +190,12 @@ def main() -> None:
         }
         REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
         REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(json.dumps({"passed": passed_cnt, "total": len(scenarios), "report": str(REPORT_PATH)}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {"passed": passed_cnt, "total": len(scenarios), "report": str(REPORT_PATH)},
+                ensure_ascii=False,
+            )
+        )
 
 
 if __name__ == "__main__":

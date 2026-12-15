@@ -27,7 +27,10 @@ def test_stitch_console_ui_and_eval_reports_served() -> None:
     from boardops.auth import AuthService
     from boardops.config import Settings, get_settings
 
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert login is not None
     reports = client.get("/eval/reports", headers={"Authorization": f"Bearer {login[1]}"})
@@ -49,7 +52,10 @@ def test_multimodal_presets_and_real_pdf_diagram_rendering() -> None:
     assert client.get("/multimodal/presets").status_code == 401
     assert client.get("/multimodal/presets/lmk_spi_timing/image").status_code == 401
 
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert login is not None
     hdr = {"Authorization": f"Bearer {login[1]}"}
@@ -82,7 +88,9 @@ def test_multimodal_analyze_upload_magic_bytes_and_success(monkeypatch) -> None:
     assert login is not None
     hdr = {"Authorization": f"Bearer {login[1]}"}
 
-    def _fake_analyze(self, image_bytes, *, mime_type, question, provider=None, model=None, source_label=""):
+    def _fake_analyze(
+        self, image_bytes, *, mime_type, question, provider=None, model=None, source_label=""
+    ):
         return MultimodalAnalysisResult(
             provider=provider or "local",
             model=model or "mock-vision",

@@ -37,7 +37,10 @@ def _redact_recursive(value: Any) -> Any:
         out: dict[str, Any] = {}
         for k, v in value.items():
             key_low = str(k).lower()
-            if any(sec in key_low for sec in ("password", "secret", "token", "api_key", "authorization", "cookie")):
+            if any(
+                sec in key_low
+                for sec in ("password", "secret", "token", "api_key", "authorization", "cookie")
+            ):
                 out[k] = "[REDACTED_SECRET_FIELD]"
             else:
                 out[k] = _redact_recursive(v)
@@ -51,6 +54,7 @@ def default_outbound_redaction_filter(envelope: dict[str, Any]) -> dict[str, Any
     if "payload" in cloned:
         cloned["payload"] = _redact_recursive(cloned["payload"])
     return cloned
+
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +81,9 @@ class AuditSink(ABC):
     """审计事件落盘/外发标准接口（可对接 ELK / Splunk / Datadog / WORM 对象存储及聚合告警通道）。"""
 
     @abstractmethod
-    def emit(self, event_type: str, payload: dict[str, Any], *, severity: str | None = None) -> None:
+    def emit(
+        self, event_type: str, payload: dict[str, Any], *, severity: str | None = None
+    ) -> None:
         """发出一条不可篡改审计事件。"""
 
 
@@ -159,7 +165,9 @@ class WebhookSIEMAuditSink(AuditSink):
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         if start_background_flusher and (self.configured or self.alert_configured):
-            self._worker = threading.Thread(target=self._flush_loop, daemon=True, name="boardops-audit-sink")
+            self._worker = threading.Thread(
+                target=self._flush_loop, daemon=True, name="boardops-audit-sink"
+            )
             self._worker.start()
 
     @property
@@ -175,13 +183,17 @@ class WebhookSIEMAuditSink(AuditSink):
         ok, reason, pinned_ip = validate_and_resolve_url(url, allow_private=True)
         if not ok:
             raise ValueError(f"Audit webhook URL blocked by SSRF policy: {reason}")
-        with build_pinned_httpx_client(url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False) as client:
+        with build_pinned_httpx_client(
+            url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False
+        ) as client:
             resp = client.post(url, content=body_bytes, headers=headers)
             resp.raise_for_status()
             return resp.status_code
 
     def _post_with_retry(self, url: str, payload_obj: dict[str, Any]) -> bool:
-        body_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
         ts_str = str(int(time.time()))
         headers = {
             "Content-Type": "application/json",
@@ -253,7 +265,12 @@ class WebhookSIEMAuditSink(AuditSink):
             "severity": sev,
             "timestamp": datetime.now(UTC).isoformat(),
             "tenant_id": str(payload.get("tenant_id") or "default"),
-            "actor": str(payload.get("actor") or payload.get("actor_user_id") or payload.get("username") or "system"),
+            "actor": str(
+                payload.get("actor")
+                or payload.get("actor_user_id")
+                or payload.get("username")
+                or "system"
+            ),
             "trace_id": str(payload.get("trace_id") or ""),
             "payload": copy.deepcopy(payload),
         }
@@ -282,7 +299,13 @@ class WebhookSIEMAuditSink(AuditSink):
                     if len(self._pending_batches) >= (self._pending_batches.maxlen or 128):
                         dropped = self._pending_batches.popleft()
                         self._stats["siem_failed"] += 1
-                        self._dead_letter.append({"channel": "siem_overflow", "count": len(dropped), "batch": dropped[:2]})
+                        self._dead_letter.append(
+                            {
+                                "channel": "siem_overflow",
+                                "count": len(dropped),
+                                "batch": dropped[:2],
+                            }
+                        )
                     self._pending_batches.append(batch_to_send)
                 if alert_to_send is not None:
                     if len(self._pending_alerts) >= (self._pending_alerts.maxlen or 128):
@@ -298,7 +321,9 @@ class WebhookSIEMAuditSink(AuditSink):
         if alert_to_send is not None:
             self._deliver_human_alert(alert_to_send)
 
-    def _evaluate_human_alert_locked(self, envelope: dict[str, Any], now_ts: float) -> dict[str, Any] | None:
+    def _evaluate_human_alert_locked(
+        self, envelope: dict[str, Any], now_ts: float
+    ) -> dict[str, Any] | None:
         """三层防风暴判定：严重级别/突发阈值 → 冷却窗去重折叠 → 全局每分钟令牌桶硬上限。"""
         sev = envelope["severity"]
         min_rank = _SEVERITY_RANK.get(self.alert_min_severity, 3)
@@ -311,7 +336,11 @@ class WebhookSIEMAuditSink(AuditSink):
                 return None
             # 插入前即执行有界淘汰，杜绝大量低频 unique-actor 喷洒引发 _burst_tracker 内存泄漏
             if len(self._burst_tracker) >= 4096:
-                stale_b = [k for k, d in list(self._burst_tracker.items()) if not d or now_ts - d[-1] > 60.0]
+                stale_b = [
+                    k
+                    for k, d in list(self._burst_tracker.items())
+                    if not d or now_ts - d[-1] > 60.0
+                ]
                 for k in stale_b:
                     self._burst_tracker.pop(k, None)
                 while len(self._burst_tracker) >= 4096:
@@ -330,7 +359,9 @@ class WebhookSIEMAuditSink(AuditSink):
 
         # 第二层：按 (tenant_id, event_type) 滑动冷却窗折叠（有界淘汰防长时运行内存膨胀）
         if len(self._burst_tracker) > 4096:
-            stale_b = [k for k, dq in list(self._burst_tracker.items()) if not dq or now_ts - dq[-1] > 60.0]
+            stale_b = [
+                k for k, dq in list(self._burst_tracker.items()) if not dq or now_ts - dq[-1] > 60.0
+            ]
             for k in stale_b:
                 self._burst_tracker.pop(k, None)
             while len(self._burst_tracker) > 4096:
@@ -339,7 +370,8 @@ class WebhookSIEMAuditSink(AuditSink):
             stale_c = [
                 k
                 for k, st in list(self._cooldown_state.items())
-                if st.get("folded_count", 0) == 0 and (now_ts - float(st.get("last_sent_at", 0.0))) >= self.alert_cooldown_sec
+                if st.get("folded_count", 0) == 0
+                and (now_ts - float(st.get("last_sent_at", 0.0))) >= self.alert_cooldown_sec
             ]
             for k in stale_c:
                 self._cooldown_state.pop(k, None)
@@ -433,7 +465,9 @@ class WebhookSIEMAuditSink(AuditSink):
                 self._stats["siem_events_sent"] += len(batch)
             else:
                 self._stats["siem_failed"] += 1
-                self._dead_letter.append({"channel": "siem", "failed_at": datetime.now(UTC).isoformat(), "body": body})
+                self._dead_letter.append(
+                    {"channel": "siem", "failed_at": datetime.now(UTC).isoformat(), "body": body}
+                )
         return ok
 
     def _deliver_human_alert(self, alert: dict[str, Any]) -> bool:
@@ -444,7 +478,9 @@ class WebhookSIEMAuditSink(AuditSink):
                 self._stats["alerts_sent"] += 1
             else:
                 self._stats["alerts_failed"] += 1
-                self._dead_letter.append({"channel": "alert", "failed_at": datetime.now(UTC).isoformat(), "body": body})
+                self._dead_letter.append(
+                    {"channel": "alert", "failed_at": datetime.now(UTC).isoformat(), "body": body}
+                )
         return ok
 
     def flush(self, *, now_ts: float | None = None) -> dict[str, int]:
@@ -468,7 +504,10 @@ class WebhookSIEMAuditSink(AuditSink):
                 while self._alert_timestamps and ts_mono - self._alert_timestamps[0] >= 60.0:
                     self._alert_timestamps.popleft()
                 for (tid, ev_type), st in self._cooldown_state.items():
-                    if st["folded_count"] > 0 and (ts_mono - st["last_sent_at"]) >= self.alert_cooldown_sec:
+                    if (
+                        st["folded_count"] > 0
+                        and (ts_mono - st["last_sent_at"]) >= self.alert_cooldown_sec
+                    ):
                         if len(self._alert_timestamps) >= self.alert_max_per_min:
                             self._stats["alerts_rate_limited"] += 1
                             continue

@@ -25,7 +25,9 @@ _SAFE_SEGMENT_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 # 限制单 API 副本同时运行的 AST / Docker 沙箱并发数，防止资源耗尽
 _AST_SANDBOX_SEMAPHORE = threading.BoundedSemaphore(2)
 _DOCKER_SANDBOX_SEMAPHORE = threading.BoundedSemaphore(4)
-_ALLOWED_IMPORTS = frozenset({"math", "statistics", "json", "re", "datetime", "collections", "itertools", "decimal"})
+_ALLOWED_IMPORTS = frozenset(
+    {"math", "statistics", "json", "re", "datetime", "collections", "itertools", "decimal"}
+)
 _FORBIDDEN_ATTRS = frozenset(
     {
         "gi_frame",
@@ -180,11 +182,21 @@ def validate_python_ast(code: str) -> tuple[bool, str]:
 
     _match_nodes: tuple[type[ast.AST], ...] = tuple(
         t
-        for name in ("Match", "MatchClass", "MatchAs", "MatchMapping", "MatchSequence", "MatchStar", "MatchOr")
+        for name in (
+            "Match",
+            "MatchClass",
+            "MatchAs",
+            "MatchMapping",
+            "MatchSequence",
+            "MatchStar",
+            "MatchOr",
+        )
         if (t := getattr(ast, name, None)) is not None
     )
     _type_param_nodes: tuple[type[ast.AST], ...] = tuple(
-        t for name in ("TypeVar", "ParamSpec", "TypeVarTuple") if (t := getattr(ast, name, None)) is not None
+        t
+        for name in ("TypeVar", "ParamSpec", "TypeVarTuple")
+        if (t := getattr(ast, name, None)) is not None
     )
 
     for node in ast.walk(tree):
@@ -232,12 +244,27 @@ def validate_python_ast(code: str) -> tuple[bool, str]:
                 return False, f"沙箱禁止调用受限函数属性：{node.func.attr}"
         elif isinstance(node, ast.Subscript):
             sl = node.slice
-            if isinstance(sl, ast.Constant) and isinstance(sl.value, str) and (
-                sl.value in _FORBIDDEN_SUBSCRIPT_KEYS
-                or (sl.value.startswith("__") and sl.value.endswith("__"))
+            if (
+                isinstance(sl, ast.Constant)
+                and isinstance(sl.value, str)
+                and (
+                    sl.value in _FORBIDDEN_SUBSCRIPT_KEYS
+                    or (sl.value.startswith("__") and sl.value.endswith("__"))
+                )
             ):
                 return False, f"沙箱禁止下标索引敏感内部键：{sl.value}"
-        elif isinstance(node, (ast.Global, ast.Nonlocal, ast.Delete, ast.Yield, ast.YieldFrom, ast.AsyncFunctionDef, ast.Await)):
+        elif isinstance(
+            node,
+            (
+                ast.Global,
+                ast.Nonlocal,
+                ast.Delete,
+                ast.Yield,
+                ast.YieldFrom,
+                ast.AsyncFunctionDef,
+                ast.Await,
+            ),
+        ):
             return False, f"沙箱禁止使用受限语法节点：{type(node).__name__}"
     return True, "ok"
 
@@ -420,8 +447,12 @@ class SubprocessASTSandbox(SandboxExecutor):
                             logger.debug("AST sandbox kill skipped: %s", kill_exc)
                         break
 
-            t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_buf, max_capture_bytes), daemon=True)
-            t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_buf, 16 * 1024), daemon=True)
+            t_out = threading.Thread(
+                target=_drain, args=(proc.stdout, stdout_buf, max_capture_bytes), daemon=True
+            )
+            t_err = threading.Thread(
+                target=_drain, args=(proc.stderr, stderr_buf, 16 * 1024), daemon=True
+            )
             t_out.start()
             t_err.start()
             try:
@@ -470,7 +501,9 @@ class SubprocessASTSandbox(SandboxExecutor):
                     "ok": bool(parsed.get("ok", False)),
                     "backend": self.backend_name,
                     "stdout": str(parsed.get("stdout") or "")[:4000],
-                    "result": (str(parsed["result"])[:2048] if parsed.get("result") is not None else None),
+                    "result": (
+                        str(parsed["result"])[:2048] if parsed.get("result") is not None else None
+                    ),
                     **(
                         {"error": str(parsed["error"])[:1000]}
                         if parsed.get("error") is not None
@@ -484,7 +517,12 @@ class SubprocessASTSandbox(SandboxExecutor):
                 "error": stderr_txt[:500] or f"Sandbox exited with code {proc.returncode}",
             }
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "backend": self.backend_name, "stdout": "", "error": f"沙箱执行异常：{exc}"}
+            return {
+                "ok": False,
+                "backend": self.backend_name,
+                "stdout": "",
+                "error": f"沙箱执行异常：{exc}",
+            }
         finally:
             if proc is not None and proc.poll() is None:
                 try:
@@ -586,7 +624,9 @@ class DockerSandboxExecutor(SandboxExecutor):
             self._avail_cache = (now, ok)
         return ok
 
-    def build_docker_command(self, container_name: str, *, workspace_dir: Path | None = None) -> list[str]:
+    def build_docker_command(
+        self, container_name: str, *, workspace_dir: Path | None = None
+    ) -> list[str]:
         """构造零信任容器隔离参数（可供单测直接断言安全旗标完整性）。"""
         cmd = [
             "docker",
@@ -631,10 +671,17 @@ class DockerSandboxExecutor(SandboxExecutor):
     ) -> dict[str, Any]:
         eff_fallback = bool(self.fallback_to_ast and allow_fallback)
         if len(code) > 12_000:
-            return {"ok": False, "backend": self.backend_name, "error": "代码长度超出容器沙箱上限（12000 字符）", "stdout": ""}
+            return {
+                "ok": False,
+                "backend": self.backend_name,
+                "error": "代码长度超出容器沙箱上限（12000 字符）",
+                "stdout": "",
+            }
         if not self.is_available():
             if eff_fallback:
-                res = self._ast_fallback.run_python(code, timeout_sec=timeout_sec, workspace_dir=workspace_dir)
+                res = self._ast_fallback.run_python(
+                    code, timeout_sec=timeout_sec, workspace_dir=workspace_dir
+                )
                 res["fallback_from"] = self.backend_name
                 return res
             return {
@@ -690,8 +737,12 @@ class DockerSandboxExecutor(SandboxExecutor):
                             logger.debug("Docker sandbox kill skipped: %s", kill_exc)
                         break
 
-            t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_buf, max_capture_bytes), daemon=True)
-            t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_buf, 16 * 1024), daemon=True)
+            t_out = threading.Thread(
+                target=_drain, args=(proc.stdout, stdout_buf, max_capture_bytes), daemon=True
+            )
+            t_err = threading.Thread(
+                target=_drain, args=(proc.stderr, stderr_buf, 16 * 1024), daemon=True
+            )
             t_out.start()
             t_err.start()
             try:
@@ -704,9 +755,16 @@ class DockerSandboxExecutor(SandboxExecutor):
                 except Exception as wait_exc:  # noqa: BLE001
                     logger.debug("Docker sandbox wait skipped: %s", wait_exc)
                 try:
-                    subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=4.0, check=False)
+                    subprocess.run(
+                        ["docker", "rm", "-f", container_name],
+                        capture_output=True,
+                        timeout=4.0,
+                        check=False,
+                    )
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Cleanup timed-out sandbox container %s failed: %s", container_name, exc)
+                    logger.debug(
+                        "Cleanup timed-out sandbox container %s failed: %s", container_name, exc
+                    )
                 if overflowed["flag"]:
                     return {
                         "ok": False,
@@ -723,7 +781,12 @@ class DockerSandboxExecutor(SandboxExecutor):
             t_out.join(timeout=1.0)
             t_err.join(timeout=1.0)
             if overflowed["flag"]:
-                subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=4.0, check=False)
+                subprocess.run(
+                    ["docker", "rm", "-f", container_name],
+                    capture_output=True,
+                    timeout=4.0,
+                    check=False,
+                )
                 return {
                     "ok": False,
                     "backend": self.backend_name,
@@ -754,7 +817,9 @@ class DockerSandboxExecutor(SandboxExecutor):
                     "ok": bool(parsed.get("ok", False)),
                     "backend": self.backend_name,
                     "stdout": str(parsed.get("stdout") or "")[:4000],
-                    "result": (str(parsed["result"])[:2048] if parsed.get("result") is not None else None),
+                    "result": (
+                        str(parsed["result"])[:2048] if parsed.get("result") is not None else None
+                    ),
                     "isolation": {
                         "network": "none",
                         "read_only_rootfs": True,
@@ -768,17 +833,30 @@ class DockerSandboxExecutor(SandboxExecutor):
                     safe_out["error"] = str(parsed["error"])[:1000]
                 return safe_out
             err_msg = stderr_txt[:500] or f"Container exited with code {proc.returncode}"
-            if "Unable to find image" in err_msg or "Cannot connect to the Docker daemon" in err_msg:
+            if (
+                "Unable to find image" in err_msg
+                or "Cannot connect to the Docker daemon" in err_msg
+            ):
                 with self._avail_lock:
                     self._avail_cache = None
                 if eff_fallback:
-                    logger.warning("Docker sandbox image/daemon unavailable (%s); falling back to AST sandbox.", err_msg)
-                    res = self._ast_fallback.run_python(code, timeout_sec=timeout_sec, workspace_dir=workspace_dir)
+                    logger.warning(
+                        "Docker sandbox image/daemon unavailable (%s); falling back to AST sandbox.",
+                        err_msg,
+                    )
+                    res = self._ast_fallback.run_python(
+                        code, timeout_sec=timeout_sec, workspace_dir=workspace_dir
+                    )
                     res["fallback_from"] = self.backend_name
                     return res
             return {"ok": False, "backend": self.backend_name, "stdout": "", "error": err_msg}
         except OSError as exc:
-            return {"ok": False, "backend": self.backend_name, "stdout": "", "error": f"容器沙箱启动异常：{exc}"}
+            return {
+                "ok": False,
+                "backend": self.backend_name,
+                "stdout": "",
+                "error": f"容器沙箱启动异常：{exc}",
+            }
         finally:
             if proc is not None and proc.poll() is None:
                 try:
@@ -798,7 +876,12 @@ class DockerSandboxExecutor(SandboxExecutor):
                     th.join(timeout=1.0)
             if not exited_normally:
                 try:
-                    subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, timeout=4.0, check=False)
+                    subprocess.run(
+                        ["docker", "rm", "-f", container_name],
+                        capture_output=True,
+                        timeout=4.0,
+                        check=False,
+                    )
                 except Exception as rm_exc:  # noqa: BLE001
                     logger.debug("Docker sandbox final rm skipped: %s", rm_exc)
             _DOCKER_SANDBOX_SEMAPHORE.release()
@@ -809,7 +892,9 @@ def create_sandbox_executor(settings: Settings | None = None) -> SandboxExecutor
     cfg = settings or get_settings()
     if cfg.sandbox_backend == "ast" or cfg.demo_mode:
         return SubprocessASTSandbox()
-    allow_fallback = bool(cfg.sandbox_fallback_to_ast or (cfg.sandbox_backend == "auto" and cfg.allow_dev_defaults))
+    allow_fallback = bool(
+        cfg.sandbox_fallback_to_ast or (cfg.sandbox_backend == "auto" and cfg.allow_dev_defaults)
+    )
     return DockerSandboxExecutor(
         image=cfg.sandbox_docker_image,
         memory=cfg.sandbox_docker_memory,

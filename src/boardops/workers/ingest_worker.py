@@ -34,7 +34,9 @@ from boardops.ops.telemetry import (
 from boardops.rag.hybrid_v2 import HybridRAGv2
 from boardops.workers import ensure_kafka_topics
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [ingest-worker] %(levelname)s %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s [ingest-worker] %(levelname)s %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 
@@ -68,19 +70,34 @@ async def process_ingest_event(
         except Exception as clean_exc:  # noqa: BLE001
             logger.debug("Staged file cleanup skipped for %s: %s", file_path, clean_exc)
 
-    with trace_span("worker.ingest.process", {"job_id": job_id, "filename": filename, "tenant_id": tenant_id}):
+    with trace_span(
+        "worker.ingest.process", {"job_id": job_id, "filename": filename, "tenant_id": tenant_id}
+    ):
         if hasattr(store, "get_ingest_job") and job_id:
             existing_job = await asyncio.to_thread(store.get_ingest_job, job_id)
             if existing_job and existing_job.get("status") == "COMPLETED":
-                return {"job_id": job_id, "status": "COMPLETED", "attempts": 0, "skipped_duplicate": True}
+                return {
+                    "job_id": job_id,
+                    "status": "COMPLETED",
+                    "attempts": 0,
+                    "skipped_duplicate": True,
+                }
 
         # 原子抢占入库作业（QUEUED -> PROCESSING），防止多 Worker 并发重复向量化
         if hasattr(store, "claim_ingest_job") and job_id:
             claimed = await asyncio.to_thread(store.claim_ingest_job, job_id)
             if not claimed:
-                existing_job = await asyncio.to_thread(store.get_ingest_job, job_id) if hasattr(store, "get_ingest_job") else None
+                existing_job = (
+                    await asyncio.to_thread(store.get_ingest_job, job_id)
+                    if hasattr(store, "get_ingest_job")
+                    else None
+                )
                 cur_status = (existing_job or {}).get("status", "UNKNOWN")
-                if existing_job is not None and cur_status in ("COMPLETED", "PROCESSING", "DLQ_FAILED"):
+                if existing_job is not None and cur_status in (
+                    "COMPLETED",
+                    "PROCESSING",
+                    "DLQ_FAILED",
+                ):
                     return {
                         "job_id": job_id,
                         "status": cur_status,
@@ -89,9 +106,13 @@ async def process_ingest_event(
                         "skipped_in_progress": cur_status == "PROCESSING",
                     }
                 # 兼容测试未预先写入 ingest_jobs 记录直接调用 process_ingest_event 的场景
-                await asyncio.to_thread(store.update_ingest_job, job_id, status="PROCESSING", retry_count=0)
+                await asyncio.to_thread(
+                    store.update_ingest_job, job_id, status="PROCESSING", retry_count=0
+                )
         else:
-            await asyncio.to_thread(store.update_ingest_job, job_id, status="PROCESSING", retry_count=0)
+            await asyncio.to_thread(
+                store.update_ingest_job, job_id, status="PROCESSING", retry_count=0
+            )
         last_err = ""
 
         # 目录越狱防护：拒绝消费指向 upload_staging_dir 之外的容器任意路径（如 /app/.env）
@@ -209,7 +230,12 @@ async def process_ingest_event(
             error_message=last_err[:500],
         )
         # 保留暂存文件以支持运维排查与 DLQ 重放（仅 COMPLETED 成功后才清理暂存文件）
-        return {"job_id": job_id, "status": "DLQ_FAILED", "attempts": max_retries, "error": last_err}
+        return {
+            "job_id": job_id,
+            "status": "DLQ_FAILED",
+            "attempts": max_retries,
+            "error": last_err,
+        }
 
 
 def _gc_expired_staged_files(staging_dir: Path | None, *, max_age_sec: float = 86_400.0) -> int:
@@ -245,7 +271,9 @@ async def _outbox_relay_loop(
     while stop_event is None or not stop_event.is_set():
         had_failure = False
         try:
-            events = await asyncio.to_thread(store.fetch_unpublished_outbox, 20, max_attempts=max_attempts)
+            events = await asyncio.to_thread(
+                store.fetch_unpublished_outbox, 20, max_attempts=max_attempts
+            )
             for ev in events:
                 try:
                     await producer.send_and_wait(
@@ -297,10 +325,16 @@ async def _outbox_relay_loop(
                                     job_id,
                                     status="DLQ_FAILED",
                                     retry_count=attempts,
-                                    error_message=f"Outbox relay exhausted after {attempts} attempts: {ev_exc}"[:500],
+                                    error_message=f"Outbox relay exhausted after {attempts} attempts: {ev_exc}"[
+                                        :500
+                                    ],
                                 )
                             except Exception as upd_exc:  # noqa: BLE001
-                                logger.debug("Failed to mark exhausted outbox job %s as DLQ_FAILED: %s", job_id, upd_exc)
+                                logger.debug(
+                                    "Failed to mark exhausted outbox job %s as DLQ_FAILED: %s",
+                                    job_id,
+                                    upd_exc,
+                                )
                         record_dlq_message("rag.ingest.dlq")
                     elif hasattr(store, "release_outbox_lock"):
                         try:
@@ -348,19 +382,29 @@ async def _ingest_consumer_loop(
                 if stop_event is not None and stop_event.is_set():
                     break
                 next_offset = int(msg.offset) + 1
+
                 def _safe_seek(target_tp: Any, offset_val: int) -> None:
                     if hasattr(consumer, "seek"):
                         try:
                             consumer.seek(target_tp, offset_val)
                         except Exception as seek_exc:  # noqa: BLE001
-                            logger.warning("Ingest consumer seek skipped (likely rebalanced) on %s: %s", target_tp, seek_exc)
+                            logger.warning(
+                                "Ingest consumer seek skipped (likely rebalanced) on %s: %s",
+                                target_tp,
+                                seek_exc,
+                            )
 
                 try:
                     event = json.loads(msg.value.decode("utf-8"))
                     if not isinstance(event, dict):
                         raise TypeError(f"Expected JSON object, got {type(event).__name__}")
                 except Exception as exc:  # noqa: BLE001
-                    logger.error("Malformed JSON in rag.ingest.tasks (tp=%s offset=%s): %s", tp, msg.offset, exc)
+                    logger.error(
+                        "Malformed JSON in rag.ingest.tasks (tp=%s offset=%s): %s",
+                        tp,
+                        msg.offset,
+                        exc,
+                    )
                     try:
                         await _send_dlq(
                             {
@@ -368,7 +412,9 @@ async def _ingest_consumer_loop(
                                 "job_id": f"malformed_{getattr(tp, 'partition', 0)}_{msg.offset}",
                                 "error": f"Malformed JSON: {exc}",
                                 "failed_at": datetime.now(UTC).isoformat(),
-                                "raw_preview": (msg.value or b"")[:512].decode("utf-8", errors="replace"),
+                                "raw_preview": (msg.value or b"")[:512].decode(
+                                    "utf-8", errors="replace"
+                                ),
                             }
                         )
                         record_dlq_message("rag.ingest.dlq")
@@ -391,7 +437,12 @@ async def _ingest_consumer_loop(
                     )
                     if res.get("skipped_in_progress"):
                         # 另一副本持有未过期租约：严禁提前提交偏移量（防持有者崩溃后任务永久丢失），seek 回退等待租约结果
-                        logger.info("Ingest job %s in progress on peer replica; seeking back tp=%s offset=%s", res.get("job_id"), tp, msg.offset)
+                        logger.info(
+                            "Ingest job %s in progress on peer replica; seeking back tp=%s offset=%s",
+                            res.get("job_id"),
+                            tp,
+                            msg.offset,
+                        )
                         _safe_seek(tp, msg.offset)
                         await asyncio.sleep(2.0)
                         break

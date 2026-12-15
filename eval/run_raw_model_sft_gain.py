@@ -81,7 +81,9 @@ def run_probe_for_model(gw: LLMGateway, model: str) -> dict[str, Any]:
         summary = aggregate_alarm_storm(sc.events)
         raw_payload = {
             "scenario_title": sc.title,
-            "first_abnormal": summary.first_abnormal_event.model_dump(mode="json") if summary.first_abnormal_event else None,
+            "first_abnormal": summary.first_abnormal_event.model_dump(mode="json")
+            if summary.first_abnormal_event
+            else None,
             "clusters": [c.model_dump(mode="json") for c in summary.clusters[:5]],
             "raw_registers": [
                 {"device": ev.device, "schema_id": ev.register_schema, "hex_value": ev.register_hex}
@@ -173,7 +175,9 @@ def main() -> None:
         r = run_probe_for_model(gw, m)
         print("   ", r, flush=True)
         rows.append(r)
-    OUT_PATH.write_text(json.dumps({"results": rows}, ensure_ascii=False, indent=2), encoding="utf-8")
+    OUT_PATH.write_text(
+        json.dumps({"results": rows}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     print(f"Saved: {OUT_PATH}", flush=True)
 
 

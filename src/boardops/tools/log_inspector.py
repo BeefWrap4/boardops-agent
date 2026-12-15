@@ -18,7 +18,7 @@ from boardops.ops.guardrails import INJECTION_PATTERNS, _normalize_for_guard
 from boardops.tools.register_tools import parse_register_hex
 
 _MAX_SINGLE_LOG_BYTES = 4 * 1024 * 1024  # 单日志文件读取上限 4 MiB 防 OOM
-_MAX_TOTAL_LOG_BYTES = 8 * 1024 * 1024   # 单次巡检总日志上限 8 MiB
+_MAX_TOTAL_LOG_BYTES = 8 * 1024 * 1024  # 单次巡检总日志上限 8 MiB
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 OFFLINE_LOGS_DIR = _PROJECT_ROOT / "data" / "offline_logs"
@@ -98,7 +98,10 @@ def inspect_log_bundle(
                 s_val = s_val[: _MAX_SINGLE_LOG_BYTES // 2]
             total_bytes += len(s_val.encode("utf-8", errors="ignore"))
             if total_bytes > _MAX_TOTAL_LOG_BYTES:
-                return {"ok": False, "error": f"传入日志总大小超出 {_MAX_TOTAL_LOG_BYTES // (1024 * 1024)} MiB 安全上限"}
+                return {
+                    "ok": False,
+                    "error": f"传入日志总大小超出 {_MAX_TOTAL_LOG_BYTES // (1024 * 1024)} MiB 安全上限",
+                }
             log_texts[Path(str(k)).name or str(k)] = s_val
         resolved_id = resolved_id or "inline_log_bundle"
     else:
@@ -111,7 +114,12 @@ def inspect_log_bundle(
                     "hint": "请指定 bundle_id（如 site_rru_memleak_patrol / site_hub_cpri_cascade）或提供原始日志路径。",
                 }
             safe_id = Path(resolved_id).name
-            if safe_id != resolved_id or ".." in resolved_id or "/" in resolved_id or "\\" in resolved_id:
+            if (
+                safe_id != resolved_id
+                or ".." in resolved_id
+                or "/" in resolved_id
+                or "\\" in resolved_id
+            ):
                 return {"ok": False, "error": f"非法日志包标识：{resolved_id}"}
             base_resolved = OFFLINE_LOGS_DIR.resolve()
             cand_dir = OFFLINE_LOGS_DIR / safe_id
@@ -133,7 +141,12 @@ def inspect_log_bundle(
         resolved_dir = target_dir.resolve()
         for log_name in ("run.log", "alarm.log", "blackbox.log", "os.log"):
             fpath = resolved_dir / log_name
-            if fpath.exists() and not fpath.is_symlink() and fpath.is_file() and fpath.resolve().is_relative_to(resolved_dir):
+            if (
+                fpath.exists()
+                and not fpath.is_symlink()
+                and fpath.is_file()
+                and fpath.resolve().is_relative_to(resolved_dir)
+            ):
                 txt = _read_text_bounded(fpath)
                 total_bytes += len(txt.encode("utf-8", errors="ignore"))
                 if total_bytes <= _MAX_TOTAL_LOG_BYTES:
@@ -180,16 +193,34 @@ def inspect_log_bundle(
             m = _LOG_LINE_RE.match(line)
             if not m:
                 continue
-            ts, lvl, mod, comp, msg = m.group("ts"), m.group("level"), m.group("module"), m.group("comp"), m.group("msg")
+            ts, lvl, mod, comp, msg = (
+                m.group("ts"),
+                m.group("level"),
+                m.group("module"),
+                m.group("comp"),
+                m.group("msg"),
+            )
             if m_ver:
                 module_versions[mod] = m_ver.group("ver")
             low_msg = msg.lower()
-            if noise_folding_enabled and lvl == "INFO" and ("heartbeat ok" in low_msg or "periodic sampling" in low_msg):
+            if (
+                noise_folding_enabled
+                and lvl == "INFO"
+                and ("heartbeat ok" in low_msg or "periodic sampling" in low_msg)
+            ):
                 noise_folded_lines += 1
                 continue
             if lvl in ("ERROR", "FATAL", "WARN"):
                 affected_modules.add(mod)
-                ev = {"ts": ts, "file": "run.log", "line": idx, "module": mod, "level": lvl, "component": comp, "msg": msg}
+                ev = {
+                    "ts": ts,
+                    "file": "run.log",
+                    "line": idx,
+                    "module": mod,
+                    "level": lvl,
+                    "component": comp,
+                    "msg": msg,
+                }
                 run_errors.append(ev)
                 timeline_events.append(ev)
                 if "timeout" in low_msg or "rc=-110" in low_msg or "alloc_slow" in low_msg:
@@ -264,7 +295,17 @@ def inspect_log_bundle(
             }
             if key not in first_seen_map and state == "ACTIVE":
                 first_seen_map[key] = rec
-                timeline_events.append({"ts": ts, "file": "alarm.log", "line": idx, "module": mod, "level": sev, "component": code_id, "msg": msg})
+                timeline_events.append(
+                    {
+                        "ts": ts,
+                        "file": "alarm.log",
+                        "line": idx,
+                        "module": mod,
+                        "level": sev,
+                        "component": code_id,
+                        "msg": msg,
+                    }
+                )
             else:
                 noise_folded_lines += 1
             latest_state[key] = rec
@@ -285,7 +326,9 @@ def inspect_log_bundle(
                         }
                     )
             if transition_count[key] >= 5:
-                alarm_flaps.append({"module": key[0], "alarm_code": key[1], "count": transition_count[key]})
+                alarm_flaps.append(
+                    {"module": key[0], "alarm_code": key[1], "count": transition_count[key]}
+                )
                 findings.append(
                     {
                         "category": "ALARM_FLAPPING",
@@ -310,13 +353,40 @@ def inspect_log_bundle(
             m_ver = _VERSION_RE.search(line)
             m = _LOG_LINE_RE.match(line)
             if m:
-                ts, lvl, mod, comp, msg = m.group("ts"), m.group("level"), m.group("module"), m.group("comp"), m.group("msg")
+                ts, lvl, mod, comp, msg = (
+                    m.group("ts"),
+                    m.group("level"),
+                    m.group("module"),
+                    m.group("comp"),
+                    m.group("msg"),
+                )
                 if m_ver:
                     module_versions[mod] = m_ver.group("ver")
                 affected_modules.add(mod)
-                blackbox_events.append({"ts": ts, "module": mod, "level": lvl, "msg": msg, "evidence": f"blackbox.log:L{idx}"})
-                timeline_events.append({"ts": ts, "file": "blackbox.log", "line": idx, "module": mod, "level": lvl, "component": comp, "msg": msg})
-                if any(k in msg.upper() for k in ("WATCHDOG_TIMEOUT", "HARD_FAULT", "KERNEL_PANIC", "STACK_TRACE")):
+                blackbox_events.append(
+                    {
+                        "ts": ts,
+                        "module": mod,
+                        "level": lvl,
+                        "msg": msg,
+                        "evidence": f"blackbox.log:L{idx}",
+                    }
+                )
+                timeline_events.append(
+                    {
+                        "ts": ts,
+                        "file": "blackbox.log",
+                        "line": idx,
+                        "module": mod,
+                        "level": lvl,
+                        "component": comp,
+                        "msg": msg,
+                    }
+                )
+                if any(
+                    k in msg.upper()
+                    for k in ("WATCHDOG_TIMEOUT", "HARD_FAULT", "KERNEL_PANIC", "STACK_TRACE")
+                ):
                     findings.append(
                         {
                             "category": "BLACKBOX_FATAL_RESET",
@@ -347,13 +417,24 @@ def inspect_log_bundle(
             m = _LOG_LINE_RE.match(raw.strip())
             if not m:
                 continue
-            ts, lvl, mod, comp, msg = m.group("ts"), m.group("level"), m.group("module"), m.group("comp"), m.group("msg")
+            ts, lvl, mod, comp, msg = (
+                m.group("ts"),
+                m.group("level"),
+                m.group("module"),
+                m.group("comp"),
+                m.group("msg"),
+            )
             m_rss = _RSS_RE.search(msg)
             if m_rss:
                 rss_series[(mod, m_rss.group("proc"))].append((ts, float(m_rss.group("rss")), idx))
                 continue
             low = msg.lower()
-            if lvl in ("WARN", "ERROR", "FATAL") or "timeout" in low or "lowmemorykiller" in low or "oom" in low:
+            if (
+                lvl in ("WARN", "ERROR", "FATAL")
+                or "timeout" in low
+                or "lowmemorykiller" in low
+                or "oom" in low
+            ):
                 affected_modules.add(mod)
                 sev = "CRITICAL" if ("lowmemorykiller" in low or "oom" in low) else "HIGH"
                 findings.append(
@@ -365,7 +446,17 @@ def inspect_log_bundle(
                         "evidence": f"os.log:L{idx}",
                     }
                 )
-                timeline_events.append({"ts": ts, "file": "os.log", "line": idx, "module": mod, "level": lvl, "component": comp, "msg": msg})
+                timeline_events.append(
+                    {
+                        "ts": ts,
+                        "file": "os.log",
+                        "line": idx,
+                        "module": mod,
+                        "level": lvl,
+                        "component": comp,
+                        "msg": msg,
+                    }
+                )
             m_pwr = _OPT_POWER_RE.search(msg)
             if m_pwr and float(m_pwr.group("pwr")) < -12.5:
                 affected_modules.add(mod)
@@ -419,7 +510,9 @@ def inspect_log_bundle(
             m_reg = _REG_DUMP_RE.search(line)
             if m_reg:
                 try:
-                    parsed = parse_register_hex(m_reg.group("schema"), m_reg.group("hex")).model_dump(mode="json")
+                    parsed = parse_register_hex(
+                        m_reg.group("schema"), m_reg.group("hex")
+                    ).model_dump(mode="json")
                     parsed["evidence"] = f"{extra_name}:L{idx}"
                     decoded_registers.append(parsed)
                 except ValueError:
@@ -446,10 +539,34 @@ def inspect_log_bundle(
                         }
                     )
                     timeline_events.append(
-                        {"ts": ts, "file": extra_name, "line": idx, "module": mod, "level": lvl, "component": comp, "msg": msg}
+                        {
+                            "ts": ts,
+                            "file": extra_name,
+                            "line": idx,
+                            "module": mod,
+                            "level": lvl,
+                            "component": comp,
+                            "msg": msg,
+                        }
                     )
-            elif any(k in low for k in ("fatal", "panic", "watchdog", "hard_fault", "error", "oom", "unlock", "los")):
-                sev = "CRITICAL" if any(k in low for k in ("fatal", "panic", "watchdog", "hard_fault", "oom")) else "HIGH"
+            elif any(
+                k in low
+                for k in (
+                    "fatal",
+                    "panic",
+                    "watchdog",
+                    "hard_fault",
+                    "error",
+                    "oom",
+                    "unlock",
+                    "los",
+                )
+            ):
+                sev = (
+                    "CRITICAL"
+                    if any(k in low for k in ("fatal", "panic", "watchdog", "hard_fault", "oom"))
+                    else "HIGH"
+                )
                 findings.append(
                     {
                         "category": "GENERIC_LOG_ANOMALY",

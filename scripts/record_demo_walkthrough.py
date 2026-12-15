@@ -40,7 +40,9 @@ def _add_caption_banner(img: Image.Image, step_label: str) -> Image.Image:
     return canvas
 
 
-def _snap_frame(page: Any, frames: list[tuple[Image.Image, int]], caption: str, duration_ms: int = 2400) -> None:
+def _snap_frame(
+    page: Any, frames: list[tuple[Image.Image, int]], caption: str, duration_ms: int = 2400
+) -> None:
     raw = page.screenshot(full_page=False)
     im = Image.open(io.BytesIO(raw)).convert("RGB")
     im = im.resize((1080, 720), Image.Resampling.LANCZOS)
@@ -71,19 +73,30 @@ def main() -> None:
 
         # Frame 1: Bright Studio v4.3 通用工作台首页
         admin_user = os.getenv("BOARDOPS_ADMIN_USER", "admin")
-        admin_pass = os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+        admin_pass = (
+            os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+        )
         page.goto(f"{BASE_URL}/", wait_until="networkidle", timeout=30000)
         if page.locator("#login-modal").is_visible():
             if not admin_pass:
-                raise RuntimeError("AUTH_MODE=required 下需要设置 BOARDOPS_ADMIN_PASSWORD 或 BOOTSTRAP_ADMIN_PASSWORD")
+                raise RuntimeError(
+                    "AUTH_MODE=required 下需要设置 BOARDOPS_ADMIN_PASSWORD 或 BOOTSTRAP_ADMIN_PASSWORD"
+                )
             page.fill("#login-user", admin_user)
             page.fill("#login-pass", admin_pass)
             page.click("#login-form button[type='submit']")
             page.locator("#login-modal").wait_for(state="hidden", timeout=15000)
         page.wait_for_selector("#tools-menu-btn", timeout=15000)
-        page.wait_for_function("() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000)
+        page.wait_for_function(
+            "() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000
+        )
         page.wait_for_timeout(600)
-        _snap_frame(page, frames, "1/6  BoardOps v4.2 通用微内核工作台：4 大标准插件 + 动态外部 MCP + 真实 JWT 身份切换", 2600)
+        _snap_frame(
+            page,
+            frames,
+            "1/6  BoardOps v4.2 通用微内核工作台：4 大标准插件 + 动态外部 MCP + 真实 JWT 身份切换",
+            2600,
+        )
 
         # Turn 1: /decode 确定性位域解码
         page.fill("#chat-input", "/decode LMK04828 0x182 0x05")
@@ -95,15 +108,27 @@ def main() -> None:
         page.wait_for_timeout(400)
 
         # Turn 2: 触发 spi_bus_lockout 诊断 + 对话内 PreToolUse HITL 审批卡
-        page.fill("#chat-input", "帮我排查 spi_bus_lockout 场景，如果确认是 SPI 写保护锁问题，请申请解锁修复。")
+        page.fill(
+            "#chat-input",
+            "帮我排查 spi_bus_lockout 场景，如果确认是 SPI 写保护锁问题，请申请解锁修复。",
+        )
         page.click("#send-btn")
         approve_btn = page.locator("button:has-text('批准并执行')").first
         approve_btn.wait_for(state="visible", timeout=90000)
-        page.wait_for_function("() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000)
-        page.evaluate("() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }")
+        page.wait_for_function(
+            "() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000
+        )
+        page.evaluate(
+            "() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }"
+        )
         page.wait_for_timeout(500)
         page.screenshot(path=str(chat_png), full_page=False)
-        _snap_frame(page, frames, "2/6  确定性位域解码 + 证据链 + 对话内 PreToolUse HITL 高危写审批卡（KV Hash & FinOps 配额实时更新）", 3000)
+        _snap_frame(
+            page,
+            frames,
+            "2/6  确定性位域解码 + 证据链 + 对话内 PreToolUse HITL 高危写审批卡（KV Hash & FinOps 配额实时更新）",
+            3000,
+        )
 
         # Frame 3: 点击 [批准并执行] 完成 JWT 验签跨副本写回
         approve_btn.click()
@@ -111,18 +136,33 @@ def main() -> None:
             "() => document.body.innerText.includes('PLL_LOCKED') || document.body.innerText.includes('已批准并完成受控执行')",
             timeout=60000,
         )
-        page.evaluate("() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }")
+        page.evaluate(
+            "() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }"
+        )
         page.wait_for_timeout(500)
         summary["approval_executed_ok"] = True
-        _snap_frame(page, frames, "3/6  点击 [批准并执行] -> 服务端 JWT 验签幂等恢复 -> 独立 MCP 写回 PLL_LOCKED", 2600)
+        _snap_frame(
+            page,
+            frames,
+            "3/6  点击 [批准并执行] -> 服务端 JWT 验签幂等恢复 -> 独立 MCP 写回 PLL_LOCKED",
+            2600,
+        )
 
         # Frame 4: 演示模式下展示切 guest 降权（生产强鉴权模式下跳过免密切换）
         page.click("#user-menu-btn")
         page.wait_for_timeout(250)
-        if page.locator("#identity-picker").is_visible() and not page.locator("#identity-picker").is_disabled():
+        if (
+            page.locator("#identity-picker").is_visible()
+            and not page.locator("#identity-picker").is_disabled()
+        ):
             page.select_option("#identity-picker", "guest_user")
             page.wait_for_timeout(900)
-            _snap_frame(page, frames, "4/6  一键切换外部访客 (guest L0)：服务端换签真 JWT，写插件自动禁用 + 跨用户会话零泄漏", 2600)
+            _snap_frame(
+                page,
+                frames,
+                "4/6  一键切换外部访客 (guest L0)：服务端换签真 JWT，写插件自动禁用 + 跨用户会话零泄漏",
+                2600,
+            )
         else:
             page.keyboard.press("Escape")
 
@@ -147,14 +187,26 @@ def main() -> None:
             timeout=15000,
         )
         page.wait_for_timeout(1200)
-        _snap_frame(page, frames, "5/6  /admin 监控台（零代审批红线）：6 大实时 KPI + 120Q RAG / SFT-DPO / vLLM / 13 容器图表", 2800)
+        _snap_frame(
+            page,
+            frames,
+            "5/6  /admin 监控台（零代审批红线）：6 大实时 KPI + 120Q RAG / SFT-DPO / vLLM / 13 容器图表",
+            2800,
+        )
 
         # 滚动到 v4.2 路由基准 & 30/30 红队安全图表与静态 IAM Tab
         page.click("#tab-btn-iam")
-        page.wait_for_function("() => document.querySelectorAll('#iam-users-tbody tr').length >= 1", timeout=10000)
+        page.wait_for_function(
+            "() => document.querySelectorAll('#iam-users-tbody tr').length >= 1", timeout=10000
+        )
         page.locator("#chart-redteam-30").scroll_into_view_if_needed()
         page.wait_for_timeout(600)
-        _snap_frame(page, frames, "6/6  v4.2 40Q 通用路由基准 + 30/30 安全红队得分 + 防风暴 SIEM 遥测 + 静态 IAM 治理", 3200)
+        _snap_frame(
+            page,
+            frames,
+            "6/6  v4.2 40Q 通用路由基准 + 30/30 安全红队得分 + 防风暴 SIEM 遥测 + 静态 IAM 治理",
+            3200,
+        )
 
         # 滚回顶部捕获整页高清 /admin 截图（杜绝 sticky 顶栏中段遮挡）
         page.evaluate("() => window.scrollTo(0, 0)")
@@ -162,7 +214,9 @@ def main() -> None:
         page.screenshot(path=str(admin_png), full_page=True)
 
         admin_text = page.inner_text("body")
-        summary["admin_zero_approval_buttons"] = page.locator("button:has-text('批准并执行')").count() == 0
+        summary["admin_zero_approval_buttons"] = (
+            page.locator("button:has-text('批准并执行')").count() == 0
+        )
         summary["redteam_chart_visible"] = "30/30" in admin_text
         summary["iam_users_rendered"] = page.locator("#iam-users-tbody tr").count()
         browser.close()
@@ -186,7 +240,12 @@ def main() -> None:
     summary["console_errors"] = console_errors
     summary["page_errors"] = page_errors
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    if console_errors or page_errors or not summary.get("admin_zero_approval_buttons") or not summary.get("approval_executed_ok"):
+    if (
+        console_errors
+        or page_errors
+        or not summary.get("admin_zero_approval_buttons")
+        or not summary.get("approval_executed_ok")
+    ):
         sys.exit(1)
 
 

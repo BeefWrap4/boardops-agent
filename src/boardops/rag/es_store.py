@@ -77,7 +77,14 @@ def _extract_exact_register_terms(query_text: str, *, limit: int = 32) -> list[s
 
     for raw_h in _H_SUFFIX_REG_QUERY_RE.findall(query_text):
         val = int(raw_h, 16)
-        for cand in (f"0x{val:x}", f"0x{val:X}", f"0x{val:02x}", f"0x{val:02X}", f"{raw_h.lower()}h", f"{raw_h.upper()}h"):
+        for cand in (
+            f"0x{val:x}",
+            f"0x{val:X}",
+            f"0x{val:02x}",
+            f"0x{val:02X}",
+            f"{raw_h.lower()}h",
+            f"{raw_h.upper()}h",
+        ):
             _add(cand)
 
     for num in _SHORT_REG_QUERY_RE.findall(query_text):
@@ -153,7 +160,9 @@ class ElasticsearchRetrievalStore:
             logger.debug("ES plugin probe failed, falling back to standard analyzer: %s", exc)
         return False
 
-    def build_index_body(self, vector_dim: int, *, ik_enabled: bool | None = None) -> dict[str, Any]:
+    def build_index_body(
+        self, vector_dim: int, *, ik_enabled: bool | None = None
+    ) -> dict[str, Any]:
         """构建 ES 8.x 索引 Settings 与 Mapping（int8_hnsw + 硬件词元 + 强类型 ACL 字段）。"""
         use_ik = self.use_ik_analyzer if ik_enabled is None else bool(ik_enabled)
         text_analyzer = "ik_max_word" if use_ik else "standard"
@@ -247,14 +256,18 @@ class ElasticsearchRetrievalStore:
             if resp.status_code == 400 and "resource_already_exists_exception" in resp.text:
                 self._index_ready = True
                 return
-            raise RuntimeError(f"ES 创建索引 '{self.collection_name}' 失败 ({resp.status_code}): {resp.text[:400]}")
+            raise RuntimeError(
+                f"ES 创建索引 '{self.collection_name}' 失败 ({resp.status_code}): {resp.text[:400]}"
+            )
         self._index_ready = True
 
     def delete_index(self) -> None:
         self._index_ready = False
         resp = self._client.delete(f"/{self.collection_name}")
         if resp.status_code not in (200, 404):
-            raise RuntimeError(f"ES 删除索引 '{self.collection_name}' 失败 ({resp.status_code}): {resp.text[:400]}")
+            raise RuntimeError(
+                f"ES 删除索引 '{self.collection_name}' 失败 ({resp.status_code}): {resp.text[:400]}"
+            )
 
     def upsert_chunks(
         self,
@@ -287,7 +300,10 @@ class ElasticsearchRetrievalStore:
                 if vec is not None:
                     doc["dense_vector"] = [float(x) for x in vec]
                 ndjson_lines.append(
-                    json.dumps({"index": {"_index": self.collection_name, "_id": chunk.chunk_id}}, ensure_ascii=False)
+                    json.dumps(
+                        {"index": {"_index": self.collection_name, "_id": chunk.chunk_id}},
+                        ensure_ascii=False,
+                    )
                 )
                 ndjson_lines.append(json.dumps(doc, ensure_ascii=False))
             body_str = "\n".join(ndjson_lines) + "\n"
@@ -359,7 +375,9 @@ class ElasticsearchRetrievalStore:
         params: dict[str, str] = {"conflicts": "proceed"}
         if self.refresh_on_write:
             params["refresh"] = "true"
-        resp = self._client.post(f"/{self.collection_name}/_delete_by_query", params=params, json=query_body)
+        resp = self._client.post(
+            f"/{self.collection_name}/_delete_by_query", params=params, json=query_body
+        )
         if resp.status_code not in (200, 404):
             raise RuntimeError(f"ES _delete_by_query 失败 ({resp.status_code}): {resp.text[:400]}")
 
@@ -538,7 +556,9 @@ class ElasticsearchRetrievalStore:
 
         dense_weight = 1.0 if has_exact_reg else 1.45
         bm25_weight = 1.55 if has_exact_reg else 1.0
-        fused = rrf_fuse(dense_ids, bm25_ids, k=60, dense_weight=dense_weight, bm25_weight=bm25_weight)
+        fused = rrf_fuse(
+            dense_ids, bm25_ids, k=60, dense_weight=dense_weight, bm25_weight=bm25_weight
+        )
 
         out: list[RetrievedDocument] = []
         for cid, score in fused[: max(top_k, recall_k)]:

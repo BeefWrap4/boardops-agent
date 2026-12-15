@@ -153,7 +153,9 @@ class MultimodalHardwareAnalyzer:
         if len(image_bytes) > 10 * 1024 * 1024:
             raise ValueError("上传图片大小超过 10 MiB 安全上限，已拒绝解析。")
         if not validate_image_magic_bytes(image_bytes, mime_type):
-            raise ValueError(f"上传图片二进制魔数与声明 MIME 类型 '{mime_type}' 不匹配，已拒绝解析。")
+            raise ValueError(
+                f"上传图片二进制魔数与声明 MIME 类型 '{mime_type}' 不匹配，已拒绝解析。"
+            )
         cloud_allowed = (
             self.settings.demo_mode
             or is_cloud_provider(self.settings.default_llm_provider)
@@ -226,7 +228,11 @@ class MultimodalHardwareAnalyzer:
             assert interaction is not None
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             usage = interaction.usage
-            warnings_out = [f"外发云端前已自动脱敏敏感字段：{', '.join(redacted_tags)}"] if redacted_tags else []
+            warnings_out = (
+                [f"外发云端前已自动脱敏敏感字段：{', '.join(redacted_tags)}"]
+                if redacted_tags
+                else []
+            )
             return MultimodalAnalysisResult(
                 provider="gemini",
                 model=active_model,
@@ -242,7 +248,10 @@ class MultimodalHardwareAnalyzer:
         cand_local_m = (model or "").strip()
         if not cand_local_m or (
             cand_local_m == self.settings.local_llm_model
-            and not any(tag in cand_local_m.lower() for tag in ("llava", "-vl", "vision", "minicpm-v", "gemma3"))
+            and not any(
+                tag in cand_local_m.lower()
+                for tag in ("llava", "-vl", "vision", "minicpm-v", "gemma3")
+            )
         ):
             active_model = "llava:latest"
         else:

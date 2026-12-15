@@ -24,7 +24,9 @@ from boardops.ops.telemetry import record_mcp_tool_call, trace_span
 logger = logging.getLogger(__name__)
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
-_FORBIDDEN_OVERRIDE_HEADERS = frozenset({"host", "content-length", "transfer-encoding", "connection", "content-type"})
+_FORBIDDEN_OVERRIDE_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection", "content-type"}
+)
 _MAX_MCP_RESPONSE_BYTES = 4 * 1024 * 1024
 _MAX_SCHEMA_CACHE_ENTRIES = 256
 _NEGATIVE_CACHE_TTL_SEC = 30.0
@@ -91,7 +93,11 @@ class MCPHub:
         deadline_mono: float | None = None,
     ) -> dict[str, Any]:
         ctype = (resp.headers.get("content-type") or "").lower()
-        deadline = deadline_mono if deadline_mono is not None else (time.monotonic() + max(5.0, float(self.timeout_sec)))
+        deadline = (
+            deadline_mono
+            if deadline_mono is not None
+            else (time.monotonic() + max(5.0, float(self.timeout_sec)))
+        )
         if "text/event-stream" in ctype:
             last_obj: dict[str, Any] = {}
             data_lines: list[str] = []
@@ -103,7 +109,9 @@ class MCPHub:
                     raise TimeoutError("MCP SSE response exceeded total wall-clock deadline")
                 total_bytes += len(chunk)
                 if total_bytes > _MAX_MCP_RESPONSE_BYTES:
-                    raise ValueError(f"MCP response exceeds {_MAX_MCP_RESPONSE_BYTES} bytes safety cap")
+                    raise ValueError(
+                        f"MCP response exceeds {_MAX_MCP_RESPONSE_BYTES} bytes safety cap"
+                    )
                 buf += chunk.decode(encoding, errors="replace")
                 while "\n" in buf:
                     raw_line, buf = buf.split("\n", 1)
@@ -124,7 +132,9 @@ class MCPHub:
                             obj_id = str(obj.get("id") or "")
                             if expected_id and obj_id == expected_id:
                                 return obj
-                            if ("result" in obj or "error" in obj) and (not expected_id or not obj_id or obj_id == expected_id):
+                            if ("result" in obj or "error" in obj) and (
+                                not expected_id or not obj_id or obj_id == expected_id
+                            ):
                                 return obj
             if buf.strip().startswith("data:"):
                 data_lines.append(buf.strip()[5:].lstrip())
@@ -172,7 +182,10 @@ class MCPHub:
 
     def _set_schema_cache(self, cache_key: str, ts: float, tools: list[dict[str, Any]]) -> None:
         with self._cache_lock:
-            if len(self._schema_cache) >= _MAX_SCHEMA_CACHE_ENTRIES and cache_key not in self._schema_cache:
+            if (
+                len(self._schema_cache) >= _MAX_SCHEMA_CACHE_ENTRIES
+                and cache_key not in self._schema_cache
+            ):
                 oldest = min(self._schema_cache.items(), key=lambda kv: kv[1][0])[0]
                 self._schema_cache.pop(oldest, None)
             self._schema_cache[cache_key] = (ts, tools)
@@ -196,7 +209,9 @@ class MCPHub:
             if hit is not None and now - hit[0] < self.schema_ttl_sec:
                 return list(hit[1])
             if neg_ts is not None and now - neg_ts < _NEGATIVE_CACHE_TTL_SEC:
-                raise _NegativeCacheHitError("MCP server recently failed probe (negative cache cooldown)")
+                raise _NegativeCacheHitError(
+                    "MCP server recently failed probe (negative cache cooldown)"
+                )
 
         pinned_ip = self._revalidate_url(url, allow_private=allow_private)
         req_headers = {
@@ -215,7 +230,9 @@ class MCPHub:
         deadline_mono = time.monotonic() + max(5.0, float(self.timeout_sec))
         with (
             trace_span("mcp_hub.list_tools", {"mcp.url": safe_url}),
-            build_pinned_httpx_client(url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+            build_pinned_httpx_client(
+                url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False
+            ) as client,
             client.stream("POST", url, json=payload, headers=req_headers) as resp,
         ):
             resp.raise_for_status()
@@ -256,11 +273,15 @@ class MCPHub:
             try:
                 deadline_mono = time.monotonic() + max(5.0, float(self.timeout_sec))
                 with (
-                    build_pinned_httpx_client(url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+                    build_pinned_httpx_client(
+                        url, pinned_ip=pinned_ip, timeout=self.timeout_sec, follow_redirects=False
+                    ) as client,
                     client.stream("POST", url, json=payload, headers=req_headers) as resp,
                 ):
                     resp.raise_for_status()
-                    body = self._parse_rpc_response(resp, expected_id=rpc_id, deadline_mono=deadline_mono)
+                    body = self._parse_rpc_response(
+                        resp, expected_id=rpc_id, deadline_mono=deadline_mono
+                    )
                 if "error" in body:
                     record_mcp_tool_call(tool_name, "mcp_hub", "rpc_error")
                     metric_recorded = True
@@ -274,9 +295,17 @@ class MCPHub:
                 metric_recorded = True
                 structured = res_obj.get("structuredContent")
                 if structured is not None:
-                    return structured["result"] if isinstance(structured, dict) and list(structured.keys()) == ["result"] else structured
+                    return (
+                        structured["result"]
+                        if isinstance(structured, dict) and list(structured.keys()) == ["result"]
+                        else structured
+                    )
                 blocks = res_obj.get("content") or []
-                texts = [str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+                texts = [
+                    str(b.get("text", ""))
+                    for b in blocks
+                    if isinstance(b, dict) and b.get("type") == "text"
+                ]
                 joined = "\n".join(texts).strip()
                 if not joined:
                     return {}
@@ -366,7 +395,11 @@ class MCPHub:
             return []
         if tenant_id is not None and rec.get("tenant_id") and rec["tenant_id"] != tenant_id:
             return []
-        if user_id is not None and rec.get("owner_scope") == "user" and rec.get("owner_user_id") != user_id:
+        if (
+            user_id is not None
+            and rec.get("owner_scope") == "user"
+            and rec.get("owner_user_id") != user_id
+        ):
             return []
         aad = f"{rec.get('tenant_id', 'default')}:{server_id}"
         try:
@@ -404,16 +437,22 @@ class MCPHub:
         except TypeError:
             rec = self.store.get_runtime_mcp_server(server_id)
         if not rec or not rec.get("enabled"):
-            raise PermissionError(f"Runtime MCP server '{server_id}' not found, disabled, or forbidden")
+            raise PermissionError(
+                f"Runtime MCP server '{server_id}' not found, disabled, or forbidden"
+            )
         if rec["tenant_id"] != tenant_id:
             raise PermissionError("Cross-tenant runtime MCP access denied")
         if rec["owner_scope"] == "user" and rec["owner_user_id"] != user_id:
-            raise PermissionError("Personal runtime MCP credentials cannot be accessed by another user")
+            raise PermissionError(
+                "Personal runtime MCP credentials cannot be accessed by another user"
+            )
         aad = f"{tenant_id}:{server_id}"
         headers = self._decrypt_headers(rec.get("encrypted_headers") or "", aad=aad)
         return self.call_remote_tool(rec["url"], tool_name, arguments, headers=headers)
 
-    def _decrypt_headers(self, encrypted_blob: str, *, aad: str = "boardops-mcp-secret-v4") -> dict[str, str]:
+    def _decrypt_headers(
+        self, encrypted_blob: str, *, aad: str = "boardops-mcp-secret-v4"
+    ) -> dict[str, str]:
         if not encrypted_blob:
             return {}
         try:
@@ -421,4 +460,6 @@ class MCPHub:
             return {str(k): str(v) for k, v in raw.items()}
         except Exception as exc:
             logger.error("Failed to decrypt runtime MCP auth headers (Fail-Closed): %s", exc)
-            raise RuntimeError("外部 MCP 认证凭据解密失败（密钥不匹配或密文损坏），已 Fail-Closed 拦截") from exc
+            raise RuntimeError(
+                "外部 MCP 认证凭据解密失败（密钥不匹配或密文损坏），已 Fail-Closed 拦截"
+            ) from exc

@@ -242,10 +242,17 @@ class UniversalAgentLoop:
                                 endpoint="/chat/stream",
                                 provider=str(item.get("provider") or eff_provider),
                                 model=str(item.get("model") or eff_model),
-                                latency_ms=float(item.get("latency_ms") or round((time.perf_counter() - t_del) * 1000.0, 2)),
+                                latency_ms=float(
+                                    item.get("latency_ms")
+                                    or round((time.perf_counter() - t_del) * 1000.0, 2)
+                                ),
                                 input_summary=str(message or "")[:240],
-                                output_summary=str(item.get("answer") or item.get("reply") or "")[:320],
-                                total_tokens=0 if is_free_fastpath else int(item.get("total_tokens") or 0),
+                                output_summary=str(item.get("answer") or item.get("reply") or "")[
+                                    :320
+                                ],
+                                total_tokens=0
+                                if is_free_fastpath
+                                else int(item.get("total_tokens") or 0),
                                 cache_hit=bool(item.get("cache_hit")),
                                 verified=not bool(item.get("blocked")),
                                 retry_count=0,
@@ -253,7 +260,10 @@ class UniversalAgentLoop:
                                     "session_id": eff_sid,
                                     "run_id": req_run_id,
                                     "fastpath": True,
-                                    "tools": [f"{s.get('plugin')}/{s.get('tool')}" for s in delegated_steps[:12]],
+                                    "tools": [
+                                        f"{s.get('plugin')}/{s.get('tool')}"
+                                        for s in delegated_steps[:12]
+                                    ],
                                 },
                                 tenant_id=principal.tenant_id,
                                 owner_user_id=principal.user_id,
@@ -455,7 +465,10 @@ class UniversalAgentLoop:
                     active_provider, active_model, _ = self.llm.route_for_security_level(
                         active_provider, active_model, security_level=sess_max_sec
                     )
-                elif is_cloud_provider(active_provider) and not self.settings.allow_cloud_fallback_for_confidential:
+                elif (
+                    is_cloud_provider(active_provider)
+                    and not self.settings.allow_cloud_fallback_for_confidential
+                ):
                     active_provider = "local"
                     active_model = self.settings.local_llm_model
             used_model = active_model
@@ -513,7 +526,11 @@ class UniversalAgentLoop:
         if requested_plugins:
             for raw_ep in requested_plugins:
                 ep = str(raw_ep or "").strip()
-                if ep.startswith(("mcp-", "mcp_")) and ep not in allowed_names and can_use_plugin(principal, ep, "read-only"):
+                if (
+                    ep.startswith(("mcp-", "mcp_"))
+                    and ep not in allowed_names
+                    and can_use_plugin(principal, ep, "read-only")
+                ):
                     allowed_names.append(ep)
         return sorted(allowed_names), access_modes
 
@@ -534,7 +551,10 @@ class UniversalAgentLoop:
         t0 = time.perf_counter()
 
         def _is_cancelled() -> bool:
-            return bool(cancel_token.is_cancelled() or (child_cancel_token is not None and child_cancel_token.is_cancelled()))
+            return bool(
+                cancel_token.is_cancelled()
+                or (child_cancel_token is not None and child_cancel_token.is_cancelled())
+            )
 
         _, access_modes = self._filter_permitted_plugins(principal, enabled_plugins)
         visible_tools = self.tool_hub.list_visible_tools(
@@ -547,7 +567,8 @@ class UniversalAgentLoop:
         sub_tools = [
             t
             for t in visible_tools
-            if t.risk_level == "read" and t.full_name not in ("builtin__spawn_subagent", "builtin__memory_save")
+            if t.risk_level == "read"
+            and t.full_name not in ("builtin__spawn_subagent", "builtin__memory_save")
         ]
         stable_prefix, _ = self.registry.build_stable_kv_prefix(enabled_plugins)
         sub_msgs: list[dict[str, Any]] = [
@@ -639,7 +660,10 @@ class UniversalAgentLoop:
                         {
                             "id": c.call_id,
                             "type": "function",
-                            "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)},
+                            "function": {
+                                "name": c.name,
+                                "arguments": json.dumps(c.arguments, ensure_ascii=False),
+                            },
                         }
                         for c in bounded_calls
                     ],
@@ -652,7 +676,10 @@ class UniversalAgentLoop:
                 desc = self.tool_hub.resolve_descriptor(c.name, sub_tools)
                 if desc is None or desc.risk_level != "read":
                     res_str = json.dumps(
-                        {"blocked": True, "error": f"Tool '{c.name}' unavailable or non-read-only in subagent"},
+                        {
+                            "blocked": True,
+                            "error": f"Tool '{c.name}' unavailable or non-read-only in subagent",
+                        },
                         ensure_ascii=False,
                     )
                 else:
@@ -664,7 +691,9 @@ class UniversalAgentLoop:
                         tainted_by_external=sub_tainted,
                     )
                     if gate.decision != "allow":
-                        res_str = json.dumps({"blocked": True, "reason": gate.message}, ensure_ascii=False)
+                        res_str = json.dumps(
+                            {"blocked": True, "reason": gate.message}, ensure_ascii=False
+                        )
                     else:
                         try:
                             raw = self.tool_hub.invoke(
@@ -688,7 +717,9 @@ class UniversalAgentLoop:
                             res_str = post.safe_content
                         except Exception as exc:  # noqa: BLE001
                             res_str = json.dumps({"error": str(exc)}, ensure_ascii=False)
-                sub_msgs.append({"role": "tool", "tool_call_id": c.call_id, "name": c.name, "content": res_str})
+                sub_msgs.append(
+                    {"role": "tool", "tool_call_id": c.call_id, "name": c.name, "content": res_str}
+                )
         return {
             "role": role,
             "summary": final_text or "子代理已完成信息采集。",
@@ -727,7 +758,12 @@ class UniversalAgentLoop:
             quota_info = self.quota.check_pre_request(principal)
         except QuotaExceededError as qerr:
             yield {"event": "error", "code": 429, "message": str(qerr)}
-            yield {"event": "done", "session_id": sid, "answer": f"⚠️ 配额已达上限：{qerr}", "quota_exceeded": True}
+            yield {
+                "event": "done",
+                "session_id": sid,
+                "answer": f"⚠️ 配额已达上限：{qerr}",
+                "quota_exceeded": True,
+            }
             return
 
         user_plugin_settings: dict[str, Any] = {}
@@ -741,16 +777,22 @@ class UniversalAgentLoop:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Failed to load user plugin settings: %s", exc)
         eff_requested_plugins = enabled_plugins
-        if eff_requested_plugins is None and isinstance(user_plugin_settings.get("default_enabled_plugins"), list):
+        if eff_requested_plugins is None and isinstance(
+            user_plugin_settings.get("default_enabled_plugins"), list
+        ):
             eff_requested_plugins = list(user_plugin_settings["default_enabled_plugins"])
-        disabled_tools_set = {str(x) for x in (user_plugin_settings.get("disabled_tools") or []) if str(x).strip()}
+        disabled_tools_set = {
+            str(x) for x in (user_plugin_settings.get("disabled_tools") or []) if str(x).strip()
+        }
         user_plugin_configs = (
             user_plugin_settings.get("plugin_configs")
             if isinstance(user_plugin_settings.get("plugin_configs"), dict)
             else {}
         )
 
-        active_plugins, access_modes = self._filter_permitted_plugins(principal, eff_requested_plugins)
+        active_plugins, access_modes = self._filter_permitted_plugins(
+            principal, eff_requested_plugins
+        )
         # 0.5 统一编排委托：guarded_standard 模式下优先匹配已注册的确定性快路径委托器
         if permission_preset == "guarded_standard" and self._fastpath_delegators:
             fp_ctx: dict[str, Any] = {
@@ -771,7 +813,9 @@ class UniversalAgentLoop:
                     yield from self._run_delegated_fastpath(fp_streamer, fp_ctx)
                     return
 
-        cancel_token = self.cancel_registry.create(rid, tenant_id=principal.tenant_id, user_id=principal.user_id)
+        cancel_token = self.cancel_registry.create(
+            rid, tenant_id=principal.tenant_id, user_id=principal.user_id
+        )
         usage_acc: dict[str, Any] = {
             "in": 0,
             "out": 0,
@@ -880,7 +924,9 @@ class UniversalAgentLoop:
                 usage_acc["cached"] += int(comp.get("cached_tokens") or 0)
                 if comp.get("model"):
                     usage_acc["model"] = str(comp["model"])
-                quota_after = self._flush_unbilled_usage(principal, usage_acc) or self.quota.get_principal_quota_snapshot(principal)
+                quota_after = self._flush_unbilled_usage(
+                    principal, usage_acc
+                ) or self.quota.get_principal_quota_snapshot(principal)
                 ans = (
                     f"已完成会话上下文压缩（清理 `{comp['compacted_turns_removed']}` 条历史轮次，"
                     f"生成 `{comp['summary_chars']}` 字符精炼锚点）：\n\n> {comp['summary_text']}"
@@ -921,7 +967,9 @@ class UniversalAgentLoop:
                 return
 
             # 5. 解析显式 `/use <plugin>` 或插件自带 `/cmd`
-            pinned_plugin, matched_cmd, cmd_rest = self.registry.match_slash_command(safe_message, active_plugins)
+            pinned_plugin, matched_cmd, cmd_rest = self.registry.match_slash_command(
+                safe_message, active_plugins
+            )
             if matched_cmd and matched_cmd in self._slash_handlers:
                 fast_gen = self._slash_handlers[matched_cmd](
                     {
@@ -958,7 +1006,11 @@ class UniversalAgentLoop:
             messages: list[dict[str, Any]] = [{"role": "system", "content": stable_prefix}]
             for turn in history:
                 role_mapped = "user" if turn.role == "system_context" else turn.role
-                content = f"[历史压缩锚点] {turn.content}" if turn.role == "system_context" else turn.content
+                content = (
+                    f"[历史压缩锚点] {turn.content}"
+                    if turn.role == "system_context"
+                    else turn.content
+                )
                 if session_tainted and turn.role in ("assistant", "system_context"):
                     hist_nonce = uuid.uuid4().hex[:8]
                     escaped_c = re.sub(
@@ -1029,10 +1081,20 @@ class UniversalAgentLoop:
             self._flush_unbilled_usage(principal, usage_acc)
             self.cancel_registry.release(rid)
 
-    def _flush_unbilled_usage(self, principal: Principal, usage_acc: dict[str, Any]) -> dict[str, Any] | None:
+    def _flush_unbilled_usage(
+        self, principal: Principal, usage_acc: dict[str, Any]
+    ) -> dict[str, Any] | None:
         """幂等补记尚未落账的 FinOps Token 差额（覆盖正常结束、审批挂起、SSE 断连 GeneratorExit、/cancel 与异常路径）。"""
-        eff_in = int(usage_acc["in"]) if int(usage_acc["in"]) > 0 else (max(1, int(usage_acc["est_in"])) if int(usage_acc["est_out"]) > 0 else 0)
-        eff_out = int(usage_acc["out"]) if int(usage_acc["out"]) > 0 else (max(1, int(usage_acc["est_out"])) if int(usage_acc["est_out"]) > 0 else 0)
+        eff_in = (
+            int(usage_acc["in"])
+            if int(usage_acc["in"]) > 0
+            else (max(1, int(usage_acc["est_in"])) if int(usage_acc["est_out"]) > 0 else 0)
+        )
+        eff_out = (
+            int(usage_acc["out"])
+            if int(usage_acc["out"]) > 0
+            else (max(1, int(usage_acc["est_out"])) if int(usage_acc["est_out"]) > 0 else 0)
+        )
         d_in = max(0, eff_in - int(usage_acc["billed_in"]))
         d_out = max(0, eff_out - int(usage_acc["billed_out"]))
         d_cached = max(0, int(usage_acc["cached"]) - int(usage_acc["billed_cached"]))
@@ -1101,13 +1163,30 @@ class UniversalAgentLoop:
             visible_tools = [
                 t
                 for t in visible_tools
-                if t.plugin == "builtin" or (t.full_name not in eff_disabled_tools and t.short_name not in eff_disabled_tools)
+                if t.plugin == "builtin"
+                or (
+                    t.full_name not in eff_disabled_tools and t.short_name not in eff_disabled_tools
+                )
             ]
         eff_plugin_configs = plugin_configs if isinstance(plugin_configs, dict) else {}
-        harness_cfg = eff_plugin_configs.get("harness") if isinstance(eff_plugin_configs.get("harness"), dict) else {}
-        spill_inline_limit = max(2000, min(32000, int(harness_cfg.get("spill_max_inline_chars", self.hooks.MAX_TOOL_OUTPUT_CHARS))))
-        compact_pressure_ratio = max(0.50, min(0.95, float(harness_cfg.get("auto_compact_trigger_pct", 82)) / 100.0))
-        default_tool_timeout_sec = max(5.0, min(120.0, float(harness_cfg.get("default_tool_timeout_sec", 30.0))))
+        harness_cfg = (
+            eff_plugin_configs.get("harness")
+            if isinstance(eff_plugin_configs.get("harness"), dict)
+            else {}
+        )
+        spill_inline_limit = max(
+            2000,
+            min(
+                32000,
+                int(harness_cfg.get("spill_max_inline_chars", self.hooks.MAX_TOOL_OUTPUT_CHARS)),
+            ),
+        )
+        compact_pressure_ratio = max(
+            0.50, min(0.95, float(harness_cfg.get("auto_compact_trigger_pct", 82)) / 100.0)
+        )
+        default_tool_timeout_sec = max(
+            5.0, min(120.0, float(harness_cfg.get("default_tool_timeout_sec", 30.0)))
+        )
 
         def _tool_timeout(desc: ToolDescriptor) -> float:
             if desc.timeout_config_key:
@@ -1183,7 +1262,11 @@ class UniversalAgentLoop:
                     logger.debug("Failed to persist session taint flag: %s", exc)
 
         cfg_steps = harness_cfg.get("max_agent_steps")
-        max_steps = max(2, min(16, int(cfg_steps))) if cfg_steps is not None else max(1, self.settings.agent_max_steps)
+        max_steps = (
+            max(2, min(16, int(cfg_steps)))
+            if cfg_steps is not None
+            else max(1, self.settings.agent_max_steps)
+        )
         for _step_idx in range(max_steps):
             if cancel_token.is_cancelled():
                 was_cancelled = True
@@ -1196,7 +1279,9 @@ class UniversalAgentLoop:
             yield {
                 "event": "status",
                 "phase": "thinking",
-                "label": "正在汇总证据并生成最终回答…" if _step_idx > 0 else "正在分析任务并规划工具调用…",
+                "label": "正在汇总证据并生成最终回答…"
+                if _step_idx > 0
+                else "正在分析任务并规划工具调用…",
                 "round": _step_idx + 1,
             }
 
@@ -1211,7 +1296,10 @@ class UniversalAgentLoop:
                         active_provider_used = routed_p
                         active_model_used = routed_m
                         usage_acc["model"] = active_model_used
-                elif is_cloud_provider(active_provider_used) and not self.settings.allow_cloud_fallback_for_confidential:
+                elif (
+                    is_cloud_provider(active_provider_used)
+                    and not self.settings.allow_cloud_fallback_for_confidential
+                ):
                     active_provider_used = "local"
                     active_model_used = self.settings.local_llm_model
                     usage_acc["model"] = active_model_used
@@ -1219,7 +1307,9 @@ class UniversalAgentLoop:
             # Pre-Step 两阶段自动压缩：压力超 82% 时先零成本剪枝旧工具输出，必要时再做配对安全摘要（不触碰 L0 前缀）
             # 按实际模型上下文窗口动态缩放压缩预算（避免 128K/196K 模型在首轮工具调用后即被误剪枝）
             model_ctx_tokens = get_model_context_window(active_model_used, active_provider_used)
-            dynamic_budget_chars = max(CONTEXT_BUDGET_CHARS * 2, min(160_000, int(model_ctx_tokens * 1.5)))
+            dynamic_budget_chars = max(
+                CONTEXT_BUDGET_CHARS * 2, min(160_000, int(model_ctx_tokens * 1.5))
+            )
             messages, comp_out = auto_compact_messages(
                 messages,
                 budget_chars=dynamic_budget_chars,
@@ -1316,7 +1406,9 @@ class UniversalAgentLoop:
                         "assistant/attempt",
                         {
                             "step": _step_idx + 1,
-                            "status": "context_overflow" if is_context_overflow_error(llm_exc) else "error",
+                            "status": "context_overflow"
+                            if is_context_overflow_error(llm_exc)
+                            else "error",
                             "model": active_model_used,
                             "error": str(llm_exc)[:300],
                         },
@@ -1388,7 +1480,10 @@ class UniversalAgentLoop:
                         {
                             "id": c.call_id,
                             "type": "function",
-                            "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)},
+                            "function": {
+                                "name": c.name,
+                                "arguments": json.dumps(c.arguments, ensure_ascii=False),
+                            },
                         }
                         for c in step_calls
                     ],
@@ -1403,7 +1498,11 @@ class UniversalAgentLoop:
                 or (total_in_toks + total_out_toks) > self.settings.agent_max_turn_tokens
             ):
                 # 回退刚追加的未执行 assistant(tool_calls) 消息，保证随后终态收敛调用满足 tool_call 配对不变式
-                if messages and messages[-1].get("role") == "assistant" and messages[-1].get("tool_calls"):
+                if (
+                    messages
+                    and messages[-1].get("role") == "assistant"
+                    and messages[-1].get("tool_calls")
+                ):
                     messages.pop()
                 finops_fuse_triggered = True
                 break
@@ -1421,14 +1520,19 @@ class UniversalAgentLoop:
                             "role": "tool",
                             "tool_call_id": call.call_id,
                             "name": call.name,
-                            "content": json.dumps({"error": f"工具 '{call.name}' 不存在或当前会话未启用。"}, ensure_ascii=False),
+                            "content": json.dumps(
+                                {"error": f"工具 '{call.name}' 不存在或当前会话未启用。"},
+                                ensure_ascii=False,
+                            ),
                         }
                     )
                     continue
 
                 # 同轮重复工具调用去重守卫：拦截完全相同参数的无效重查，引导模型直接汇总已有证据
                 if desc.risk_level == "read" and desc.full_name != "builtin__load_skill":
-                    canon_args = json.dumps(call.arguments or {}, sort_keys=True, ensure_ascii=False, default=str)
+                    canon_args = json.dumps(
+                        call.arguments or {}, sort_keys=True, ensure_ascii=False, default=str
+                    )
                     call_sig = (desc.full_name, canon_args)
                     if call_sig in seen_call_sigs:
                         messages.append(
@@ -1492,7 +1596,9 @@ class UniversalAgentLoop:
                             "role": "tool",
                             "tool_call_id": call.call_id,
                             "name": desc.full_name,
-                            "content": json.dumps({"blocked": True, "reason": gate.message}, ensure_ascii=False),
+                            "content": json.dumps(
+                                {"blocked": True, "reason": gate.message}, ensure_ascii=False
+                            ),
                         }
                     )
                     continue
@@ -1503,7 +1609,9 @@ class UniversalAgentLoop:
 
                 runnable_calls.append((call, desc))
 
-            def _safe_emit_event(ev_obj: dict[str, Any], *, _buf: list[dict[str, Any]] = pending_events_buffer) -> None:
+            def _safe_emit_event(
+                ev_obj: dict[str, Any], *, _buf: list[dict[str, Any]] = pending_events_buffer
+            ) -> None:
                 with state_lock:
                     _buf.append(ev_obj)
 
@@ -1524,6 +1632,7 @@ class UniversalAgentLoop:
                 if cancel_token.is_cancelled():
                     return c, d, {"cancelled": True}, 0.0, "cancelled", local_events
                 try:
+
                     def _tracked_subagent(**kw: Any) -> dict[str, Any]:
                         sub_out = self._run_isolated_subagent(
                             provider=_prov,
@@ -1551,7 +1660,9 @@ class UniversalAgentLoop:
                         "provider": _prov,
                         "model": _mod,
                         "cancel_token": cancel_token,
-                        "enabled_plugins": {pinned_plugin} if pinned_plugin else set(active_plugins),
+                        "enabled_plugins": {pinned_plugin}
+                        if pinned_plugin
+                        else set(active_plugins),
                         "store": self.store,
                         "deferred_tools": _deferred,
                         "activated_deferred": activated_deferred,
@@ -1564,9 +1675,23 @@ class UniversalAgentLoop:
                         "subagent_runner": _tracked_subagent,
                     }
                     res = self.tool_hub.invoke(d, c.arguments, ctx_obj)
-                    return c, d, res, round((time.perf_counter() - t_c) * 1000.0, 2), None, local_events
+                    return (
+                        c,
+                        d,
+                        res,
+                        round((time.perf_counter() - t_c) * 1000.0, 2),
+                        None,
+                        local_events,
+                    )
                 except Exception as exc:  # noqa: BLE001
-                    return c, d, {"error": str(exc)}, round((time.perf_counter() - t_c) * 1000.0, 2), str(exc), local_events
+                    return (
+                        c,
+                        d,
+                        {"error": str(exc)},
+                        round((time.perf_counter() - t_c) * 1000.0, 2),
+                        str(exc),
+                        local_events,
+                    )
 
             if runnable_calls:
                 tool_names = [d.short_name for _, d in runnable_calls]
@@ -1585,7 +1710,11 @@ class UniversalAgentLoop:
                         pool = ThreadPoolExecutor(max_workers=min(4, len(batch)))
                         try:
                             submitted = [
-                                (pair, time.monotonic() + _tool_timeout(pair[1]), pool.submit(_invoke_one, pair))
+                                (
+                                    pair,
+                                    time.monotonic() + _tool_timeout(pair[1]),
+                                    pool.submit(_invoke_one, pair),
+                                )
                                 for pair in batch
                             ]
                             for (c_item, d_item), item_deadline, fut in submitted:
@@ -1676,7 +1805,10 @@ class UniversalAgentLoop:
                     and isinstance(raw_res, dict)
                     and (
                         raw_res.get("tainted")
-                        or any(isinstance(sr, dict) and sr.get("tainted") for sr in (raw_res.get("subagent_results") or []))
+                        or any(
+                            isinstance(sr, dict) and sr.get("tainted")
+                            for sr in (raw_res.get("subagent_results") or [])
+                        )
                     )
                 ):
                     _mark_tainted()
@@ -1693,14 +1825,22 @@ class UniversalAgentLoop:
                 spill_loc = post.spill_ref.locator if post.spill_ref is not None else None
                 # 捕获通过 load_skill 按需加载的技能名称，确保在上下文洞察中准确回填
                 if desc.short_name == "load_skill" and isinstance(raw_res, dict):
-                    sk_name = str(raw_res.get("skill") or raw_res.get("name") or call.arguments.get("skill_name") or "").strip()
+                    sk_name = str(
+                        raw_res.get("skill")
+                        or raw_res.get("name")
+                        or call.arguments.get("skill_name")
+                        or ""
+                    ).strip()
                     if sk_name and sk_name not in loaded_skills:
                         loaded_skills.append(sk_name)
                 # 捕获本轮写入的工作区报告、调试补丁或 Spill 产物，供助手页脚展示「产物交付卡」直开右侧预览
                 if (
                     desc.short_name == "write_workspace_file"
                     and isinstance(raw_res, dict)
-                    and (raw_res.get("written") or (raw_res.get("ok") and raw_res.get("bytes_written") is not None))
+                    and (
+                        raw_res.get("written")
+                        or (raw_res.get("ok") and raw_res.get("bytes_written") is not None)
+                    )
                 ):
                     rel_p = str(raw_res.get("path") or call.arguments.get("path") or "").strip()
                     n_bytes = int(raw_res.get("bytes_written") or raw_res.get("bytes") or 0)
@@ -1720,7 +1860,10 @@ class UniversalAgentLoop:
                     and raw_res.get("workspace_patch_path")
                 ):
                     rel_patch = str(raw_res["workspace_patch_path"]).strip()
-                    n_bytes = int(raw_res.get("bytes_written") or len(str(raw_res.get("unified_diff") or "").encode("utf-8")))
+                    n_bytes = int(
+                        raw_res.get("bytes_written")
+                        or len(str(raw_res.get("unified_diff") or "").encode("utf-8"))
+                    )
                     turn_artifacts.append(
                         {
                             "path": rel_patch,
@@ -1739,7 +1882,9 @@ class UniversalAgentLoop:
                         }
                     )
 
-                in_prev_raw, _ = redact_sensitive_info(json.dumps(call.arguments or {}, ensure_ascii=False, default=str))
+                in_prev_raw, _ = redact_sensitive_info(
+                    json.dumps(call.arguments or {}, ensure_ascii=False, default=str)
+                )
                 out_prev_raw = post.safe_content or ""
                 step_item = {
                     "call_id": call.call_id,
@@ -1797,8 +1942,13 @@ class UniversalAgentLoop:
                         and raw_res["registers"]
                     ):
                         yield {"event": "register_table", "registers": raw_res["registers"]}
-                        ui_blocks.append({"type": "register_table", "registers": raw_res["registers"]})
-                    if isinstance(raw_res.get("_usage_tokens"), int) and raw_res["_usage_tokens"] > 0:
+                        ui_blocks.append(
+                            {"type": "register_table", "registers": raw_res["registers"]}
+                        )
+                    if (
+                        isinstance(raw_res.get("_usage_tokens"), int)
+                        and raw_res["_usage_tokens"] > 0
+                    ):
                         total_out_toks += int(raw_res["_usage_tokens"])
                         usage_acc["out"] = total_out_toks
                 for hk in post.hook_events:
@@ -1832,7 +1982,9 @@ class UniversalAgentLoop:
                                 "role": "tool",
                                 "tool_call_id": icall.call_id,
                                 "name": idesc.full_name,
-                                "content": json.dumps({"blocked": True, "reason": re_gate.message}, ensure_ascii=False),
+                                "content": json.dumps(
+                                    {"blocked": True, "reason": re_gate.message}, ensure_ascii=False
+                                ),
                             }
                         )
                     else:
@@ -1849,7 +2001,10 @@ class UniversalAgentLoop:
                             "tool_call_id": extra_call.call_id,
                             "name": extra_desc.full_name,
                             "content": json.dumps(
-                                {"deferred": True, "reason": f"等待前置高危操作 '{idesc.full_name}' 审批后再继续"},
+                                {
+                                    "deferred": True,
+                                    "reason": f"等待前置高危操作 '{idesc.full_name}' 审批后再继续",
+                                },
                                 ensure_ascii=False,
                             ),
                         }
@@ -1877,7 +2032,12 @@ class UniversalAgentLoop:
                 self._record_session_event(
                     session_id,
                     "approval/asked",
-                    {"checkpoint_id": ckpt_id, "tool": idesc.full_name, "risk_level": idesc.risk_level, "tainted": tainted_by_external},
+                    {
+                        "checkpoint_id": ckpt_id,
+                        "tool": idesc.full_name,
+                        "risk_level": idesc.risk_level,
+                        "tainted": tainted_by_external,
+                    },
                     principal=principal,
                 )
                 field_labels = {
@@ -1897,11 +2057,12 @@ class UniversalAgentLoop:
                 ][:8]
                 if "content" in (icall.arguments or {}):
                     summary_fields.append(
-                        {"label": "写入内容", "value": f"{len(str(icall.arguments.get('content') or ''))} 字符"}
+                        {
+                            "label": "写入内容",
+                            "value": f"{len(str(icall.arguments.get('content') or ''))} 字符",
+                        }
                     )
-                clean_reason = (
-                    f"插件 {idesc.plugin} 请求执行 {idesc.short_name}（风险等级：{idesc.risk_level}），需值班人员确认后放行。"
-                )
+                clean_reason = f"插件 {idesc.plugin} 请求执行 {idesc.short_name}（风险等级：{idesc.risk_level}），需值班人员确认后放行。"
                 approval_payload = {
                     "checkpoint_id": ckpt_id,
                     "thread_id": ckpt_id,
@@ -1921,9 +2082,7 @@ class UniversalAgentLoop:
                     "tainted": tainted_by_external,
                     "reason": clean_reason,
                 }
-                pause_md = (
-                    f"操作 **`{idesc.short_name}`**（`{idesc.plugin}`）已暂停，等待你在底部审批面板确认参数后继续。"
-                )
+                pause_md = f"操作 **`{idesc.short_name}`**（`{idesc.plugin}`）已暂停，等待你在底部审批面板确认参数后继续。"
                 yield {"event": "token", "delta": pause_md}
                 yield {"event": "approval_required", **approval_payload}
                 # 防止审批暂停早退绕过 FinOps 计费与用户回合历史落盘
@@ -1931,7 +2090,9 @@ class UniversalAgentLoop:
                 usage_acc["out"] = total_out_toks
                 usage_acc["cached"] = total_cached_toks
                 usage_acc["model"] = active_model_used
-                quota_pause = self._flush_unbilled_usage(principal, usage_acc) or self.quota.get_principal_quota_snapshot(principal)
+                quota_pause = self._flush_unbilled_usage(
+                    principal, usage_acc
+                ) or self.quota.get_principal_quota_snapshot(principal)
                 self.store.append_turn(
                     session_id,
                     "user",
@@ -1977,7 +2138,9 @@ class UniversalAgentLoop:
                                 "status": "awaiting_approval",
                                 "checkpoint_id": ckpt_id,
                                 "step_count": len(steps_log),
-                                "tools": [f"{s.get('plugin')}/{s.get('tool')}" for s in steps_log[:12]],
+                                "tools": [
+                                    f"{s.get('plugin')}/{s.get('tool')}" for s in steps_log[:12]
+                                ],
                             },
                             tenant_id=principal.tenant_id,
                             owner_user_id=principal.user_id,
@@ -2033,7 +2196,10 @@ class UniversalAgentLoop:
                             active_provider_used = routed_p
                             active_model_used = routed_m
                             usage_acc["model"] = active_model_used
-                    elif is_cloud_provider(active_provider_used) and not self.settings.allow_cloud_fallback_for_confidential:
+                    elif (
+                        is_cloud_provider(active_provider_used)
+                        and not self.settings.allow_cloud_fallback_for_confidential
+                    ):
                         active_provider_used = "local"
                         active_model_used = self.settings.local_llm_model
                         usage_acc["model"] = active_model_used
@@ -2084,7 +2250,9 @@ class UniversalAgentLoop:
                 )
                 final_parts.append(cap_msg)
                 yield {"event": "token", "delta": cap_msg}
-        answer = "".join(final_parts).strip() or ("*[已由用户中止生成]*" if was_cancelled else "已完成处理。")
+        answer = "".join(final_parts).strip() or (
+            "*[已由用户中止生成]*" if was_cancelled else "已完成处理。"
+        )
         if all_citations:
             post_cite = self.hooks.run_post_rag_citations(answer, all_citations, active_plugins)
             yield {"event": "hook", **post_cite.model_dump()}
@@ -2093,7 +2261,9 @@ class UniversalAgentLoop:
         usage_acc["out"] = total_out_toks
         usage_acc["cached"] = total_cached_toks
         usage_acc["model"] = active_model_used
-        quota_after = self._flush_unbilled_usage(principal, usage_acc) or self.quota.get_principal_quota_snapshot(principal)
+        quota_after = self._flush_unbilled_usage(
+            principal, usage_acc
+        ) or self.quota.get_principal_quota_snapshot(principal)
         if user_message_for_memory:
             self.store.append_turn(
                 session_id,
@@ -2142,7 +2312,11 @@ class UniversalAgentLoop:
         )
         elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
         eff_out_for_tps = total_out_toks or int(usage_acc.get("est_out") or 0)
-        tps = round(eff_out_for_tps / max(0.05, total_model_ms / 1000.0), 1) if total_model_ms > 0 and eff_out_for_tps > 0 else 0.0
+        tps = (
+            round(eff_out_for_tps / max(0.05, total_model_ms / 1000.0), 1)
+            if total_model_ms > 0 and eff_out_for_tps > 0
+            else 0.0
+        )
         timing_stats = {
             "elapsed_ms": elapsed_ms,
             "ttft_ms": ttft_ms if ttft_ms is not None else elapsed_ms,
@@ -2231,20 +2405,36 @@ class UniversalAgentLoop:
             "context_telemetry": ctx_tel,
         }
 
-    def _reconstruct_requester_principal(self, ckpt: dict[str, Any], fallback: Principal) -> Principal:
+    def _reconstruct_requester_principal(
+        self, ckpt: dict[str, Any], fallback: Principal
+    ) -> Principal:
         """恢复执行时重建原发起人主体，严格 Fail-Closed 防止缺失 owner_user_id 时以高权限审批人身份越权执行。"""
         owner_uid = str(ckpt.get("owner_user_id") or "").strip()
         if not owner_uid:
-            raise PermissionError("审批检查点缺少原发起人 owner_user_id，拒绝以审批人身份代为执行。")
+            raise PermissionError(
+                "审批检查点缺少原发起人 owner_user_id，拒绝以审批人身份代为执行。"
+            )
         if owner_uid == fallback.user_id:
             return fallback
         if not hasattr(self.store, "get_user_by_id"):
-            raise PermissionError(f"无法核验审批原发起人 '{owner_uid}' 身份，拒绝以审批人身份代为执行。")
+            raise PermissionError(
+                f"无法核验审批原发起人 '{owner_uid}' 身份，拒绝以审批人身份代为执行。"
+            )
         u_row = self.store.get_user_by_id(owner_uid)
-        if not u_row or not bool(u_row.get("is_active", True)) or u_row.get("tenant_id") != ckpt.get("tenant_id"):
-            raise PermissionError(f"审批原发起人 '{owner_uid}' 不存在、已禁用或跨租户，拒绝恢复执行。")
+        if (
+            not u_row
+            or not bool(u_row.get("is_active", True))
+            or u_row.get("tenant_id") != ckpt.get("tenant_id")
+        ):
+            raise PermissionError(
+                f"审批原发起人 '{owner_uid}' 不存在、已禁用或跨租户，拒绝恢复执行。"
+            )
         saved_acl = ckpt.get("acl") if isinstance(ckpt.get("acl"), dict) else {}
-        saved_scopes = saved_acl.get("scopes") if isinstance(saved_acl.get("scopes"), list) and saved_acl.get("scopes") else None
+        saved_scopes = (
+            saved_acl.get("scopes")
+            if isinstance(saved_acl.get("scopes"), list) and saved_acl.get("scopes")
+            else None
+        )
         return Principal(
             user_id=str(u_row["user_id"]),
             tenant_id=str(u_row["tenant_id"]),
@@ -2277,7 +2467,9 @@ class UniversalAgentLoop:
         if ckpt is None:
             raise KeyError(f"Tool checkpoint '{checkpoint_id}' not found or forbidden")
         if expected_session_id and ckpt.get("session_id") != expected_session_id:
-            raise KeyError(f"Tool checkpoint '{checkpoint_id}' does not belong to session '{expected_session_id}'")
+            raise KeyError(
+                f"Tool checkpoint '{checkpoint_id}' does not belong to session '{expected_session_id}'"
+            )
         if ckpt["status"] != "pending":
             return {
                 "checkpoint_id": checkpoint_id,
@@ -2286,7 +2478,9 @@ class UniversalAgentLoop:
                 "result": ckpt["result"],
                 "message": f"该审批单已处理（当前状态：{ckpt['status']}）。",
             }
-        if not can_approve_tool(principal, ckpt["risk_level"], ckpt["plugin"], tool_name=ckpt.get("tool_name")):
+        if not can_approve_tool(
+            principal, ckpt["risk_level"], ckpt["plugin"], tool_name=ckpt.get("tool_name")
+        ):
             raise PermissionError(
                 f"角色 '{principal.role}' 无权审批插件 '{ckpt['plugin']}' 的 '{ckpt['risk_level']}' 级操作。"
             )
@@ -2307,12 +2501,15 @@ class UniversalAgentLoop:
                 else True
             )
             if not claimed:
-                latest = self.store.get_tool_checkpoint(
-                    checkpoint_id,
-                    tenant_id=principal.tenant_id,
-                    owner_user_id=principal.user_id,
-                    role=principal.role,
-                ) or ckpt
+                latest = (
+                    self.store.get_tool_checkpoint(
+                        checkpoint_id,
+                        tenant_id=principal.tenant_id,
+                        owner_user_id=principal.user_id,
+                        role=principal.role,
+                    )
+                    or ckpt
+                )
                 return {
                     "checkpoint_id": checkpoint_id,
                     "status": latest["status"],
@@ -2357,17 +2554,33 @@ class UniversalAgentLoop:
                 sid,
                 "assistant",
                 msg,
-                blocks=[{"type": "approval_receipt", "checkpoint_id": checkpoint_id, "status": "rejected", "reviewer": principal.username}],
+                blocks=[
+                    {
+                        "type": "approval_receipt",
+                        "checkpoint_id": checkpoint_id,
+                        "status": "rejected",
+                        "reviewer": principal.username,
+                    }
+                ],
                 tenant_id=ckpt["tenant_id"],
                 owner_user_id=ckpt["owner_user_id"],
             )
-            return {"checkpoint_id": checkpoint_id, "status": "rejected", "reviewer": principal.username, "message": msg}
+            return {
+                "checkpoint_id": checkpoint_id,
+                "status": "rejected",
+                "reviewer": principal.username,
+                "message": msg,
+            }
 
         # 先校验原发起人仍有效、未被降权且符合当前污点策略，避免抢占后再失败把工单卡在 executing
         requester_principal = self._reconstruct_requester_principal(ckpt, principal)
         ckpt_tainted = bool(ckpt.get("tainted", False))
-        if ckpt_tainted and (ckpt["tool_name"] == "builtin__memory_save" or ckpt["risk_level"] == "destructive"):
-            raise PermissionError("该检查点处于外部污点态且属于禁止执行的记忆写入或破坏性操作，已拒绝恢复。")
+        if ckpt_tainted and (
+            ckpt["tool_name"] == "builtin__memory_save" or ckpt["risk_level"] == "destructive"
+        ):
+            raise PermissionError(
+                "该检查点处于外部污点态且属于禁止执行的记忆写入或破坏性操作，已拒绝恢复。"
+            )
         pre_desc = self.tool_hub.get(ckpt["tool_name"])
         # 审批恢复执行前强制重跑单调不可绕过安全守卫（即使人工点批准也绝不放行主区直写或生产未签名包）
         if pre_desc is not None:
@@ -2402,12 +2615,15 @@ class UniversalAgentLoop:
                 role=principal.role,
             )
             if not claimed:
-                latest = self.store.get_tool_checkpoint(
-                    checkpoint_id,
-                    tenant_id=principal.tenant_id,
-                    owner_user_id=principal.user_id,
-                    role=principal.role,
-                ) or ckpt
+                latest = (
+                    self.store.get_tool_checkpoint(
+                        checkpoint_id,
+                        tenant_id=principal.tenant_id,
+                        owner_user_id=principal.user_id,
+                        role=principal.role,
+                    )
+                    or ckpt
+                )
                 return {
                     "checkpoint_id": checkpoint_id,
                     "status": latest["status"],
@@ -2420,7 +2636,9 @@ class UniversalAgentLoop:
         desc: ToolDescriptor | None = None
         try:
             try:
-                cached_res = self.store.get_idempotency_result(idem_key, tenant_id=ckpt["tenant_id"])
+                cached_res = self.store.get_idempotency_result(
+                    idem_key, tenant_id=ckpt["tenant_id"]
+                )
             except TypeError:
                 cached_res = self.store.get_idempotency_result(idem_key)
             if cached_res is not None:
@@ -2449,7 +2667,11 @@ class UniversalAgentLoop:
                 for p_key, p_default in (desc.approval_param_defaults or {}).items():
                     val = ckpt_args.get(p_key)
                     if val is not None and val != p_default:
-                        extra_params[p_key] = int(val) if isinstance(p_default, int) and not isinstance(p_default, bool) else str(val)
+                        extra_params[p_key] = (
+                            int(val)
+                            if isinstance(p_default, int) and not isinstance(p_default, bool)
+                            else str(val)
+                        )
                 approval_tok = mint_approval_token(
                     self.settings.mcp_approval_secret,
                     thread_id=checkpoint_id,
@@ -2467,7 +2689,9 @@ class UniversalAgentLoop:
                             tenant_id=ckpt["tenant_id"],
                             owner_user_id=ckpt["owner_user_id"],
                         )
-                        if isinstance(saved_ps, dict) and isinstance(saved_ps.get("plugin_configs"), dict):
+                        if isinstance(saved_ps, dict) and isinstance(
+                            saved_ps.get("plugin_configs"), dict
+                        ):
                             resumed_plugin_cfgs = saved_ps["plugin_configs"]
                     except Exception:  # noqa: BLE001
                         resumed_plugin_cfgs = {}
@@ -2508,10 +2732,14 @@ class UniversalAgentLoop:
             short_name=str(ckpt["tool_name"]).split("__")[-1],
             description="",
             risk_level=ckpt["risk_level"],
-            trust_boundary="external" if str(ckpt["plugin"]).startswith(("mcp-", "mcp_")) else "internal",
+            trust_boundary="external"
+            if str(ckpt["plugin"]).startswith(("mcp-", "mcp_"))
+            else "internal",
         )
         post = self.hooks.run_post_tool_use(post_desc, tool_res, [str(ckpt["plugin"])])
-        if (post.tainted or post_desc.trust_boundary == "external") and hasattr(self.store, "set_chat_session_tainted"):
+        if (post.tainted or post_desc.trust_boundary == "external") and hasattr(
+            self.store, "set_chat_session_tainted"
+        ):
             self.store.set_chat_session_tainted(
                 sid,
                 tainted=True,
@@ -2520,7 +2748,9 @@ class UniversalAgentLoop:
                 role=principal.role,
             )
         has_redactions = any(
-            bool(ev.details.get("redacted_tags")) for ev in post.hook_events if isinstance(ev.details, dict)
+            bool(ev.details.get("redacted_tags"))
+            for ev in post.hook_events
+            if isinstance(ev.details, dict)
         )
 
         def _sanitize_leaves(obj: Any, *, depth: int = 0) -> Any:
@@ -2532,7 +2762,9 @@ class UniversalAgentLoop:
                 redacted, _ = redact_sensitive_info(obj[:4000])
                 return redacted
             if isinstance(obj, dict):
-                return {str(k): _sanitize_leaves(v, depth=depth + 1) for k, v in list(obj.items())[:64]}
+                return {
+                    str(k): _sanitize_leaves(v, depth=depth + 1) for k, v in list(obj.items())[:64]
+                }
             if isinstance(obj, list):
                 return [_sanitize_leaves(v, depth=depth + 1) for v in obj[:64]]
             return obj
@@ -2576,7 +2808,15 @@ class UniversalAgentLoop:
                 sid,
                 "assistant",
                 msg,
-                blocks=[{"type": "approval_receipt", "checkpoint_id": checkpoint_id, "status": "failed", "reviewer": principal.username, "result": safe_result_obj}],
+                blocks=[
+                    {
+                        "type": "approval_receipt",
+                        "checkpoint_id": checkpoint_id,
+                        "status": "failed",
+                        "reviewer": principal.username,
+                        "result": safe_result_obj,
+                    }
+                ],
                 tenant_id=ckpt["tenant_id"],
                 owner_user_id=ckpt["owner_user_id"],
             )
@@ -2635,7 +2875,9 @@ class UniversalAgentLoop:
             if post.tainted
             else json.dumps(safe_result_obj, ensure_ascii=False, indent=2)
         )
-        res_preview = raw_receipt[:2400] + ("\n... (已截断，完整产物请查看右侧工作区文件)" if len(raw_receipt) > 2400 else "")
+        res_preview = raw_receipt[:2400] + (
+            "\n... (已截断，完整产物请查看右侧工作区文件)" if len(raw_receipt) > 2400 else ""
+        )
         msg = (
             f"✅ 已由 **`{principal.username}`** 批准并完成执行 `{ckpt['tool_name']}`"
             f"（幂等键 `{idem_key}`）。\n\n**执行回执**：\n```json\n{res_preview}\n```"

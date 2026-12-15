@@ -38,7 +38,9 @@ def _git(repo: Path, args: list[str], *, date_iso: str = "2026-01-10T10:00:00+08
             "GIT_COMMITTER_DATE": date_iso,
         }
     )
-    proc = subprocess.run(["git", *args], cwd=str(repo), env=env, capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        ["git", *args], cwd=str(repo), env=env, capture_output=True, text=True, check=False
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
 
@@ -205,7 +207,15 @@ static const debug_cmd_entry_t g_debug_cmds[] = {
 """,
     )
     _git(repo_dir, ["add", "."])
-    _git(repo_dir, ["commit", "-m", "feat(bsp): initial LMK04828 clock, FPGA boot, alarm daemon and debug CLI"], date_iso="2026-01-10T10:00:00+08:00")
+    _git(
+        repo_dir,
+        [
+            "commit",
+            "-m",
+            "feat(bsp): initial LMK04828 clock, FPGA boot, alarm daemon and debug CLI",
+        ],
+        date_iso="2026-01-10T10:00:00+08:00",
+    )
 
     # ---------------- Commit 2: Regression in LMK04828 init table ----------------
     _write(
@@ -252,7 +262,11 @@ int lmk04828_check_lock_status(uint8_t spi_cs) {
 """,
     )
     _git(repo_dir, ["add", "drivers/clock/lmk04828_init.c"])
-    _git(repo_dir, ["commit", "-m", "refactor(clock): tighten SPI register protection during LMK04828 init"], date_iso="2026-01-18T14:20:00+08:00")
+    _git(
+        repo_dir,
+        ["commit", "-m", "refactor(clock): tighten SPI register protection during LMK04828 init"],
+        date_iso="2026-01-18T14:20:00+08:00",
+    )
 
     # ---------------- Commit 3: Regression in alarm_daemon.c (OOM memory leak) ----------------
     _write(
@@ -285,7 +299,11 @@ int alarm_daemon_poll_once(int cpri_link_ready, uint32_t slot_id) {
 """,
     )
     _git(repo_dir, ["add", "services/alarm/alarm_daemon.c"])
-    _git(repo_dir, ["commit", "-m", "perf(alarm): fast-return on CPRI link down during polling"], date_iso="2026-01-25T16:40:00+08:00")
+    _git(
+        repo_dir,
+        ["commit", "-m", "perf(alarm): fast-return on CPRI link down during polling"],
+        date_iso="2026-01-25T16:40:00+08:00",
+    )
 
     # ---------------- Commit 4: Regression in fpga_boot.c (timeout shrunk) ----------------
     _write(
@@ -309,7 +327,11 @@ int fpga_wait_init_done(int (*read_done_pin)(void)) {
 """,
     )
     _git(repo_dir, ["add", "drivers/fpga/fpga_boot.c"])
-    _git(repo_dir, ["commit", "-m", "chore(fpga): shorten boot wait timeout for fast lab reboot"], date_iso="2026-02-02T11:15:00+08:00")
+    _git(
+        repo_dir,
+        ["commit", "-m", "chore(fpga): shorten boot wait timeout for fast lab reboot"],
+        date_iso="2026-02-02T11:15:00+08:00",
+    )
 
     # ---------------- Commit 5: Add CPRI optical debug CLI ----------------
     _write(
@@ -352,7 +374,11 @@ static const debug_cmd_entry_t g_debug_cmds[] = {
 """,
     )
     _git(repo_dir, ["add", "cli/debug_cmd_registry.c"])
-    _git(repo_dir, ["commit", "-m", "feat(cli): register show_cpri_opt_power debug echo for QA testbed"], date_iso="2026-02-08T15:30:00+08:00")
+    _git(
+        repo_dir,
+        ["commit", "-m", "feat(cli): register show_cpri_opt_power debug echo for QA testbed"],
+        date_iso="2026-02-08T15:30:00+08:00",
+    )
     return repo_dir
 
 
@@ -365,7 +391,16 @@ def fetch_srsran_subset(target_dir: Path) -> bool:
     url = "https://github.com/srsran/srsRAN_Project.git"
     cmds = [
         ["git", "clone", "--depth", "20", "--filter=blob:none", "--sparse", url, str(target_dir)],
-        ["git", "-C", str(target_dir), "sparse-checkout", "set", "lib/ru", "lib/fapi", "include/srsran/ru"],
+        [
+            "git",
+            "-C",
+            str(target_dir),
+            "sparse-checkout",
+            "set",
+            "lib/ru",
+            "lib/fapi",
+            "include/srsran/ru",
+        ],
     ]
     for cmd in cmds:
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)

@@ -49,7 +49,9 @@ def test_docker_sandbox_zero_trust_flags_and_fallback() -> None:
 
         # 验证 --read-only 物理拦截写入根文件系统
         ro_res = sbx.run_python("open('/pwned.txt', 'w').write('x')", timeout_sec=8.0)
-        assert ro_res["ok"] is False and ("Read-only" in ro_res.get("error", "") or "Permission" in ro_res.get("error", ""))
+        assert ro_res["ok"] is False and (
+            "Read-only" in ro_res.get("error", "") or "Permission" in ro_res.get("error", "")
+        )
 
         # 验证 --network=none 物理拦截外联
         net_res = sbx.run_python(
@@ -123,7 +125,13 @@ def test_oidc_jwks_rs256_verification_jit_and_alg_confusion_defense() -> None:
 
             # 2. alg=none / HS256 算法混淆攻击必须拒绝
             hs_attack = jwt.encode(
-                {"iss": issuer, "aud": aud, "sub": "evil", "groups": ["boardops-admins"], "exp": now + 300},
+                {
+                    "iss": issuer,
+                    "aud": aud,
+                    "sub": "evil",
+                    "groups": ["boardops-admins"],
+                    "exp": now + 300,
+                },
                 "fake-hmac-secret-key-at-least-32-bytes-long",
                 algorithm="HS256",
                 headers={"kid": "k-2026-rot1"},
@@ -176,7 +184,11 @@ def test_dual_channel_audit_sink_microbatch_hmac_and_anti_storm_coalescing() -> 
     assert len(alert_deliveries) == 0
 
     # 2. 同一用户 60s 内第 5 次 rbac_denied 触发阈值升级，发 1 条告警
-    sink.emit("rbac_denied", {"tenant_id": "default", "actor": "guest_user", "trace_id": "tr_burst"}, now_ts=t0 + 10)
+    sink.emit(
+        "rbac_denied",
+        {"tenant_id": "default", "actor": "guest_user", "trace_id": "tr_burst"},
+        now_ts=t0 + 10,
+    )
     assert len(alert_deliveries) == 1
     assert "msg_type" in alert_deliveries[0][0]
     # 严禁人类告警消息中出现任何代审批按钮
@@ -218,14 +230,34 @@ def test_mcp_private_host_allowlist_still_blocks_cloud_metadata(monkeypatch: Any
         return real_getaddrinfo(host, port, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
-    assert validate_external_url("http://ext-mcp-demo:8012/mcp", allowed_private_hosts={"ext-mcp-demo"})[0] is True
-    assert validate_external_url("http://127.0.0.1:8010/mcp", allowed_private_hosts={"ext-mcp-demo"})[0] is False
+    assert (
+        validate_external_url(
+            "http://ext-mcp-demo:8012/mcp", allowed_private_hosts={"ext-mcp-demo"}
+        )[0]
+        is True
+    )
+    assert (
+        validate_external_url("http://127.0.0.1:8010/mcp", allowed_private_hosts={"ext-mcp-demo"})[
+            0
+        ]
+        is False
+    )
     # 即使显式 allow_private=True 也绝不可放行云元数据地址
-    assert validate_external_url("http://169.254.169.254/latest/meta-data/", allow_private=True)[0] is False
-    assert validate_external_url("http://metadata.google.internal/computeMetadata/v1/", allow_private=True)[0] is False
+    assert (
+        validate_external_url("http://169.254.169.254/latest/meta-data/", allow_private=True)[0]
+        is False
+    )
+    assert (
+        validate_external_url(
+            "http://metadata.google.internal/computeMetadata/v1/", allow_private=True
+        )[0]
+        is False
+    )
 
 
-def test_external_streamable_http_mcp_end_to_end_connect_encrypt_and_isolate(monkeypatch: Any) -> None:
+def test_external_streamable_http_mcp_end_to_end_connect_encrypt_and_isolate(
+    monkeypatch: Any,
+) -> None:
     """拉起真实第三方 Streamable HTTP MCP 服务，验证热发现、AES-GCM 密文存储、防越权代理与外源输出隔离。"""
     import importlib.util
     import socket
@@ -289,7 +321,11 @@ def test_external_streamable_http_mcp_end_to_end_connect_encrypt_and_isolate(mon
                     auth_headers={"Authorization": "Bearer top-secret-mcp-tok"},
                 )
                 assert rec["tool_count"] == 3
-                assert set(rec["discovered_tools"]) == {"ticket_search", "service_status", "ticket_create"}
+                assert set(rec["discovered_tools"]) == {
+                    "ticket_search",
+                    "service_status",
+                    "ticket_create",
+                }
                 raw_row = store.get_runtime_mcp_server(rec["server_id"])
                 assert raw_row is not None
                 assert "top-secret-mcp-tok" not in raw_row["encrypted_headers"]
@@ -336,20 +372,63 @@ def test_online_feedback_to_dpo_flywheel_pii_scrub_and_holdout_leakage_filter() 
     with tempfile.TemporaryDirectory() as tmp:
         st = TraceAndMemoryStore(Path(tmp) / "fb_dpo.db")
         try:
-            st.upsert_chat_session(session_id="s1", title="fb", enabled_plugins=["boardops-rag"], tenant_id="default", owner_user_id="u_rf_eng")
+            st.upsert_chat_session(
+                session_id="s1",
+                title="fb",
+                enabled_plugins=["boardops-rag"],
+                tenant_id="default",
+                owner_user_id="u_rf_eng",
+            )
             # Case A: 真实业务坏例 + 同会话含内网 IP 的正反馈修正回答
-            st.append_chat_message(session_id="s1", role="user", content="请帮我分析单板 10.20.30.40 电源纹波偏大的排查顺序")
-            bad_id = st.append_chat_message(session_id="s1", role="assistant", content="随便换个电容就行。")
-            st.save_message_feedback(tenant_id="default", user_id="u_rf_eng", session_id="s1", message_id=str(bad_id), rating=-1, reason="缺少量测步骤")
+            st.append_chat_message(
+                session_id="s1",
+                role="user",
+                content="请帮我分析单板 10.20.30.40 电源纹波偏大的排查顺序",
+            )
+            bad_id = st.append_chat_message(
+                session_id="s1", role="assistant", content="随便换个电容就行。"
+            )
+            st.save_message_feedback(
+                tenant_id="default",
+                user_id="u_rf_eng",
+                session_id="s1",
+                message_id=str(bad_id),
+                rating=-1,
+                reason="缺少量测步骤",
+            )
 
-            st.append_chat_message(session_id="s1", role="user", content="请帮我分析单板 10.20.30.40 电源纹波偏大的排查顺序")
-            good_id = st.append_chat_message(session_id="s1", role="assistant", content="1. 核查 10.20.30.40 测点 20MHz 带宽探头接地环路；2. 读取 PMBus 状态字确认相数。")
-            st.save_message_feedback(tenant_id="default", user_id="u_rf_eng", session_id="s1", message_id=str(good_id), rating=1)
+            st.append_chat_message(
+                session_id="s1",
+                role="user",
+                content="请帮我分析单板 10.20.30.40 电源纹波偏大的排查顺序",
+            )
+            good_id = st.append_chat_message(
+                session_id="s1",
+                role="assistant",
+                content="1. 核查 10.20.30.40 测点 20MHz 带宽探头接地环路；2. 读取 PMBus 状态字确认相数。",
+            )
+            st.save_message_feedback(
+                tenant_id="default",
+                user_id="u_rf_eng",
+                session_id="s1",
+                message_id=str(good_id),
+                rating=1,
+            )
 
             # Case B: 撞车 Hold-out 评测集的问题必须被剔除，禁止数据泄露
-            st.append_chat_message(session_id="s1", role="user", content="/decode LMK04828 0x182 0x05")
-            leak_bad_id = st.append_chat_message(session_id="s1", role="assistant", content="错误解码")
-            st.save_message_feedback(tenant_id="default", user_id="u_rf_eng", session_id="s1", message_id=str(leak_bad_id), rating=-1)
+            st.append_chat_message(
+                session_id="s1", role="user", content="/decode LMK04828 0x182 0x05"
+            )
+            leak_bad_id = st.append_chat_message(
+                session_id="s1", role="assistant", content="错误解码"
+            )
+            st.save_message_feedback(
+                tenant_id="default",
+                user_id="u_rf_eng",
+                session_id="s1",
+                message_id=str(leak_bad_id),
+                rating=-1,
+            )
 
             pairs, rep = mod.build_dpo_pairs_from_store(
                 st,
@@ -363,5 +442,3 @@ def test_online_feedback_to_dpo_flywheel_pii_scrub_and_holdout_leakage_filter() 
             assert "10.20.30.40" not in pairs[0]["chosen"]
         finally:
             st.close()
-
-

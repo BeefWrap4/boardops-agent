@@ -46,7 +46,10 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
             input_schema={
                 "type": "object",
                 "properties": {
-                    "plugin": {"type": "string", "description": "插件名称（如 plugins 目录下的插件名）"},
+                    "plugin": {
+                        "type": "string",
+                        "description": "插件名称（如 plugins 目录下的插件名）",
+                    },
                     "skill_name": {"type": "string", "description": "技能名称"},
                 },
                 "required": ["plugin", "skill_name"],
@@ -122,7 +125,10 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
             input_schema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "记忆检索关键词（留空返回最近记忆）"},
+                    "query": {
+                        "type": "string",
+                        "description": "记忆检索关键词（留空返回最近记忆）",
+                    },
                     "limit": {"type": "integer", "description": "最多返回条数（1-12）"},
                 },
             },
@@ -138,9 +144,15 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
             return {"ok": False, "error": "持久化记忆存储未初始化，无法保存长期记忆。"}
         principal: Principal = ctx["principal"]
         if not get_role_policy(principal.role).allow_memory_write:
-            return {"ok": False, "error": f"当前角色 '{principal.role}' 仅限只读，不允许写入跨会话长期记忆。"}
+            return {
+                "ok": False,
+                "error": f"当前角色 '{principal.role}' 仅限只读，不允许写入跨会话长期记忆。",
+            }
         if ctx.get("tainted_by_external"):
-            return {"ok": False, "error": "本轮接触过外部不可信输入，禁止自动写入长期记忆以防记忆投毒。"}
+            return {
+                "ok": False,
+                "error": "本轮接触过外部不可信输入，禁止自动写入长期记忆以防记忆投毒。",
+            }
         content = str(args.get("content") or "").strip()
         if not content:
             return {"ok": False, "error": "记忆内容不能为空。"}
@@ -165,8 +177,15 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
             input_schema={
                 "type": "object",
                 "properties": {
-                    "content": {"type": "string", "description": "要持久化的精炼事实或偏好（2000字以内）"},
-                    "tags": {"type": "array", "items": {"type": "string"}, "description": "分类标签列表"},
+                    "content": {
+                        "type": "string",
+                        "description": "要持久化的精炼事实或偏好（2000字以内）",
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "分类标签列表",
+                    },
                 },
                 "required": ["content"],
             },
@@ -200,7 +219,9 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
                 if isinstance(req_plugs, list) and req_plugs
                 else sorted(parent_enabled)
             )
-            child_principal = attenuate_principal_for_subagent(parent_principal, read_only=read_only)
+            child_principal = attenuate_principal_for_subagent(
+                parent_principal, read_only=read_only
+            )
             if emit_event:
                 emit_event(
                     {
@@ -228,7 +249,13 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
                         enabled_plugins=eff_plugs,
                     )
             except Exception as exc:  # noqa: BLE001
-                res = {"role": role_label, "error": str(exc), "summary": f"子代理执行异常：{exc}", "latency_ms": 0.0, "tainted": False}
+                res = {
+                    "role": role_label,
+                    "error": str(exc),
+                    "summary": f"子代理执行异常：{exc}",
+                    "latency_ms": 0.0,
+                    "tainted": False,
+                }
                 if emit_event:
                     emit_event(
                         {
@@ -257,7 +284,10 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
         results: list[dict[str, Any]] = []
         child_tokens = [CancellationToken(run_id=f"sub_{i}") for i in range(len(tasks))]
         try:
-            futs = [(t_spec, tok, pool.submit(_exec_one, t_spec, tok)) for t_spec, tok in zip(tasks, child_tokens, strict=True)]
+            futs = [
+                (t_spec, tok, pool.submit(_exec_one, t_spec, tok))
+                for t_spec, tok in zip(tasks, child_tokens, strict=True)
+            ]
             deadline = time.monotonic() + 25.0
             for t_spec, tok, fut in futs:
                 remaining = max(0.05, deadline - time.monotonic())
@@ -362,7 +392,10 @@ def register_builtin_primitives(tool_hub: ToolHub, registry: PluginRegistry) -> 
                             "type": "object",
                             "properties": {
                                 "title": {"type": "string"},
-                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"]},
+                                "status": {
+                                    "type": "string",
+                                    "enum": ["pending", "in_progress", "done", "skipped"],
+                                },
                             },
                             "required": ["title", "status"],
                         },

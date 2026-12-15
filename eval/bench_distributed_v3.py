@@ -74,8 +74,11 @@ def _default_admin_headers() -> dict[str, str]:
     user = os.getenv("BENCH_ADMIN_USER", "oncall_lead")
     pwd = os.getenv("BENCH_ADMIN_PASS") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
     if not pwd:
-        raise RuntimeError("请设置 BENCH_ADMIN_PASS（或 BOOTSTRAP_ADMIN_PASSWORD）以登录分布式鉴权集群")
+        raise RuntimeError(
+            "请设置 BENCH_ADMIN_PASS（或 BOOTSTRAP_ADMIN_PASSWORD）以登录分布式鉴权集群"
+        )
     return _auth_headers_for(user, pwd)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REPORT_120Q_PATH = PROJECT_ROOT / "eval" / "reports" / "rag_v2_enterprise_120q.json"
@@ -105,7 +108,9 @@ def _wait_api_healthy(*, timeout_sec: float = 60.0) -> dict[str, Any]:
             except httpx.HTTPError:
                 time.sleep(0.5)
             time.sleep(0.5)
-    raise RuntimeError(f"API cluster did not expose both healthy instances in {timeout_sec}s: {seen_instances}")
+    raise RuntimeError(
+        f"API cluster did not expose both healthy instances in {timeout_sec}s: {seen_instances}"
+    )
 
 
 def check_0_qdrant_v3_sync_and_120q() -> dict[str, Any]:
@@ -191,7 +196,9 @@ def check_0_qdrant_v3_sync_and_120q() -> dict[str, Any]:
     recall_pct = round(hits_page / len(answerable) * 100.0, 2)
     doc_pct = round(hits_doc / len(answerable) * 100.0, 2)
     mrr = round(rr_sum / len(answerable), 4)
-    print(f"  120Q Native Hybrid (NoRerank): Recall@5={recall_pct}%, DocHit={doc_pct}%, MRR={mrr}, P95={p95}ms")
+    print(
+        f"  120Q Native Hybrid (NoRerank): Recall@5={recall_pct}%, DocHit={doc_pct}%, MRR={mrr}, P95={p95}ms"
+    )
     return {
         "sync_report": sync_data,
         "answerable_count": len(answerable),
@@ -209,7 +216,9 @@ def check_0_qdrant_v3_sync_and_120q() -> dict[str, Any]:
 
 def check_1_nginx_2x_concurrency() -> dict[str, Any]:
     """通过 Nginx :8008 发起 40 次并发检索请求，验证 2 副本无状态负载均衡与低 P95 延迟。"""
-    print("[Check 1] Benchmarking Nginx 2x stateless API load balancing (40 reqs, concurrency=8)...")
+    print(
+        "[Check 1] Benchmarking Nginx 2x stateless API load balancing (40 reqs, concurrency=8)..."
+    )
     queries = [
         "LMK04828 0x182 寄存器位域是什么？",
         "UCD90120A TON_DELAY 上电时序配置",
@@ -225,7 +234,11 @@ def check_1_nginx_2x_concurrency() -> dict[str, Any]:
         t0 = time.perf_counter()
         with httpx.Client(timeout=30.0, headers=admin_hdr) as c:
             r = c.post(f"{API_BASE}/rag/v3/retrieve", json={"question": q, "top_k": 5})
-            return r.status_code, r.headers.get("x-upstream-instance", "unknown"), (time.perf_counter() - t0) * 1000.0
+            return (
+                r.status_code,
+                r.headers.get("x-upstream-instance", "unknown"),
+                (time.perf_counter() - t0) * 1000.0,
+            )
 
     t_start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -246,7 +259,9 @@ def check_1_nginx_2x_concurrency() -> dict[str, Any]:
         "upstream_distribution": dict(instances),
         "both_replicas_served": len([k for k in instances if "boardops-api-" in k]) >= 2,
     }
-    print(f"  Nginx 2x bench: {out['http_200_count']}/40 OK, QPS={out['throughput_qps']}, P95={out['p95_ms']}ms, dist={out['upstream_distribution']}")
+    print(
+        f"  Nginx 2x bench: {out['http_200_count']}/40 OK, QPS={out['throughput_qps']}, P95={out['p95_ms']}ms, dist={out['upstream_distribution']}"
+    )
     return out
 
 
@@ -256,7 +271,8 @@ def check_2_chunk_acl_zero_leakage() -> dict[str, Any]:
     raw_120 = json.loads(REPORT_120Q_PATH.read_text(encoding="utf-8"))
     confidential_files = {"ECN_2026_Hardware_Errata.docx", "historical_postmortem_cases.txt"}
     conf_qs = [
-        d for d in raw_120["details"]
+        d
+        for d in raw_120["details"]
         if not d.get("unanswerable") and d["expected"]["file"] in confidential_files
     ][:10]
 
@@ -300,13 +316,17 @@ def check_2_chunk_acl_zero_leakage() -> dict[str, Any]:
         "rf_hw_recall_pct": round(rf_hits / max(1, len(conf_qs)) * 100.0, 2),
         "passed": guest_leaks == 0 and rf_hits >= max(1, int(len(conf_qs) * 0.8)),
     }
-    print(f"  ACL test: guest leaks={guest_leaks}/{len(conf_qs)} (0% target), rf_hw hits={rf_hits}/{len(conf_qs)}")
+    print(
+        f"  ACL test: guest leaks={guest_leaks}/{len(conf_qs)} (0% target), rf_hw hits={rf_hits}/{len(conf_qs)}"
+    )
     return out
 
 
 def check_3_pg_checkpoint_crash_recovery() -> dict[str, Any]:
     """真实混沌恢复测试：interrupt 挂起 -> docker restart 两个 API 容器 -> /resume 零丢状态恢复执行。"""
-    print("[Check 3] Running PostgreSQL Checkpointer crash recovery (docker restart API-1 & API-2)...")
+    print(
+        "[Check 3] Running PostgreSQL Checkpointer crash recovery (docker restart API-1 & API-2)..."
+    )
     admin_hdr = _default_admin_headers()
     thread_id = f"th_chaos_{uuid.uuid4().hex[:10]}"
     with httpx.Client(timeout=120.0, headers=admin_hdr) as client:
@@ -323,14 +343,20 @@ def check_3_pg_checkpoint_crash_recovery() -> dict[str, Any]:
         r_pause.raise_for_status()
         paused_body = r_pause.json()
         origin_inst = r_pause.headers.get("x-upstream-instance", "unknown")
-        assert paused_body["status"] == "pending_approval", f"Expected pending_approval, got {paused_body['status']}"
+        assert paused_body["status"] == "pending_approval", (
+            f"Expected pending_approval, got {paused_body['status']}"
+        )
 
-    print(f"  Paused at interrupt (thread_id={thread_id}, origin={origin_inst}). Restarting BOTH API containers now...")
+    print(
+        f"  Paused at interrupt (thread_id={thread_id}, origin={origin_inst}). Restarting BOTH API containers now..."
+    )
     t_restart = time.perf_counter()
     _run_cmd(["docker", "restart", "boardops-api-1", "boardops-api-2"])
     health_after = _wait_api_healthy(timeout_sec=60.0)
     restart_sec = round(time.perf_counter() - t_restart, 2)
-    print(f"  Both API containers restarted & healthy in {restart_sec}s: {health_after['healthy_instances']}")
+    print(
+        f"  Both API containers restarted & healthy in {restart_sec}s: {health_after['healthy_instances']}"
+    )
 
     with httpx.Client(timeout=60.0, headers=admin_hdr) as client:
         r_resume = client.post(
@@ -362,7 +388,9 @@ def check_3_pg_checkpoint_crash_recovery() -> dict[str, Any]:
             and bool(rem.get("executed"))
         ),
     }
-    print(f"  Crash recovery passed={out['passed']} (origin={origin_inst} -> restart -> resume={resume_inst}, post_check={out['post_check']})")
+    print(
+        f"  Crash recovery passed={out['passed']} (origin={origin_inst} -> restart -> resume={resume_inst}, post_check={out['post_check']})"
+    )
     return out
 
 
@@ -379,7 +407,9 @@ def _parse_sse_frames(raw_text: str) -> list[dict[str, Any]]:
         elif line.startswith("data: "):
             cur_data = line[6:].strip()
         elif line == "" and cur_ev:
-            frames.append({"id": cur_id, "event": cur_ev, "data": json.loads(cur_data) if cur_data else {}})
+            frames.append(
+                {"id": cur_id, "event": cur_ev, "data": json.loads(cur_data) if cur_data else {}}
+            )
             cur_id = cur_ev = cur_data = ""
     return frames
 
@@ -467,17 +497,23 @@ def check_4_redis_fail_open_and_sse_replay() -> dict[str, Any]:
         "exact_cache_latency_ms": exact_hit_ms,
         "redis_paused_requests": 20,
         "redis_paused_http_200": fail_open_ok,
-        "redis_paused_p95_ms": round(sorted(fail_open_lats)[int(0.95 * (len(fail_open_lats) - 1))], 2),
+        "redis_paused_p95_ms": round(
+            sorted(fail_open_lats)[int(0.95 * (len(fail_open_lats) - 1))], 2
+        ),
         "redis_recovered_ok": bool(health_rec.get("redis_ok")),
         "passed": sse_zero_loss and fail_open_ok == 20 and bool(health_rec.get("redis_ok")),
     }
-    print(f"  SSE zero_loss={sse_zero_loss} ({len(replayed_frames)}/{len(expected_tail_ids)}), exact_cache={exact_hit_ms}ms, Redis paused={fail_open_ok}/20 OK")
+    print(
+        f"  SSE zero_loss={sse_zero_loss} ({len(replayed_frames)}/{len(expected_tail_ids)}), exact_cache={exact_hit_ms}ms, Redis paused={fail_open_ok}/20 OK"
+    )
     return out
 
 
 def check_5_standalone_mcp_security_idempotency() -> dict[str, Any]:
     """直连独立 MCP Streamable HTTP 容器 (:8010)，验证未授权 403、伪造令牌 403 与 3 次写重放强幂等。"""
-    print("[Check 5] Verifying standalone MCP Streamable HTTP container (:8010) security & idempotency...")
+    print(
+        "[Check 5] Verifying standalone MCP Streamable HTTP container (:8010) security & idempotency..."
+    )
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
@@ -605,7 +641,9 @@ def check_5_standalone_mcp_security_idempotency() -> dict[str, Any]:
             and len({r.get("execution_id") for r in replays}) == 1
         ),
     }
-    print(f"  MCP security+idempotency passed={out['passed']} (unauth=403, forged=403, unique_exec_ids={out['unique_execution_ids']})")
+    print(
+        f"  MCP security+idempotency passed={out['passed']} (unauth=403, forged=403, unique_exec_ids={out['unique_execution_ids']})"
+    )
     return out
 
 
@@ -654,7 +692,9 @@ async def _produce_alarm_storm_and_check_dlq() -> dict[str, Any]:
         await producer.stop()
 
     produce_eps = round(sent / max(0.001, produce_sec), 1)
-    print(f"  Produced {sent} alarm events across {len(boards)} boards in {produce_sec:.2f}s ({produce_eps} events/s)")
+    print(
+        f"  Produced {sent} alarm events across {len(boards)} boards in {produce_sec:.2f}s ({produce_eps} events/s)"
+    )
 
     # 等待 alarm-worker 完成消费聚合与 PG 落盘
     admin_hdr = _default_admin_headers()
@@ -696,7 +736,13 @@ async def _produce_alarm_storm_and_check_dlq() -> dict[str, Any]:
         # 上传损坏的毒丸 PDF（无法解析出合法内容，触发 3 次重试后进 rag.ingest.dlq）
         r_bad = client.post(
             f"{API_BASE}/rag/v2/documents/upload",
-            files={"file": ("corrupt_poison_v3.pdf", b"%PDF-1.4\nCORRUPT_BINARY_GARBAGE", "application/pdf")},
+            files={
+                "file": (
+                    "corrupt_poison_v3.pdf",
+                    b"%PDF-1.4\nCORRUPT_BINARY_GARBAGE",
+                    "application/pdf",
+                )
+            },
             data={"doc_type": "datasheet_pdf", "security_level": "1", "allowed_depts": "admin"},
         )
         r_bad.raise_for_status()
@@ -772,7 +818,9 @@ def check_7_observability_and_memory() -> dict[str, Any]:
     with httpx.Client(timeout=10.0) as client:
         svcs_resp = client.get(f"{JAEGER_API}/api/services").json()
         jaeger_services = sorted(svcs_resp.get("data") or [])
-        traces_resp = client.get(f"{JAEGER_API}/api/traces", params={"service": "boardops-api", "limit": 5}).json()
+        traces_resp = client.get(
+            f"{JAEGER_API}/api/traces", params={"service": "boardops-api", "limit": 5}
+        ).json()
         api_traces = traces_resp.get("data") or []
 
         prom_targets = client.get(f"{PROM_API}/api/v1/targets").json()
@@ -805,7 +853,14 @@ def check_7_observability_and_memory() -> dict[str, Any]:
         else:
             mib = 0.0
         total_mib += mib
-        containers.append({"name": name, "mem_mib": round(mib, 1), "mem_raw": mem_str.strip(), "cpu": cpu_str.strip()})
+        containers.append(
+            {
+                "name": name,
+                "mem_mib": round(mib, 1),
+                "mem_raw": mem_str.strip(),
+                "cpu": cpu_str.strip(),
+            }
+        )
 
     out = {
         "jaeger_services": jaeger_services,

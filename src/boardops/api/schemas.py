@@ -22,7 +22,9 @@ class RegisterParseRequest(BaseModel):
 class LLMPingRequest(BaseModel):
     """模型网关连通性测试请求体。"""
 
-    prompt: str = Field(default="用一句话说明什么是锁相环（PLL）失锁。", min_length=1, max_length=4000)
+    prompt: str = Field(
+        default="用一句话说明什么是锁相环（PLL）失锁。", min_length=1, max_length=4000
+    )
     provider: ProviderName | None = None
     model: str | None = None
 
@@ -182,7 +184,9 @@ class ChatStreamRequest(BaseModel):
     image_base64: str | None = Field(default=None, max_length=14_500_000)
     image_mime: str = Field(default="image/png", max_length=64)
     preset_diagram_id: str | None = Field(default=None, max_length=128)
-    permission_preset: Literal["readonly_patrol", "guarded_standard", "lab_auto_review"] = "guarded_standard"
+    permission_preset: Literal["readonly_patrol", "guarded_standard", "lab_auto_review"] = (
+        "guarded_standard"
+    )
     run_id: str | None = Field(default=None, max_length=64)
 
 

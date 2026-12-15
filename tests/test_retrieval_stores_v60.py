@@ -141,7 +141,11 @@ class _FakeESServer:
                         {
                             "_id": did,
                             "_score": float(sc),
-                            "_source": {k: v for k, v in d.items() if k not in ("dense_vector", "hardware_tokens")},
+                            "_source": {
+                                k: v
+                                for k, v in d.items()
+                                if k not in ("dense_vector", "hardware_tokens")
+                            },
                         }
                         for did, sc, d in scored[: body.get("size", 10)]
                     ]
@@ -159,7 +163,9 @@ class _FakeESServer:
                     for did, doc in all_docs.items():
                         if not self._matches_filter(doc, filt):
                             continue
-                        hay = f"{doc.get('child_text', '')} {doc.get('hardware_tokens', '')}".lower()
+                        hay = (
+                            f"{doc.get('child_text', '')} {doc.get('hardware_tokens', '')}".lower()
+                        )
                         overlap = sum(1 for t in q_terms if t and t in hay)
                         if overlap > 0:
                             scored.append((did, float(overlap), doc))
@@ -168,7 +174,11 @@ class _FakeESServer:
                         {
                             "_id": did,
                             "_score": float(sc),
-                            "_source": {k: v for k, v in d.items() if k not in ("dense_vector", "hardware_tokens")},
+                            "_source": {
+                                k: v
+                                for k, v in d.items()
+                                if k not in ("dense_vector", "hardware_tokens")
+                            },
                         }
                         for did, sc, d in scored[: body.get("size", 10)]
                     ]
@@ -197,7 +207,9 @@ class _FakeESServer:
             body = json.loads(request.content.decode("utf-8"))
             self.last_delete_query = body
             q = body["query"]
-            to_del = [did for did, doc in self.docs.get(idx, {}).items() if self._matches_filter(doc, q)]
+            to_del = [
+                did for did, doc in self.docs.get(idx, {}).items() if self._matches_filter(doc, q)
+            ]
             for did in to_del:
                 self.docs[idx].pop(did, None)
             return httpx.Response(200, json={"deleted": len(to_del)})
@@ -259,7 +271,9 @@ def test_qdrant_retrieval_store_protocol_acl_and_cow() -> None:
     assert store.count_documents() == 2
 
     # 访客 (L0) 仅可见公开 datasheet，绝不可见 L2 机密 ECN
-    guest_acl = ACLContext(tenant_id="default", user_dept="guest", security_clearance=0, role="guest")
+    guest_acl = ACLContext(
+        tenant_id="default", user_dept="guest", security_clearance=0, role="guest"
+    )
     hits_guest = store.search(
         "LMK04828 0x184 0x182",
         query_vector=vecs[1],
@@ -271,7 +285,9 @@ def test_qdrant_retrieval_store_protocol_acl_and_cow() -> None:
     assert hits_guest[0].payload["source_file"] == "ti_lmk04828_datasheet.pdf"
 
     # rf_hw 研发 (L2) 可同时看到公开与机密文档
-    rd_acl = ACLContext(tenant_id="default", user_dept="rf_hw", security_clearance=2, role="engineer")
+    rd_acl = ACLContext(
+        tenant_id="default", user_dept="rf_hw", security_clearance=2, role="engineer"
+    )
     hits_rd = store.search(
         "LMK04828 0x184",
         query_vector=vecs[1],
@@ -294,7 +310,9 @@ def test_qdrant_retrieval_store_protocol_acl_and_cow() -> None:
 def test_elasticsearch_retrieval_store_mapping_acl_rrf_and_degradation() -> None:
     """验证 ElasticsearchRetrievalStore 的 int8_hnsw 建表、IK 自动探测、前置 ACL、RRF 与 BM25 降级。"""
     fake_es = _FakeESServer(has_ik=True)
-    http_client = httpx.Client(transport=httpx.MockTransport(fake_es.handler), base_url="http://es.local:9200")
+    http_client = httpx.Client(
+        transport=httpx.MockTransport(fake_es.handler), base_url="http://es.local:9200"
+    )
     es_store = ElasticsearchRetrievalStore(
         base_url="http://es.local:9200",
         index_name="boardops_kb_test",
@@ -318,7 +336,9 @@ def test_elasticsearch_retrieval_store_mapping_acl_rrf_and_degradation() -> None
     assert es_store.count_documents() == 2
 
     # 1. Guest (L0) 前置 ACL 拦截 L2 机密 ECN，且 _msearch 同时下发 BM25 与 kNN 两路
-    guest_acl = ACLContext(tenant_id="default", user_dept="guest", security_clearance=0, role="guest")
+    guest_acl = ACLContext(
+        tenant_id="default", user_dept="guest", security_clearance=0, role="guest"
+    )
     hits_guest = es_store.search(
         "LMK04828 0x182 0x184",
         query_vector=vecs[0],
@@ -330,7 +350,9 @@ def test_elasticsearch_retrieval_store_mapping_acl_rrf_and_degradation() -> None
     assert [h.payload["source_file"] for h in hits_guest] == ["ti_lmk04828_datasheet.pdf"]
 
     # 2. 跨租户隔离：tenant_b 无法看到 tenant_a 私有切片，仅可见 __shared__ 公开文档
-    tenant_b_acl = ACLContext(tenant_id="tenant_b", user_dept="rf_hw", security_clearance=2, role="engineer")
+    tenant_b_acl = ACLContext(
+        tenant_id="tenant_b", user_dept="rf_hw", security_clearance=2, role="engineer"
+    )
     hits_tb = es_store.search(
         "LMK04828 0x182 0x184",
         query_vector=vecs[1],
@@ -340,7 +362,9 @@ def test_elasticsearch_retrieval_store_mapping_acl_rrf_and_degradation() -> None
     assert [h.payload["source_file"] for h in hits_tb] == ["ti_lmk04828_datasheet.pdf"]
 
     # 3. 稠密向量不可用时优雅降级纯 BM25（仅发 1 条查询）
-    rd_acl = ACLContext(tenant_id="default", user_dept="rf_hw", security_clearance=2, role="engineer")
+    rd_acl = ACLContext(
+        tenant_id="default", user_dept="rf_hw", security_clearance=2, role="engineer"
+    )
     hits_bm25 = es_store.search(
         "0x184 Rev.B",
         query_vector=None,
@@ -352,9 +376,13 @@ def test_elasticsearch_retrieval_store_mapping_acl_rrf_and_degradation() -> None
     assert hits_bm25 and hits_bm25[0].payload["source_file"] == "ECN_2026_Hardware_Errata.docx"
 
     # 4. Copy-on-Write 删除旧批次
-    es_store.delete_source("ECN_2026_Hardware_Errata.docx", tenant_id="default", exclude_batch_id="b1")
+    es_store.delete_source(
+        "ECN_2026_Hardware_Errata.docx", tenant_id="default", exclude_batch_id="b1"
+    )
     assert es_store.count_documents() == 2
-    es_store.delete_source("ECN_2026_Hardware_Errata.docx", tenant_id="default", exclude_batch_id="b2")
+    es_store.delete_source(
+        "ECN_2026_Hardware_Errata.docx", tenant_id="default", exclude_batch_id="b2"
+    )
     assert es_store.count_documents() == 1
     es_store.close()
 
@@ -362,7 +390,9 @@ def test_elasticsearch_retrieval_store_mapping_acl_rrf_and_degradation() -> None
 def test_hybrid_rag_v2_end_to_end_with_elasticsearch_store(tmp_path: Path) -> None:
     """验证 HybridRAGv2 注入 ElasticsearchRetrievalStore 后端到端入库与检索闭环（含嵌入降级）。"""
     fake_es = _FakeESServer(has_ik=False)
-    http_client = httpx.Client(transport=httpx.MockTransport(fake_es.handler), base_url="http://es.local:9200")
+    http_client = httpx.Client(
+        transport=httpx.MockTransport(fake_es.handler), base_url="http://es.local:9200"
+    )
     es_store = ElasticsearchRetrievalStore(
         base_url="http://es.local:9200",
         index_name="boardops_e2e_test",
@@ -399,7 +429,10 @@ def test_hybrid_rag_v2_end_to_end_with_elasticsearch_store(tmp_path: Path) -> No
     )
     assert res["chunk_count"] >= 1
     assert res["collection"] == "boardops_e2e_test"
-    assert fake_es.indices["boardops_e2e_test"]["mappings"]["properties"]["child_text"]["analyzer"] == "standard"
+    assert (
+        fake_es.indices["boardops_e2e_test"]["mappings"]["properties"]["child_text"]["analyzer"]
+        == "standard"
+    )
 
     ops_acl = ACLContext(tenant_id="tenant_a", user_dept="ops", security_clearance=1, role="viewer")
     hits = rag.retrieve("0x182 ALM_PLL_UNLOCK 上联 HUB", acl_context=ops_acl, top_k=3)

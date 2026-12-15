@@ -48,7 +48,9 @@ from boardops.tools.oam_gateway import StationOAMGateway
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _make_principal(role: str = "engineer", user_id: str = "u_eng", clearance: int = 2) -> Principal:
+def _make_principal(
+    role: str = "engineer", user_id: str = "u_eng", clearance: int = 2
+) -> Principal:
     scopes = ["chat", "rag", "tools:read"]
     if role in ("engineer", "oncall_admin", "platform_admin"):
         scopes.append("tools:write")
@@ -65,7 +67,9 @@ def _make_principal(role: str = "engineer", user_id: str = "u_eng", clearance: i
     )
 
 
-def test_p0_1_l2_confidential_forces_local_routing_across_loop_and_compaction(tmp_path: Path) -> None:
+def test_p0_1_l2_confidential_forces_local_routing_across_loop_and_compaction(
+    tmp_path: Path,
+) -> None:
     """[P0-1] 工具返回 L2 机密切片时，UniversalAgentLoop 与 auto_compact_messages 必须强制降级本地模型。"""
     store = TraceAndMemoryStore(tmp_path / "p0_l2.db")
     reg = PluginRegistry(PROJECT_ROOT / "plugins")
@@ -101,7 +105,9 @@ def test_p0_1_l2_confidential_forces_local_routing_across_loop_and_compaction(tm
 
         def generate_agent_turn_stream(self, messages: list[dict[str, Any]], **kwargs: Any):
             self.n += 1
-            seen_calls.append({"provider": kwargs.get("provider"), "security_level": kwargs.get("security_level")})
+            seen_calls.append(
+                {"provider": kwargs.get("provider"), "security_level": kwargs.get("security_level")}
+            )
             if self.n == 1:
                 yield {
                     "type": "tool_call",
@@ -111,14 +117,33 @@ def test_p0_1_l2_confidential_forces_local_routing_across_loop_and_compaction(tm
                         arguments={"query": "0x143"},
                     ),
                 }
-                yield {"type": "usage", "input_tokens": 50, "output_tokens": 10, "model": "MiniMax-M2.5", "provider": "minimax"}
+                yield {
+                    "type": "usage",
+                    "input_tokens": 50,
+                    "output_tokens": 10,
+                    "model": "MiniMax-M2.5",
+                    "provider": "minimax",
+                }
                 return
             yield {"type": "token", "delta": "已在本地推理完成机密文档解析。"}
-            yield {"type": "usage", "input_tokens": 80, "output_tokens": 20, "model": "boardops-qwen3-8b:v2-dpo", "provider": "local"}
+            yield {
+                "type": "usage",
+                "input_tokens": 80,
+                "output_tokens": 20,
+                "model": "boardops-qwen3-8b:v2-dpo",
+                "provider": "local",
+            }
 
         def generate(self, prompt: str, **kwargs: Any) -> LLMResponse:
-            seen_calls.append({"compact_provider": kwargs.get("provider"), "compact_sec": kwargs.get("security_level")})
-            return LLMResponse(text="本地压缩摘要", model="qwen3:8b", provider="local", latency_ms=10.0)
+            seen_calls.append(
+                {
+                    "compact_provider": kwargs.get("provider"),
+                    "compact_sec": kwargs.get("security_level"),
+                }
+            )
+            return LLMResponse(
+                text="本地压缩摘要", model="qwen3:8b", provider="local", latency_ms=10.0
+            )
 
     llm = _RecordingLLM()
     sec_cfg = Settings(
@@ -137,7 +162,10 @@ def test_p0_1_l2_confidential_forces_local_routing_across_loop_and_compaction(tm
         store=store,
         settings=sec_cfg,
     )
-    loop._filter_permitted_plugins = lambda principal, req: (["boardops-rag"], {"boardops-rag": "read-only"})  # type: ignore[method-assign]
+    loop._filter_permitted_plugins = lambda principal, req: (
+        ["boardops-rag"],
+        {"boardops-rag": "read-only"},
+    )  # type: ignore[method-assign]
 
     events = list(
         loop.stream_chat(
@@ -170,7 +198,12 @@ def test_p0_1_l2_confidential_forces_local_routing_across_loop_and_compaction(tm
         security_level=2,
     )
     assert comp_out.triggered is True
-    assert comp_out.stage in ("microcompact", "session_summary", "summarized_only", "pruned_and_summarized")
+    assert comp_out.stage in (
+        "microcompact",
+        "session_summary",
+        "summarized_only",
+        "pruned_and_summarized",
+    )
     compact_calls = [c for c in seen_calls if "compact_provider" in c]
     assert compact_calls, "Expected session_summary compaction call to LLM"
     assert compact_calls[-1]["compact_provider"] == "local"
@@ -181,7 +214,9 @@ def test_p1_1_es_backend_qdrant_none_safe_and_no_double_embed() -> None:
     """[P1-1] ES 后端下 HardwareSemanticCache(None) 零崩溃且 retrieve() 仅嵌入 1 次。"""
     cache = HardwareSemanticCache(None)
     assert cache.enabled is False
-    assert cache.lookup("hello", [0.1, 0.2], provider="local", use_reranker=False, tenant_id="default") == (None, 0.0)
+    assert cache.lookup(
+        "hello", [0.1, 0.2], provider="local", use_reranker=False, tenant_id="default"
+    ) == (None, 0.0)
     cache.store(
         "hello",
         [0.1, 0.2],
@@ -204,7 +239,9 @@ def test_p1_1_es_backend_qdrant_none_safe_and_no_double_embed() -> None:
     embed_calls: list[dict[str, Any]] = []
 
     class _CountingEmbedder:
-        def embed_batch(self, texts: list[str], batch_size: int = 1, is_query: bool = False) -> list[list[float]]:
+        def embed_batch(
+            self, texts: list[str], batch_size: int = 1, is_query: bool = False
+        ) -> list[list[float]]:
             embed_calls.append({"texts": list(texts), "is_query": is_query})
             return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
 
@@ -219,7 +256,9 @@ def test_p1_1_es_backend_qdrant_none_safe_and_no_double_embed() -> None:
         def search(self, *args: Any, **kwargs: Any) -> list[Any]:
             return []
 
-        def upsert_chunks(self, chunks: list[Any], vectors: list[list[float]], **kwargs: Any) -> int:
+        def upsert_chunks(
+            self, chunks: list[Any], vectors: list[list[float]], **kwargs: Any
+        ) -> int:
             return len(chunks)
 
     rag.embedder = _CountingEmbedder()
@@ -249,13 +288,17 @@ def test_p1_1_es_backend_qdrant_none_safe_and_no_double_embed() -> None:
     def _mock_handler(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/_msearch"):
             captured_ndjson.append(req.content.decode("utf-8"))
-            return httpx.Response(200, json={"responses": [{"hits": {"hits": []}}, {"hits": {"hits": []}}]})
+            return httpx.Response(
+                200, json={"responses": [{"hits": {"hits": []}}, {"hits": {"hits": []}}]}
+            )
         return httpx.Response(200, json={})
 
     es = ElasticsearchRetrievalStore(
         "http://es.local:9200",
         "test_idx",
-        http_client=httpx.Client(base_url="http://es.local:9200", transport=httpx.MockTransport(_mock_handler)),
+        http_client=httpx.Client(
+            base_url="http://es.local:9200", transport=httpx.MockTransport(_mock_handler)
+        ),
     )
     es._index_ready = True
     huge_query = " ".join(f"REG_0x{i:04X}" for i in range(400))
@@ -278,7 +321,9 @@ def test_p1_1_es_backend_qdrant_none_safe_and_no_double_embed() -> None:
 def test_p1_2_triage_trust_boundary_rbac_and_log_inspector_nfkc(tmp_path: Path) -> None:
     """[P1-2] triage_issue_ticket 标记 external、门控代码取证权限；log_inspector 防 NFKC 零宽绕过及非标准日志名。"""
     hub = ToolHub()
-    register_boardops_domain_plugins(hub, rag_engine=None, diagnosis_agent=None, mcp_client=None, scenarios={})
+    register_boardops_domain_plugins(
+        hub, rag_engine=None, diagnosis_agent=None, mcp_client=None, scenarios={}
+    )
     desc = hub.get("boardops-diagnostics__triage_issue_ticket")
     assert desc is not None
     assert desc.trust_boundary == "external"
@@ -309,7 +354,9 @@ def test_p1_3_cloud_dlp_redaction_and_provider_classification() -> None:
     fake_hf = "hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
     fake_gl = "glpat-" + "AbCdEfGhIjKlMnOpQrSt1234"
     fake_slack = "xoxb-" + "123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"
-    fake_pem = "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"
+    fake_pem = (
+        "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"
+    )
     raw = (
         f"dsn=postgresql://admin:UltraSecret99@10.0.0.9:5432/prod "
         f"aws={fake_aws} hf={fake_hf} gl={fake_gl} sl={fake_slack}\n{fake_pem}"
@@ -378,7 +425,9 @@ def test_p1_4_llm_gateway_failover_no_infinite_recursion() -> None:
         attempted.append((active_provider, active_model))
         if active_provider != "local":
             raise RuntimeError(f"{active_provider} down")
-        return LLMResponse(text="local fallback ok", model=active_model, provider="local", latency_ms=12.0)
+        return LLMResponse(
+            text="local fallback ok", model=active_model, provider="local", latency_ms=12.0
+        )
 
     gw._generate_single = _fake_single  # type: ignore[method-assign]
     resp = gw.generate("ping", provider="minimax")
@@ -391,7 +440,9 @@ def test_p1_4_llm_gateway_failover_no_infinite_recursion() -> None:
     assert len(attempted) == len(set(attempted))
 
 
-def test_p1_5_oam_prod_allowlist_selector_dns_and_inprocess_hmac(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_p1_5_oam_prod_allowlist_selector_dns_and_inprocess_hmac(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """[P1-5] OAM dev_unverified 白名单、selector 交叉校验、零 DNS SSRF 与进程内 HMAC 验签。"""
     gw = StationOAMGateway()
     gw.reset()
@@ -443,13 +494,18 @@ def test_p1_5_oam_prod_allowlist_selector_dns_and_inprocess_hmac(monkeypatch: py
 
     # 4) 进程内回退（mcp_client=None）仍必须校验角色与 HMAC approval_token
     hub = ToolHub()
-    register_oam_ops_plugin(hub, mcp_client=None, settings=Settings(demo_mode=False, allow_dev_defaults=True))
+    register_oam_ops_plugin(
+        hub, mcp_client=None, settings=Settings(demo_mode=False, allow_dev_defaults=True)
+    )
     up_desc = hub.get("boardops-oam-ops__oam_upgrade_standby_and_switch")
     assert up_desc is not None
     res_forged = hub.invoke(
         up_desc,
         {"target_device": "HUB-01", "package_id": "pkg_hub_v2_4_1", "target_env": "lab"},
-        {"principal": _make_principal("oncall_admin", "u_oncall"), "approval_token": "forged.token"},
+        {
+            "principal": _make_principal("oncall_admin", "u_oncall"),
+            "approval_token": "forged.token",
+        },
     )
     assert isinstance(res_forged, dict)
     assert res_forged.get("ok") is False
@@ -571,7 +627,9 @@ def test_p1_8_deploy_and_docker_hardening_contracts() -> None:
     assert "192.168.31." not in prom_raw
     assert yaml.safe_load(prom_raw)["scrape_configs"]
 
-    es_compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.es.yml").read_text(encoding="utf-8"))
+    es_compose = yaml.safe_load(
+        (PROJECT_ROOT / "docker-compose.es.yml").read_text(encoding="utf-8")
+    )
     assert "boardops-v3-net" in es_compose["services"]["elasticsearch"]["networks"]
 
     for df_name in ("Dockerfile", "Dockerfile.distributed"):
@@ -580,7 +638,9 @@ def test_p1_8_deploy_and_docker_hardening_contracts() -> None:
         assert "COPY examples ./examples" in df_text
 
 
-def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """[P2/P3] 前端 CSS/契约、领域卡片投影、C 补丁锚点、ReDoS 阻断、多模态 MiniMax 路由与 6 路由鉴权。"""
     # 1) Tailwind CSS & Frontend contracts
     tw_cfg = (PROJECT_ROOT / "ui" / "src" / "tailwind.config.js").read_text(encoding="utf-8")
@@ -591,7 +651,9 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
     assert 'id="rail-admin-link"' in idx_html
     assert 'id="session-trajectory-back-btn"' in idx_html
     assert 'style="' not in idx_html
-    sess_js = (PROJECT_ROOT / "ui" / "static" / "app" / "sessions_and_telemetry.js").read_text(encoding="utf-8")
+    sess_js = (PROJECT_ROOT / "ui" / "static" / "app" / "sessions_and_telemetry.js").read_text(
+        encoding="utf-8"
+    )
     assert "p.outcome === 'approved'" in sess_js
     assert "'session/forked'" in sess_js
     assert "scroll-bottom-btn" in sess_js
@@ -619,7 +681,14 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
             "bundle_id": "b1",
             "health_status": "HIGH_RISK",
             "files_inspected": ["system_main.log"],
-            "findings": [{"severity": "HIGH", "module": "PLL", "summary": "unlock", "evidence": "system_main.log"}],
+            "findings": [
+                {
+                    "severity": "HIGH",
+                    "module": "PLL",
+                    "summary": "unlock",
+                    "evidence": "system_main.log",
+                }
+            ],
             "decoded_registers": [{"register": "0x143"}],
         }
     )
@@ -630,7 +699,12 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
 
     triage_card = _project_issue_triage_card(
         {
-            "ticket": {"ticket_id": "T-1", "title": "PLL失锁", "target_module": "HUB-01", "reported_version": "V3.1"},
+            "ticket": {
+                "ticket_id": "T-1",
+                "title": "PLL失锁",
+                "target_module": "HUB-01",
+                "reported_version": "V3.1",
+            },
             "upstream_module": "BBU-01",
             "offline_log_inspection": {"findings": [{"severity": "HIGH"}]},
             "fault_tree_hints": [{"root_cause": "检查时钟源"}],
@@ -667,7 +741,9 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
 
     # 4) read_workspace_file ReDoS rejection
     ws_hub = ToolHub()
-    ws_cfg = Settings(demo_mode=False, allow_dev_defaults=True, workspace_sandbox_dir=tmp_path / "ws")
+    ws_cfg = Settings(
+        demo_mode=False, allow_dev_defaults=True, workspace_sandbox_dir=tmp_path / "ws"
+    )
     register_oam_ops_plugin(ws_hub, mcp_client=None, settings=ws_cfg)
     p = _make_principal("engineer", "u_re")
     write_desc = ws_hub.get("boardops-oam-ops__write_workspace_file")
@@ -701,7 +777,12 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
         )
     )
     with pytest.raises(ValueError, match="不支持多模态图像分析"):
-        mm.analyze_image_bytes(b"\x89PNG\r\n\x1a\n" + (b"\x00" * 16), mime_type="image/png", question="check", provider="minimax")
+        mm.analyze_image_bytes(
+            b"\x89PNG\r\n\x1a\n" + (b"\x00" * 16),
+            mime_type="image/png",
+            question="check",
+            provider="minimax",
+        )
 
     # 6) 6 previously public endpoints require auth under AUTH_MODE=required
     import boardops.api.main as api_main
@@ -709,14 +790,23 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
     auth_store = TraceAndMemoryStore(tmp_path / "auth6.db")
     auth_svc = AuthService(
         auth_store,
-        Settings(auth_mode="required", seed_default_users=True, jwt_secret="v62-test-secret-key-32-chars-minimum"),
+        Settings(
+            auth_mode="required",
+            seed_default_users=True,
+            jwt_secret="v62-test-secret-key-32-chars-minimum",
+        ),
     )
     monkeypatch.setattr(api_main, "get_trace_store", lambda: auth_store)
     monkeypatch.setattr(api_main, "get_auth_service", lambda: auth_svc)
     monkeypatch.setattr(
         api_main,
         "get_settings",
-        lambda: Settings(auth_mode="required", demo_mode=False, allow_dev_defaults=True, jwt_secret="v62-test-secret-key-32-chars-minimum"),
+        lambda: Settings(
+            auth_mode="required",
+            demo_mode=False,
+            allow_dev_defaults=True,
+            jwt_secret="v62-test-secret-key-32-chars-minimum",
+        ),
     )
     client = TestClient(api_main.app)
     for method, url, payload in (
@@ -728,7 +818,9 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
         ("GET", "/sim/scenarios/clock_pll_unlock/preprocess", None),
     ):
         resp = client.request(method, url, json=payload)
-        assert resp.status_code == 401, f"{method} {url} expected 401 anonymously, got {resp.status_code}"
+        assert resp.status_code == 401, (
+            f"{method} {url} expected 401 anonymously, got {resp.status_code}"
+        )
 
 
 def test_v62_es_exact_register_keyword_terms_and_datasheet_boost() -> None:
@@ -740,13 +832,17 @@ def test_v62_es_exact_register_keyword_terms_and_datasheet_boost() -> None:
     def _mock_handler(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/_msearch"):
             captured_ndjson.append(req.content.decode("utf-8"))
-            return httpx.Response(200, json={"responses": [{"hits": {"hits": []}}, {"hits": {"hits": []}}]})
+            return httpx.Response(
+                200, json={"responses": [{"hits": {"hits": []}}, {"hits": {"hits": []}}]}
+            )
         return httpx.Response(200, json={})
 
     es = ElasticsearchRetrievalStore(
         "http://es.local:9200",
         "boardops_kb_120k",
-        http_client=httpx.Client(base_url="http://es.local:9200", transport=httpx.MockTransport(_mock_handler)),
+        http_client=httpx.Client(
+            base_url="http://es.local:9200", transport=httpx.MockTransport(_mock_handler)
+        ),
     )
     es._index_ready = True
     es.search(
@@ -758,9 +854,13 @@ def test_v62_es_exact_register_keyword_terms_and_datasheet_boost() -> None:
     )
     bm25_body = json.loads(captured_ndjson[0].splitlines()[1])
     should = bm25_body["query"]["bool"]["should"]
-    reg_terms = next(c["terms"]["registers"] for c in should if "terms" in c and "registers" in c["terms"])
+    reg_terms = next(
+        c["terms"]["registers"] for c in should if "terms" in c and "registers" in c["terms"]
+    )
     assert "0x182" in reg_terms and "0x0182" in reg_terms
-    assert any(c.get("term", {}).get("doc_type", {}).get("value") == "datasheet_pdf" for c in should)
+    assert any(
+        c.get("term", {}).get("doc_type", {}).get("value") == "datasheet_pdf" for c in should
+    )
     assert any(c.get("term", {}).get("has_table", {}).get("value") is True for c in should)
 
     datasheet_table_doc = {

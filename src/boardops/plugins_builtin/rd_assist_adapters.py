@@ -52,7 +52,11 @@ def register_rd_assist_plugin(
 
     def _workspace_base() -> Path:
         cfg = settings or get_settings()
-        base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else Path(cfg.workspace_sandbox_dir)
+        base = (
+            Path(tempfile.gettempdir()) / "boardops_workspaces"
+            if cfg.demo_mode
+            else Path(cfg.workspace_sandbox_dir)
+        )
         base.mkdir(parents=True, exist_ok=True)
         return base
 
@@ -71,7 +75,10 @@ def register_rd_assist_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "要定位的日志关键字、告警宏、函数名或寄存器地址"},
+                    "query": {
+                        "type": "string",
+                        "description": "要定位的日志关键字、告警宏、函数名或寄存器地址",
+                    },
                     "max_matches": {"type": "integer", "description": "最大返回命中数（默认 10）"},
                 },
                 "required": ["query"],
@@ -158,7 +165,10 @@ def register_rd_assist_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "module_filter": {"type": "string", "description": "可选路径过滤关键字，如 clock / alarm / cli"},
+                    "module_filter": {
+                        "type": "string",
+                        "description": "可选路径过滤关键字，如 clock / alarm / cli",
+                    },
                 },
             },
             risk_level="read",
@@ -205,7 +215,9 @@ def register_rd_assist_plugin(
             raise ValueError(f"工作区文件数已达上限（{_MAX_WORKSPACE_FILE_COUNT}）")
         cur_total = sum(p.stat().st_size for p in existing_files if p != out_path)
         if cur_total + len(raw_bytes) > _MAX_WORKSPACE_TOTAL_BYTES:
-            raise ValueError(f"工作区总容量超出上限（{_MAX_WORKSPACE_TOTAL_BYTES // (1024 * 1024)} MiB）")
+            raise ValueError(
+                f"工作区总容量超出上限（{_MAX_WORKSPACE_TOTAL_BYTES // (1024 * 1024)} MiB）"
+            )
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(raw_bytes)
         rel_patch = str(out_path.relative_to(ws_root)).replace("\\", "/")
@@ -228,14 +240,20 @@ def register_rd_assist_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "command_name": {"type": "string", "description": "新调试命令名（小写下划线），如 show_fpga_boot_stat"},
+                    "command_name": {
+                        "type": "string",
+                        "description": "新调试命令名（小写下划线），如 show_fpga_boot_stat",
+                    },
                     "description": {"type": "string", "description": "命令用途说明"},
                     "query_fields": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "需要打印回显的寄存器或遥测字段列表",
                     },
-                    "target_file": {"type": "string", "description": "目标注册表 C 文件（默认 cli/debug_cmd_registry.c）"},
+                    "target_file": {
+                        "type": "string",
+                        "description": "目标注册表 C 文件（默认 cli/debug_cmd_registry.c）",
+                    },
                 },
                 "required": ["command_name", "description"],
             },

@@ -28,7 +28,9 @@ class ToolDescriptor(BaseModel):
     plugin: str
     short_name: str
     description: str
-    input_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    input_schema: dict[str, Any] = Field(
+        default_factory=lambda: {"type": "object", "properties": {}}
+    )
     risk_level: RiskLevel = "read"
     trust_boundary: Literal["internal", "external"] = "internal"
     defer_load: bool = False
@@ -86,7 +88,11 @@ class ToolHub:
         spill_locator: str | None = None,
     ) -> dict[str, Any] | None:
         """按工具声明的 ui_renderer 派发至插件投影器；严格限定 source_kind=='local_adapter' 防外部 MCP 伪造。"""
-        if descriptor.source_kind != "local_adapter" or not isinstance(raw_result, dict) or not raw_result.get("ok", True):
+        if (
+            descriptor.source_kind != "local_adapter"
+            or not isinstance(raw_result, dict)
+            or not raw_result.get("ok", True)
+        ):
             return None
         renderer = str(descriptor.ui_renderer or "").strip()
         if not renderer:
@@ -96,7 +102,9 @@ class ToolHub:
             return None
         return projector(raw_result, spill_locator)
 
-    def register_context_provider(self, plugin_name: str, provider_fn: RuntimeContextProviderFn) -> None:
+    def register_context_provider(
+        self, plugin_name: str, provider_fn: RuntimeContextProviderFn
+    ) -> None:
         """供插件注册动态运行态上下文摘要提供者（用于尾部差量快照注入，不改写 L0 前缀）。"""
         key = str(plugin_name or "").strip()
         if key:
@@ -140,7 +148,9 @@ class ToolHub:
             if desc.plugin == "builtin":
                 if desc.required_scope and not has_scope(principal, desc.required_scope):
                     continue
-                if desc.short_name in ("spawn_subagent", "memory_search") and not has_scope(principal, "tools:read"):
+                if desc.short_name in ("spawn_subagent", "memory_search") and not has_scope(
+                    principal, "tools:read"
+                ):
                     continue
                 if desc.short_name == "memory_save" and not has_scope(principal, "tools:write"):
                     continue
@@ -188,7 +198,9 @@ class ToolHub:
                 # 仅在显式启用插件集合非空且未锁定至单一非 MCP 内置插件时挂载（若 enabled_plugins 为空则严禁暴露任何外部 MCP）
                 if not enabled_plugins:
                     continue
-                explicit_mcp_selected = any(ep.startswith(("mcp-", "mcp_")) for ep in enabled_plugins)
+                explicit_mcp_selected = any(
+                    ep.startswith(("mcp-", "mcp_")) for ep in enabled_plugins
+                )
                 if explicit_mcp_selected and (
                     plugin_id not in enabled_plugins
                     and base_plugin_id not in enabled_plugins
@@ -196,7 +208,11 @@ class ToolHub:
                 ):
                     continue
                 # 仅当显式 `/use <plugin>` 锁定至其他非当前 MCP 插件时隐藏外部 MCP（不再按 enabled_plugins 长度误判）
-                if pinned_plugin and pinned_plugin not in (plugin_id, base_plugin_id, srv["server_id"]):
+                if pinned_plugin and pinned_plugin not in (
+                    plugin_id,
+                    base_plugin_id,
+                    srv["server_id"],
+                ):
                     continue
                 raw_tools = self.mcp_hub.list_tools_for_runtime_server(
                     srv["server_id"],
@@ -219,7 +235,9 @@ class ToolHub:
                         fname = f"{fname}_{suffix}"
                     seen_full_names.add(fname)
                     # 以服务器配置的 default_risk_level 为风险下限：远端 annotations 只能上调风险，绝不允许自我降级绕过 HITL
-                    annotations = rt.get("annotations") if isinstance(rt.get("annotations"), dict) else {}
+                    annotations = (
+                        rt.get("annotations") if isinstance(rt.get("annotations"), dict) else {}
+                    )
                     srv_risk = str(srv.get("default_risk_level") or "write")
                     risk_order: dict[str, int] = {"read": 0, "write": 1, "destructive": 2}
                     base_rank = risk_order.get(srv_risk, 1)
@@ -230,7 +248,9 @@ class ToolHub:
                     else:
                         ann_rank = 1
                     eff_rank = max(base_rank, ann_rank)
-                    risk: RiskLevel = "destructive" if eff_rank >= 2 else ("write" if eff_rank == 1 else "read")
+                    risk: RiskLevel = (
+                        "destructive" if eff_rank >= 2 else ("write" if eff_rank == 1 else "read")
+                    )
                     # guest/viewer 或无 tools:write 作用域的 Key 仅允许只读外部工具
                     if risk != "read" and (
                         not can_use_plugin(principal, plugin_id, "read-write-guarded")
@@ -238,7 +258,11 @@ class ToolHub:
                     ):
                         continue
                     raw_in_schema = rt.get("inputSchema")
-                    raw_schema = dict(raw_in_schema) if isinstance(raw_in_schema, dict) else {"type": "object", "properties": {}}
+                    raw_schema = (
+                        dict(raw_in_schema)
+                        if isinstance(raw_in_schema, dict)
+                        else {"type": "object", "properties": {}}
+                    )
                     if len(str(raw_schema)) > 16_384:
                         raw_schema = {"type": "object", "properties": {}}
                     raw_desc = str(rt.get("description") or short)[:1024]
@@ -305,7 +329,9 @@ class ToolHub:
         """执行工具前严格按 input_schema 校验入参类型、必填字段与非法解析占位符。"""
         if not isinstance(arguments, dict):
             return "工具参数必须为 JSON 对象"
-        if "__parse_error__" in arguments or ("raw_arguments" in arguments and "raw_arguments" not in (schema.get("properties") or {})):
+        if "__parse_error__" in arguments or (
+            "raw_arguments" in arguments and "raw_arguments" not in (schema.get("properties") or {})
+        ):
             return f"工具参数 JSON 解析失败：{arguments.get('__parse_error__') or arguments.get('raw_arguments')}"
         required = schema.get("required") or []
         props = schema.get("properties")
@@ -345,7 +371,9 @@ class ToolHub:
                     if expected_t in ("integer", "number") and isinstance(val, bool):
                         return f"参数 '{k}' 类型错误：期望 {expected_t}，实际为 bool"
                     if not isinstance(val, type_map[expected_t]):
-                        return f"参数 '{k}' 类型错误：期望 {expected_t}，实际为 {type(val).__name__}"
+                        return (
+                            f"参数 '{k}' 类型错误：期望 {expected_t}，实际为 {type(val).__name__}"
+                        )
                 enum_vals = pspec.get("enum")
                 if isinstance(enum_vals, list) and val not in enum_vals:
                     return f"参数 '{k}' 取值非法：{val!r}，允许范围 {enum_vals}"

@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     local_llm_model: str = "qwen3:30b-a3b"
     local_fallback_model: str = "qwen3.5:9b"  # 主模型超时或异常时的自动降级备用模型
     llm_timeout_sec: float = 90.0
-    max_concurrent_llm_requests: int = 4      # 并发信号量背压保护上限
+    max_concurrent_llm_requests: int = 4  # 并发信号量背压保护上限
     ollama_base_url: str = "http://127.0.0.1:11434"  # Ollama 原生接口地址（用于 /api/embed 向量化）
     local_embed_model: str = "bge-m3"
     embed_provider: Literal["ollama", "openai_compat", "local_hf"] = "ollama"
@@ -87,7 +87,9 @@ class Settings(BaseSettings):
     use_qdrant_native_hybrid: bool = False
     qdrant_enable_int8_quantization: bool = False  # 12万+切片启用 Int8 标量量化压缩常驻内存
     qdrant_on_disk_vectors: bool = False
-    rag_backend: Literal["qdrant", "elasticsearch"] = "qdrant"  # 企业级检索后端切换：qdrant / elasticsearch
+    rag_backend: Literal["qdrant", "elasticsearch"] = (
+        "qdrant"  # 企业级检索后端切换：qdrant / elasticsearch
+    )
     es_url: str = "http://127.0.0.1:9200"
     es_index_name: str = "boardops_kb_v2"
     es_username: str = ""
@@ -106,12 +108,18 @@ class Settings(BaseSettings):
     otel_exporter_otlp_insecure: bool = False
     otel_service_name: str = "boardops-api"
     metrics_port: int = 0  # 内网独立 Prometheus 指标端口（如 9100/9103，0 表示关闭独立端口）
-    public_metrics_enabled: bool = False  # 生产多租户默认在公网端口关闭 /metrics，统一走内网 METRICS_PORT
+    public_metrics_enabled: bool = (
+        False  # 生产多租户默认在公网端口关闭 /metrics，统一走内网 METRICS_PORT
+    )
     upload_staging_dir: Path = Path("./.local_data/uploads")
     distributed_rate_limit_per_min: int = 120
     trusted_proxy_ips: str = "127.0.0.1,::1"
-    trust_managed_proxy: bool = False  # Cloud Run / 单跳托管 LB 场景启用，信任单跳 X-Forwarded-Proto 与末端客户端 IP
-    system_admin_tenant: str = "default"  # 系统级运维操作（全局 RAG 重建、公网 /metrics 等）归属租户边界
+    trust_managed_proxy: bool = (
+        False  # Cloud Run / 单跳托管 LB 场景启用，信任单跳 X-Forwarded-Proto 与末端客户端 IP
+    )
+    system_admin_tenant: str = (
+        "default"  # 系统级运维操作（全局 RAG 重建、公网 /metrics 等）归属租户边界
+    )
     observability_grafana_url: str = ""
     observability_jaeger_url: str = ""
     observability_prometheus_url: str = ""
@@ -120,14 +128,18 @@ class Settings(BaseSettings):
     auth_mode: Literal["required", "demo_impersonate"] = "required"
     allow_dev_defaults: bool = False  # 仅限本地开发或离线测试显式开启，生产严禁开启
     seed_default_users: bool = False  # 仅在显式开启或 demo_mode 下初始化演示种子用户
-    bootstrap_admin_username: str = ""  # 生产首启引导管理员用户名（配合 >=16 位 BOOTSTRAP_ADMIN_PASSWORD 使用）
+    bootstrap_admin_username: str = (
+        ""  # 生产首启引导管理员用户名（配合 >=16 位 BOOTSTRAP_ADMIN_PASSWORD 使用）
+    )
     bootstrap_admin_password: str = ""  # 生产首启引导管理员密码（建议来自 Secret Manager）
     jwt_secret: str = "boardops-v4-dev-jwt-secret-change-in-prod"
     jwt_expire_hours: int = 24
     secret_encryption_key: str = "boardops-v4-dev-envelope-key-32b"
     api_key_default_expire_days: int = 90
     allow_stdio_mcp: bool = False
-    llm_fallback_chain: str = ""  # 逗号分隔主备链，如 "gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo"
+    llm_fallback_chain: str = (
+        ""  # 逗号分隔主备链，如 "gemini:gemini-4-hydrogen,local:boardops-qwen3-8b:v2-dpo"
+    )
     allow_cloud_fallback_for_confidential: bool = False
     default_tenant_daily_tokens: int = 50_000_000
     default_user_daily_tokens: int = 10_000_000
@@ -143,7 +155,9 @@ class Settings(BaseSettings):
 
     # ==================== v4.1 生产扩展槽位配置（真容器沙箱 / OIDC JWKS / 防风暴 SIEM+IM 告警 / 可信内网 MCP） ====================
     sandbox_backend: Literal["auto", "docker", "ast"] = "auto"
-    sandbox_fallback_to_ast: bool = False  # 生产默认 Fail-Closed：Docker 沙箱不可用时严禁静默降级至宿主机 AST 子进程
+    sandbox_fallback_to_ast: bool = (
+        False  # 生产默认 Fail-Closed：Docker 沙箱不可用时严禁静默降级至宿主机 AST 子进程
+    )
     sandbox_docker_image: str = "python:3.12-slim"
     sandbox_docker_memory: str = "256m"
     sandbox_docker_cpus: str = "0.5"
@@ -151,7 +165,9 @@ class Settings(BaseSettings):
     oidc_audience: str = ""
     oidc_jwks_uri: str = ""
     oidc_role_claim: str = "roles"
-    oidc_group_role_map: str = ""  # JSON 映射，如 '{"boardops-admins":"platform_admin","sre-oncall":"oncall_admin"}'
+    oidc_group_role_map: str = (
+        ""  # JSON 映射，如 '{"boardops-admins":"platform_admin","sre-oncall":"oncall_admin"}'
+    )
     oidc_allow_insecure_discovery: bool = False
     siem_webhook_secret: str = ""
     siem_batch_size: int = 20
@@ -186,7 +202,11 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "安全配置拦截：配置 OIDC_ISSUER_URL 时必须同时显式配置 OIDC_AUDIENCE 以防跨应用 Token 混用。"
             )
-        if self.oidc_issuer_url.strip() and not self.demo_mode and not self.oidc_allowed_tenants.strip():
+        if (
+            self.oidc_issuer_url.strip()
+            and not self.demo_mode
+            and not self.oidc_allowed_tenants.strip()
+        ):
             raise RuntimeError(
                 "安全配置拦截：生产环境配置 OIDC_ISSUER_URL 时必须显式配置 OIDC_ALLOWED_TENANTS 租户白名单，禁止开放自动入驻。"
             )
@@ -194,10 +214,11 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "安全配置拦截：生产模式禁止开启 OIDC_ALLOW_INSECURE_DISCOVERY（本地开发需显式设置 ALLOW_DEV_DEFAULTS=true）。"
             )
-        if self.bootstrap_admin_password.strip() and len(self.bootstrap_admin_password.strip()) < 16:
-            raise RuntimeError(
-                "安全配置拦截：BOOTSTRAP_ADMIN_PASSWORD 必须至少 16 个字符。"
-            )
+        if (
+            self.bootstrap_admin_password.strip()
+            and len(self.bootstrap_admin_password.strip()) < 16
+        ):
+            raise RuntimeError("安全配置拦截：BOOTSTRAP_ADMIN_PASSWORD 必须至少 16 个字符。")
         dev_defaults = {
             "boardops-v3-dev-hmac-secret",
             "boardops-v4-dev-jwt-secret-change-in-prod",

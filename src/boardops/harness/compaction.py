@@ -165,9 +165,7 @@ class ToolResultPruner:
             head = raw[:head_len].rstrip()
             tail = raw[-tail_len:].lstrip()
             tag = "untrusted_pruned" if is_untrusted else "pruned"
-            pruned_text = (
-                f"{head}\n... [ToolResultPruner({tag}): 已折叠 {omitted} 字符{locator_note}] ...\n{tail}"
-            )
+            pruned_text = f"{head}\n... [ToolResultPruner({tag}): 已折叠 {omitted} 字符{locator_note}] ...\n{tail}"
             saved = max(0, len(raw) - len(pruned_text))
             if saved <= 0:
                 continue
@@ -271,7 +269,9 @@ def auto_compact_messages(
         eff_prov, eff_mod = provider, model
         if security_level >= 2:
             if hasattr(llm, "route_for_security_level"):
-                eff_prov, eff_mod, _ = llm.route_for_security_level(provider, model, security_level=security_level)
+                eff_prov, eff_mod, _ = llm.route_for_security_level(
+                    provider, model, security_level=security_level
+                )
             elif is_cloud_provider(eff_prov):
                 cfg = get_settings()
                 if not cfg.allow_cloud_fallback_for_confidential:

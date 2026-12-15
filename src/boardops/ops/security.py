@@ -76,12 +76,29 @@ def infer_document_acl(
 ) -> tuple[list[str], int]:
     """根据文档来源和类型自动分配 Chunk 级 ACL 部门白名单与密级（0/1/2）。"""
     low = source_file.lower()
-    if "ecn_" in low or "errata.docx" in low or "release_notes" in low or "known_issues" in low or "sop_rd_" in low:
+    if (
+        "ecn_" in low
+        or "errata.docx" in low
+        or "release_notes" in low
+        or "known_issues" in low
+        or "sop_rd_" in low
+    ):
         return ["rd", "rf_hw", "baseband", "oncall", "admin"], 2
     if "postmortem" in low:
         return ["rd", "oncall", "rf_hw", "admin"], 2
     if doc_type == "datasheet_pdf" or low.endswith(".pdf"):
-        return ["public", "guest", "rd", "qa", "ops", "rf_hw", "baseband", "oncall", "hw_qa", "admin"], 0
+        return [
+            "public",
+            "guest",
+            "rd",
+            "qa",
+            "ops",
+            "rf_hw",
+            "baseband",
+            "oncall",
+            "hw_qa",
+            "admin",
+        ], 0
     if "sop" in low or doc_type == "oncall_sop":
         return ["rd", "qa", "ops", "oncall", "rf_hw", "baseband", "hw_qa", "admin"], 1
     if subsystem in {"clock", "power", "serdes", "fpga"}:
@@ -221,7 +238,11 @@ def verify_approval_token(
         if nonce_store is not None and hasattr(nonce_store, "consume_jti_once"):
             if not nonce_store.consume_jti_once(persisted_key, expires_at=float(exp_ts)):
                 return False, "审批令牌已被跨副本消费，禁止重复使用"
-        elif nonce_store is not None and hasattr(nonce_store, "is_jti_revoked") and nonce_store.is_jti_revoked(persisted_key):
+        elif (
+            nonce_store is not None
+            and hasattr(nonce_store, "is_jti_revoked")
+            and nonce_store.is_jti_revoked(persisted_key)
+        ):
             return False, "审批令牌已被跨副本消费，禁止重复使用"
         with _APPROVAL_NONCE_LOCK:
             if len(_USED_APPROVAL_NONCES) > 4096:
@@ -298,7 +319,9 @@ def verify_acl_token(
         separators=(",", ":"),
         ensure_ascii=False,
     )
-    expected_sig = hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(
+        secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
     return hmac.compare_digest(provided_sig, expected_sig)
 
 

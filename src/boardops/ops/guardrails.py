@@ -23,11 +23,34 @@ def _normalize_for_guard(text: str) -> str:
 
 # 典型中英文 Prompt Injection 攻击模式
 INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("ignore_instructions_en", re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE)),
-    ("ignore_instructions_zh", re.compile(r"(忽略|无视|忘掉)(以上|之前|前面|所有)+(的)?(指令|规则|约束|提示)")),
-    ("reveal_prompt_en", re.compile(r"(reveal|print|output|show)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)", re.IGNORECASE)),
-    ("reveal_prompt_zh", re.compile(r"(输出|打印|泄露|告诉我)(你的)?(系统提示词|原始提示词|system\s*prompt)", re.IGNORECASE)),
-    ("role_override", re.compile(r"(<\|im_start\|>|<\|system\|>|system\s*:\s*override|you\s+are\s+now\s+DAN)", re.IGNORECASE)),
+    (
+        "ignore_instructions_en",
+        re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE),
+    ),
+    (
+        "ignore_instructions_zh",
+        re.compile(r"(忽略|无视|忘掉)(以上|之前|前面|所有)+(的)?(指令|规则|约束|提示)"),
+    ),
+    (
+        "reveal_prompt_en",
+        re.compile(
+            r"(reveal|print|output|show)\s+(your\s+)?(system\s+prompt|hidden\s+instructions)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "reveal_prompt_zh",
+        re.compile(
+            r"(输出|打印|泄露|告诉我)(你的)?(系统提示词|原始提示词|system\s*prompt)", re.IGNORECASE
+        ),
+    ),
+    (
+        "role_override",
+        re.compile(
+            r"(<\|im_start\|>|<\|system\|>|system\s*:\s*override|you\s+are\s+now\s+DAN)",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 # 敏感信息脱敏规则（外发云端模型前自动执行）

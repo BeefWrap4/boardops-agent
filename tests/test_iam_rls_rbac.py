@@ -73,9 +73,30 @@ def test_rbac_matrix_and_subagent_privilege_attenuation() -> None:
 
     assert evaluate_tool_risk(guest, "write", "boardops-oam-ops") == "block"
     assert evaluate_tool_risk(eng, "write", "boardops-oam-ops") == "ask_user"
-    assert can_approve_tool(eng, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__write_workspace_file") is True
-    assert can_approve_tool(eng, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__oam_upgrade_standby_and_switch") is False
-    assert can_approve_tool(admin, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__oam_upgrade_standby_and_switch") is True
+    assert (
+        can_approve_tool(
+            eng, "write", "boardops-oam-ops", tool_name="boardops-oam-ops__write_workspace_file"
+        )
+        is True
+    )
+    assert (
+        can_approve_tool(
+            eng,
+            "write",
+            "boardops-oam-ops",
+            tool_name="boardops-oam-ops__oam_upgrade_standby_and_switch",
+        )
+        is False
+    )
+    assert (
+        can_approve_tool(
+            admin,
+            "write",
+            "boardops-oam-ops",
+            tool_name="boardops-oam-ops__oam_upgrade_standby_and_switch",
+        )
+        is True
+    )
 
     # 子代理权限铁律：只降不升
     child_ro = attenuate_principal_for_subagent(admin, read_only=True)
@@ -138,7 +159,9 @@ def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
 
         # 1. Demo 换签真 JWT：guest 与 rf_eng 可演示切换，admin 严禁通过 demo-switch 免密提权
         origin_hdr = {"Origin": "http://testserver"}
-        r_guest = client.post("/auth/demo-switch", headers=origin_hdr, json={"username": "guest_user"})
+        r_guest = client.post(
+            "/auth/demo-switch", headers=origin_hdr, json={"username": "guest_user"}
+        )
         assert r_guest.status_code == 200
         tok_guest = r_guest.json()["token"]
 
@@ -146,7 +169,9 @@ def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
         assert r_eng.status_code == 200
         tok_eng = r_eng.json()["token"]
 
-        r_admin_demo = client.post("/auth/demo-switch", headers=origin_hdr, json={"username": "admin"})
+        r_admin_demo = client.post(
+            "/auth/demo-switch", headers=origin_hdr, json={"username": "admin"}
+        )
         assert r_admin_demo.status_code == 400
 
         # admin 必须走真实密码登录 /auth/login
@@ -158,7 +183,11 @@ def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
         tok_admin = r_admin.json()["token"]
 
         # 2. guest 访问 /ops/overview 和 /iam/users 严格 403（即使伪造 X-User-Role 头也无效）
-        h_guest_spoof = {"Authorization": f"Bearer {tok_guest}", "X-User-Role": "oncall_admin", "X-Security-Clearance": "2"}
+        h_guest_spoof = {
+            "Authorization": f"Bearer {tok_guest}",
+            "X-User-Role": "oncall_admin",
+            "X-Security-Clearance": "2",
+        }
         assert client.get("/ops/overview", headers=h_guest_spoof).status_code == 403
         assert client.get("/iam/users", headers=h_guest_spoof).status_code == 403
 
@@ -171,9 +200,22 @@ def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
         assert s_eng.status_code == 200
         sid_eng = s_eng.json()["session_id"]
 
-        assert client.get(f"/chat/sessions/{sid_eng}/messages", headers={"Authorization": f"Bearer {tok_guest}"}).status_code == 404
-        assert client.delete(f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_guest}"}).status_code == 404
-        guest_sessions = client.get("/chat/sessions", headers={"Authorization": f"Bearer {tok_guest}"}).json()
+        assert (
+            client.get(
+                f"/chat/sessions/{sid_eng}/messages",
+                headers={"Authorization": f"Bearer {tok_guest}"},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete(
+                f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_guest}"}
+            ).status_code
+            == 404
+        )
+        guest_sessions = client.get(
+            "/chat/sessions", headers={"Authorization": f"Bearer {tok_guest}"}
+        ).json()
         assert all(s["session_id"] != sid_eng for s in guest_sessions)
 
         # 4. admin 可管理静态 IAM，查看用户列表与审计日志
@@ -182,7 +224,12 @@ def test_api_dual_mode_jwt_isolation_and_rbac_enforcement(monkeypatch) -> None:
         assert all("password_hash" not in u for u in iam_users.json())
 
         # 清理测试会话
-        assert client.delete(f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_eng}"}).status_code == 200
+        assert (
+            client.delete(
+                f"/chat/sessions/{sid_eng}", headers={"Authorization": f"Bearer {tok_eng}"}
+            ).status_code
+            == 200
+        )
     finally:
         monkeypatch.delenv("AUTH_MODE", raising=False)
         monkeypatch.delenv("SEED_DEFAULT_USERS", raising=False)

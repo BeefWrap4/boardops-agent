@@ -52,7 +52,9 @@ _MAX_BOARD_CARDINALITY = 32
 _MAX_MODEL_CARDINALITY = 64
 
 
-def _bound_label(pool_name: str, raw: str, *, max_unique: int = 64, max_len: int = 64, fallback: str = "other") -> str:
+def _bound_label(
+    pool_name: str, raw: str, *, max_unique: int = 64, max_len: int = 64, fallback: str = "other"
+) -> str:
     """统一高基数收敛器：防止外部 MCP、动态设备名或租户数无限增长引发 Prometheus 内存爆炸。"""
     clean = (raw or "").strip()[:max_len] or "unknown"
     with _TELEMETRY_LOCK:
@@ -96,7 +98,9 @@ def start_internal_metrics_server(port: int, *, addr: str | None = None) -> bool
     """在容器内网独立端口启动只读 Prometheus 指标端点（支持 METRICS_BIND_HOST 限制监听网卡，供内网抓取）。"""
     if port <= 0 or not _PROM_AVAILABLE:
         return False
-    bind_addr = (addr if addr is not None else os.getenv("METRICS_BIND_HOST", "0.0.0.0")).strip() or "0.0.0.0"
+    bind_addr = (
+        addr if addr is not None else os.getenv("METRICS_BIND_HOST", "0.0.0.0")
+    ).strip() or "0.0.0.0"
     with _TELEMETRY_LOCK:
         if port in _METRICS_SERVERS_STARTED:
             return True
@@ -108,8 +112,11 @@ def start_internal_metrics_server(port: int, *, addr: str | None = None) -> bool
             logger.info("Internal Prometheus metrics server started on %s:%d", bind_addr, port)
             return True
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to start internal metrics server on %s:%d: %s", bind_addr, port, exc)
+            logger.warning(
+                "Failed to start internal metrics server on %s:%d: %s", bind_addr, port, exc
+            )
             return False
+
 
 if _PROM_AVAILABLE:
     CACHE_HITS_TOTAL = Counter(
@@ -328,14 +335,18 @@ def record_verifier_outcome(outcome: str) -> None:
 def record_approval_interrupt(action_name: str, decision: str) -> None:
     if _PROM_AVAILABLE:
         APPROVAL_INTERRUPTS_TOTAL.labels(
-            action_name=_bound_label("approval_action", action_name, max_unique=48, fallback="other_action"),
+            action_name=_bound_label(
+                "approval_action", action_name, max_unique=48, fallback="other_action"
+            ),
             decision=decision,
         ).inc()
 
 
 def record_acl_request(user_dept: str, clearance: int) -> None:
     if _PROM_AVAILABLE:
-        ACL_FILTERED_REQUESTS_TOTAL.labels(user_dept=_bound_dept_label(user_dept), clearance=str(clearance)).inc()
+        ACL_FILTERED_REQUESTS_TOTAL.labels(
+            user_dept=_bound_dept_label(user_dept), clearance=str(clearance)
+        ).inc()
 
 
 def record_alarm_events(board_id: str, count: int) -> None:
@@ -346,19 +357,25 @@ def record_alarm_events(board_id: str, count: int) -> None:
 def record_incident_created(primary_device: str) -> None:
     if _PROM_AVAILABLE:
         INCIDENTS_CREATED_TOTAL.labels(
-            primary_device=_bound_label("primary_device", primary_device, max_unique=64, fallback="other_device")
+            primary_device=_bound_label(
+                "primary_device", primary_device, max_unique=64, fallback="other_device"
+            )
         ).inc()
 
 
 def record_dlq_message(topic: str) -> None:
     if _PROM_AVAILABLE:
-        DLQ_MESSAGES_TOTAL.labels(topic=_bound_label("dlq_topic", topic, max_unique=16, fallback="other_topic")).inc()
+        DLQ_MESSAGES_TOTAL.labels(
+            topic=_bound_label("dlq_topic", topic, max_unique=16, fallback="other_topic")
+        ).inc()
 
 
 def record_mcp_tool_call(tool_name: str, mode: str, status: str) -> None:
     if _PROM_AVAILABLE:
         MCP_TOOL_CALLS_TOTAL.labels(
-            tool_name=_bound_label("mcp_tool", tool_name, max_unique=64, fallback="external_mcp_tool"),
+            tool_name=_bound_label(
+                "mcp_tool", tool_name, max_unique=64, fallback="external_mcp_tool"
+            ),
             mode=mode,
             status=status,
         ).inc()
@@ -403,9 +420,13 @@ def record_finops_tokens(tenant_id: str, model: str, input_tokens: int, output_t
         safe_model = _bound_model_label(model)
         safe_tenant = _bound_label("tenant_id", tenant_id, max_unique=128, fallback="other_tenant")
         if input_tokens > 0:
-            FINOPS_TOKENS_TOTAL.labels(tenant_id=safe_tenant, model=safe_model, direction="input").inc(input_tokens)
+            FINOPS_TOKENS_TOTAL.labels(
+                tenant_id=safe_tenant, model=safe_model, direction="input"
+            ).inc(input_tokens)
         if output_tokens > 0:
-            FINOPS_TOKENS_TOTAL.labels(tenant_id=safe_tenant, model=safe_model, direction="output").inc(output_tokens)
+            FINOPS_TOKENS_TOTAL.labels(
+                tenant_id=safe_tenant, model=safe_model, direction="output"
+            ).inc(output_tokens)
 
 
 def record_prompt_injection_warning(source: str) -> None:

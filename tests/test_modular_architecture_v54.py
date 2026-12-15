@@ -99,7 +99,11 @@ def test_pillar2_universal_loop_fastpath_and_approval_delegators(tmp_path: Path)
     loop.register_approval_delegator(
         "workflow_thread",
         lambda tid: tid.startswith("th_"),
-        lambda ctx: {"status": "delegated_ok", "thread_id": ctx["target_id"], "approved": ctx["approved"]},
+        lambda ctx: {
+            "status": "delegated_ok",
+            "thread_id": ctx["target_id"],
+            "approved": ctx["approved"],
+        },
     )
     res = loop.resume_in_chat_approval(
         "th_abc123",
@@ -123,7 +127,9 @@ def test_pillar3_storage_repository_protocol_and_mixin_parity(tmp_path: Path) ->
     sq = TraceAndMemoryStore(tmp_path / "proto.db")
     try:
         assert isinstance(sq, StorageRepository)
-        assert issubclass(TraceAndMemoryStore, (SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarnessRepoMixin))
+        assert issubclass(
+            TraceAndMemoryStore, (SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarnessRepoMixin)
+        )
         assert issubclass(PostgresTraceStore, (PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin))
         # 验证 PG 类具备 StorageRepository 协议声明的全部公共方法（无需实时 PG 连接）
         proto_methods = [
@@ -131,7 +137,9 @@ def test_pillar3_storage_repository_protocol_and_mixin_parity(tmp_path: Path) ->
             for name, val in StorageRepository.__dict__.items()
             if not name.startswith("_") and callable(val)
         ]
-        missing_pg = [m for m in proto_methods if not callable(getattr(PostgresTraceStore, m, None))]
+        missing_pg = [
+            m for m in proto_methods if not callable(getattr(PostgresTraceStore, m, None))
+        ]
         assert not missing_pg, f"PostgresTraceStore missing protocol methods: {missing_pg}"
     finally:
         sq.close()
@@ -155,5 +163,9 @@ def test_pillar4_frontend_native_es_modules_structure() -> None:
     actual_mods = {p.name for p in app_dir.glob("*.js")}
     assert expected_mods.issubset(actual_mods), f"Missing ES modules: {expected_mods - actual_mods}"
 
-    entry_lines = (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8").splitlines()
-    assert len(entry_lines) < 700, f"Entry index.js should stay lean after ESM split, got {len(entry_lines)} lines"
+    entry_lines = (
+        (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8").splitlines()
+    )
+    assert len(entry_lines) < 700, (
+        f"Entry index.js should stay lean after ESM split, got {len(entry_lines)} lines"
+    )

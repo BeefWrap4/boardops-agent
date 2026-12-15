@@ -315,22 +315,44 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             )
             # 兼容既有 SQLite 文件：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列
             for tbl in ("chat_sessions", "chat_messages", "conversation_turns", "request_traces"):
-                cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                cols = {
+                    r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                }
                 if "tenant_id" not in cols:
-                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
+                    self._conn.execute(
+                        f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'"
+                    )
                 if "owner_user_id" not in cols:
-                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'u_oncall'")
-            for tbl in ("approval_tickets", "incident_records", "ingest_jobs", "action_idempotency_keys"):
-                cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                    self._conn.execute(
+                        f"ALTER TABLE {tbl} ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'u_oncall'"
+                    )
+            for tbl in (
+                "approval_tickets",
+                "incident_records",
+                "ingest_jobs",
+                "action_idempotency_keys",
+            ):
+                cols = {
+                    r["name"] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                }
                 if "tenant_id" not in cols:
-                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
-            appr_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(approval_tickets)").fetchall()}
+                    self._conn.execute(
+                        f"ALTER TABLE {tbl} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'"
+                    )
+            appr_cols = {
+                r["name"]
+                for r in self._conn.execute("PRAGMA table_info(approval_tickets)").fetchall()
+            }
             if "session_id" not in appr_cols:
-                self._conn.execute("ALTER TABLE approval_tickets ADD COLUMN session_id TEXT NOT NULL DEFAULT ''")
+                self._conn.execute(
+                    "ALTER TABLE approval_tickets ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"
+                )
             idem_info = self._conn.execute("PRAGMA table_info(action_idempotency_keys)").fetchall()
             idem_cols = {r["name"] for r in idem_info}
             if "locked_until" not in idem_cols:
-                self._conn.execute("ALTER TABLE action_idempotency_keys ADD COLUMN locked_until REAL NOT NULL DEFAULT 0")
+                self._conn.execute(
+                    "ALTER TABLE action_idempotency_keys ADD COLUMN locked_until REAL NOT NULL DEFAULT 0"
+                )
             # 存量单列主键表安全升级为 (tenant_id, idempotency_key) 联合主键，与 PG 保持一致
             idem_pks = [r["name"] for r in idem_info if int(r["pk"] or 0) > 0]
             if len(idem_pks) == 1 and idem_pks[0] == "idempotency_key":
@@ -361,33 +383,57 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                     """
                 )
                 self._conn.execute("DROP TABLE action_idempotency_keys")
-                self._conn.execute("ALTER TABLE action_idempotency_keys_v2 RENAME TO action_idempotency_keys")
-            ing_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(ingest_jobs)").fetchall()}
+                self._conn.execute(
+                    "ALTER TABLE action_idempotency_keys_v2 RENAME TO action_idempotency_keys"
+                )
+            ing_cols = {
+                r["name"] for r in self._conn.execute("PRAGMA table_info(ingest_jobs)").fetchall()
+            }
             if "lease_until" not in ing_cols:
-                self._conn.execute("ALTER TABLE ingest_jobs ADD COLUMN lease_until REAL NOT NULL DEFAULT 0")
-            cs_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
+                self._conn.execute(
+                    "ALTER TABLE ingest_jobs ADD COLUMN lease_until REAL NOT NULL DEFAULT 0"
+                )
+            cs_cols = {
+                r["name"] for r in self._conn.execute("PRAGMA table_info(chat_sessions)").fetchall()
+            }
             if "tainted" not in cs_cols:
-                self._conn.execute("ALTER TABLE chat_sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0")
+                self._conn.execute(
+                    "ALTER TABLE chat_sessions ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0"
+                )
             if "pinned" not in cs_cols:
-                self._conn.execute("ALTER TABLE chat_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
-            outbox_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(outbox_events)").fetchall()}
+                self._conn.execute(
+                    "ALTER TABLE chat_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+                )
+            outbox_cols = {
+                r["name"] for r in self._conn.execute("PRAGMA table_info(outbox_events)").fetchall()
+            }
             if "tenant_id" not in outbox_cols:
-                self._conn.execute("ALTER TABLE outbox_events ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'")
+                self._conn.execute(
+                    "ALTER TABLE outbox_events ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'"
+                )
             if "locked_until" not in outbox_cols:
-                self._conn.execute("ALTER TABLE outbox_events ADD COLUMN locked_until REAL DEFAULT 0")
+                self._conn.execute(
+                    "ALTER TABLE outbox_events ADD COLUMN locked_until REAL DEFAULT 0"
+                )
             if "attempts" not in outbox_cols:
-                self._conn.execute("ALTER TABLE outbox_events ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+                self._conn.execute(
+                    "ALTER TABLE outbox_events ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+                )
             self._conn.commit()
 
     def get_kb_version(self) -> int:
         with self._lock:
-            row = self._conn.execute("SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'").fetchone()
+            row = self._conn.execute(
+                "SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'"
+            ).fetchone()
             return int(row["version"]) if row else 1
 
     def bump_kb_version(self) -> int:
         now = datetime.now(UTC).isoformat()
         with self._lock, self._conn:
-            row = self._conn.execute("SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'").fetchone()
+            row = self._conn.execute(
+                "SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'"
+            ).fetchone()
             nxt = (int(row["version"]) + 1) if row else 2
             self._conn.execute(
                 """
@@ -454,7 +500,9 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             )
         return trace_id
 
-    def list_recent_traces(self, limit: int = 20, *, tenant_id: str | None = None) -> list[TraceRecord]:
+    def list_recent_traces(
+        self, limit: int = 20, *, tenant_id: str | None = None
+    ) -> list[TraceRecord]:
         """按时间倒序查询最近的审计 Trace 列表。"""
         with self._lock:
             if tenant_id is not None:
@@ -563,8 +611,14 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                 (*params, max(1, max_recent_turns)),
             ).fetchall()
 
-        anchors = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in anchor_rows]
-        dialog = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in reversed(recent_rows)]
+        anchors = [
+            MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"])
+            for r in anchor_rows
+        ]
+        dialog = [
+            MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"])
+            for r in reversed(recent_rows)
+        ]
         if not anchors and not dialog:
             return []
 
@@ -657,7 +711,9 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             )
             return cur.rowcount == 1
 
-    def get_approval_ticket(self, thread_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
+    def get_approval_ticket(
+        self, thread_id: str, *, tenant_id: str | None = None
+    ) -> dict[str, Any] | None:
         with self._lock:
             if tenant_id is not None:
                 row = self._conn.execute(
@@ -687,7 +743,9 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             "updated_at": row["updated_at"],
         }
 
-    def list_approval_tickets(self, limit: int = 30, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_approval_tickets(
+        self, limit: int = 30, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if tenant_id is not None:
                 rows = self._conn.execute(
@@ -746,7 +804,16 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                     idempotency_key, tenant_id, action_name, thread_id, target_device, result_json, locked_until, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (idempotency_key, tenant_id, action_name, thread_id, target_device, placeholder, lease_until, now),
+                (
+                    idempotency_key,
+                    tenant_id,
+                    action_name,
+                    thread_id,
+                    target_device,
+                    placeholder,
+                    lease_until,
+                    now,
+                ),
             )
             if cur.rowcount == 1:
                 return True
@@ -758,7 +825,17 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                   AND result_json LIKE '%"__in_progress__": true%'
                   AND locked_until > 0 AND locked_until <= ?
                 """,
-                (action_name, thread_id, target_device, placeholder, lease_until, now, idempotency_key, tenant_id, now_ts),
+                (
+                    action_name,
+                    thread_id,
+                    target_device,
+                    placeholder,
+                    lease_until,
+                    now,
+                    idempotency_key,
+                    tenant_id,
+                    now_ts,
+                ),
             )
             return cur_reclaim.rowcount == 1
 
@@ -896,7 +973,13 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                     now,
                 ),
             )
-        return {"job_id": job_id, "event_id": event_id, "tenant_id": tenant_id, "status": "QUEUED", "filename": filename}
+        return {
+            "job_id": job_id,
+            "event_id": event_id,
+            "tenant_id": tenant_id,
+            "status": "QUEUED",
+            "filename": filename,
+        }
 
     def claim_ingest_job(self, job_id: str, *, lease_sec: float = 180.0) -> bool:
         """原子认领入库任务（QUEUED/RETRYING 或 PROCESSING 租约过期 -> PROCESSING），避免并发删写且支持崩溃自愈。"""
@@ -1077,7 +1160,9 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             self._conn.commit()
             return cur.rowcount > 0
 
-    def list_incidents(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_incidents(
+        self, limit: int = 50, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if tenant_id is not None:
                 rows = self._conn.execute(
@@ -1106,7 +1191,9 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             for r in rows
         ]
 
-    def list_ingest_jobs(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_ingest_jobs(
+        self, limit: int = 50, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if tenant_id is not None:
                 rows = self._conn.execute(

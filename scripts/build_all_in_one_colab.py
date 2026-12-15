@@ -15,7 +15,11 @@ from typing import Any
 
 
 def _md(s: str) -> dict[str, Any]:
-    return {"cell_type": "markdown", "metadata": {}, "source": [ln + "\n" for ln in s.strip().splitlines()]}
+    return {
+        "cell_type": "markdown",
+        "metadata": {},
+        "source": [ln + "\n" for ln in s.strip().splitlines()],
+    }
 
 
 def _code(s: str) -> dict[str, Any]:

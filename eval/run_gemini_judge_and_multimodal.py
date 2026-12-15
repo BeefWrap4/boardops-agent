@@ -46,7 +46,9 @@ def main() -> None:
     if arch_path.exists():
         arch_data = json.loads(arch_path.read_text(encoding="utf-8"))
         details_by_track: dict[str, list[dict[str, Any]]] = arch_data.get("details", {})
-        print("[1/2] 正在使用 gemini-decision-1 (v1beta Decisions API) 对各架构回答执行独立校准裁判...")
+        print(
+            "[1/2] 正在使用 gemini-decision-1 (v1beta Decisions API) 对各架构回答执行独立校准裁判..."
+        )
 
         for track_name, recs in details_by_track.items():
             ans_recs = [r for r in recs if not r.get("unanswerable")][:5]
@@ -64,8 +66,16 @@ def main() -> None:
                         },
                     )
                     s_map = {s.question_key: s for s in scores}
-                    p_faith = s_map["has_grounded_citation"].probability_yes if "has_grounded_citation" in s_map else 0.0
-                    p_rel = s_map["technical_clarity"].probability_yes if "technical_clarity" in s_map else 0.0
+                    p_faith = (
+                        s_map["has_grounded_citation"].probability_yes
+                        if "has_grounded_citation" in s_map
+                        else 0.0
+                    )
+                    p_rel = (
+                        s_map["technical_clarity"].probability_yes
+                        if "technical_clarity" in s_map
+                        else 0.0
+                    )
                     faith_probs.append(p_faith)
                     rel_probs.append(p_rel)
                     per_item.append(
@@ -77,8 +87,12 @@ def main() -> None:
                     )
                 judge_summary[track_name] = {
                     "evaluated_count": len(ans_recs),
-                    "avg_p_grounded_citation": round(statistics.mean(faith_probs), 4) if faith_probs else 0.0,
-                    "avg_p_technical_clarity": round(statistics.mean(rel_probs), 4) if rel_probs else 0.0,
+                    "avg_p_grounded_citation": round(statistics.mean(faith_probs), 4)
+                    if faith_probs
+                    else 0.0,
+                    "avg_p_technical_clarity": round(statistics.mean(rel_probs), 4)
+                    if rel_probs
+                    else 0.0,
                     "items": per_item,
                 }
                 print(
@@ -90,7 +104,9 @@ def main() -> None:
                 print(f"      {track_name:<22} -> Decisions API 调用受限: {exc}")
 
     # 2. 多模态硬件时序图实测 PK：本地 llava vs 云端 gemini-4-hydrogen（LMK04828 P.25 SPI 时序图）
-    print("[2/2] 正在对 TI LMK04828 P.25 SPI 时序图执行本地 llava vs 云端 gemini-4-hydrogen 多模态实测 PK...")
+    print(
+        "[2/2] 正在对 TI LMK04828 P.25 SPI 时序图执行本地 llava vs 云端 gemini-4-hydrogen 多模态实测 PK..."
+    )
     mm_results: dict[str, Any] = {}
     for prov in ("local", "gemini"):
         try:

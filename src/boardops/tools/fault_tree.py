@@ -12,7 +12,13 @@ from pydantic import BaseModel, Field
 # 单板硬件启动与互连依赖拓扑（覆盖 7 大核心子系统，上游故障必然级联引发下游告警）
 BOARD_DEPENDENCY_GRAPH: dict[str, list[str]] = {
     "PMIC_U1": ["PLL_LMK04828", "FPGA_XC7K", "SERDES_CH0"],
-    "SEQ_UCD90120A": ["VR_TPS546D24A_CORE", "VR_TPS546D24A_SERDES", "PLL_LMK04828", "FPGA_XC7K", "PHY_DP83867IR"],
+    "SEQ_UCD90120A": [
+        "VR_TPS546D24A_CORE",
+        "VR_TPS546D24A_SERDES",
+        "PLL_LMK04828",
+        "FPGA_XC7K",
+        "PHY_DP83867IR",
+    ],
     "VR_TPS546D24A_CORE": ["FPGA_XC7K", "RETIMER_DS125DF1610"],
     "VR_TPS546D24A_SERDES": ["RETIMER_DS125DF1610", "FPGA_XC7K"],
     "PLL_LMK04828": ["FPGA_XC7K", "SERDES_CH0", "SYNTH_LMX2594", "RETIMER_DS125DF1610"],
@@ -21,7 +27,13 @@ BOARD_DEPENDENCY_GRAPH: dict[str, list[str]] = {
     "SERDES_CH0": [],
     "PHY_DP83867IR": [],
     "RETIMER_DS125DF1610": [],
-    "MUX_TCA9548A": ["SEQ_UCD90120A", "VR_TPS546D24A_CORE", "MON_INA226_12V", "TEMP_TMP117_FPGA", "RETIMER_DS125DF1610"],
+    "MUX_TCA9548A": [
+        "SEQ_UCD90120A",
+        "VR_TPS546D24A_CORE",
+        "MON_INA226_12V",
+        "TEMP_TMP117_FPGA",
+        "RETIMER_DS125DF1610",
+    ],
     "MON_INA226_12V": ["VR_TPS546D24A_CORE", "VR_TPS546D24A_SERDES"],
     "TEMP_TMP117_FPGA": ["FPGA_XC7K"],
 }
@@ -320,7 +332,11 @@ def query_fault_tree(
                     "使用示波器测量 RGMII RX_CLK 与 RXD 建立保持相位关系，验证 CRC 误码归零",
                 ],
             )
-        if "LINK_DOWN" in anom_joined or "SPEED_DOWNSHIFT" in anom_joined or "ETH_LINK_DOWN" in code_up:
+        if (
+            "LINK_DOWN" in anom_joined
+            or "SPEED_DOWNSHIFT" in anom_joined
+            or "ETH_LINK_DOWN" in code_up
+        ):
             return FaultTreeHint(
                 matched_rule_id="FT_DP83867_LINK_DOWN",
                 suspected_root_device="PHY_DP83867IR",
@@ -337,9 +353,7 @@ def query_fault_tree(
 
     # 规则 13：DS125DF1610 高速通道插损 / 光信号丢失
     if primary_device == "RETIMER_DS125DF1610" and (
-        "CDR_LOCK_LOST" in anom_joined
-        or "NO_SIGNAL" in anom_joined
-        or "SERDES_" in code_up
+        "CDR_LOCK_LOST" in anom_joined or "NO_SIGNAL" in anom_joined or "SERDES_" in code_up
     ):
         return FaultTreeHint(
             matched_rule_id="FT_DS125DF1610_CHANNEL_LOSS",

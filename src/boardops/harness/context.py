@@ -23,6 +23,7 @@ def get_model_context_window(model: str = "", provider: str = "") -> int:
         return 32_768
     return 32_768
 
+
 # 短指代 / 承接上文的追问特征：命中且存在历史轮次时自动旁路单轮 Exact/Semantic 缓存，避免答非所问
 _FOLLOWUP_COREF_RE = re.compile(
     r"(?:它|这个|那个|上面|刚才|继续|进一步|那如果|如果读|怎么修|帮我解锁|帮我复位|执行修复|下一步|为什么会这样|展开说说|再详细)",

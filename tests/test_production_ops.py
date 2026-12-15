@@ -146,7 +146,10 @@ def test_guardrail_endpoint_and_injection_block_on_rag_stream() -> None:
     )
     assert r_unauth.status_code == 401
 
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert login is not None
     auth_hdr = {"Authorization": f"Bearer {login[1]}"}

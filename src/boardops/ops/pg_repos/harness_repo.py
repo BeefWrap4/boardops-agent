@@ -127,10 +127,9 @@ class PgHarnessRepoMixin:
                     now,
                 ),
             )
-        return (
-            self.get_tool_checkpoint(checkpoint_id, tenant_id=tenant_id, owner_user_id=owner_user_id)
-            or {"checkpoint_id": checkpoint_id}
-        )
+        return self.get_tool_checkpoint(
+            checkpoint_id, tenant_id=tenant_id, owner_user_id=owner_user_id
+        ) or {"checkpoint_id": checkpoint_id}
 
     @staticmethod
     def _decode_checkpoint_row(r: dict[str, Any]) -> dict[str, Any]:
@@ -170,7 +169,9 @@ class PgHarnessRepoMixin:
         role: str | None = None,
     ) -> dict[str, Any] | None:
         if tenant_id is not None:
-            with self.tenant_scoped_connection(tenant_id, owner_user_id or "", role or "viewer") as conn:
+            with self.tenant_scoped_connection(
+                tenant_id, owner_user_id or "", role or "viewer"
+            ) as conn:
                 r = conn.execute(
                     "SELECT * FROM tool_approval_checkpoints WHERE checkpoint_id = %s AND tenant_id = %s",
                     (checkpoint_id, tenant_id),
@@ -185,7 +186,11 @@ class PgHarnessRepoMixin:
             return None
         if tenant_id is not None and r["tenant_id"] != tenant_id:
             return None
-        if owner_user_id is not None and role not in {"platform_admin", "oncall_admin"} and r["owner_user_id"] != owner_user_id:
+        if (
+            owner_user_id is not None
+            and role not in {"platform_admin", "oncall_admin"}
+            and r["owner_user_id"] != owner_user_id
+        ):
             return None
         return self._decode_checkpoint_row(r)
 
@@ -312,9 +317,13 @@ class PgHarnessRepoMixin:
                         checkpoint_id,
                     ),
                 )
-        return self.get_tool_checkpoint(checkpoint_id, tenant_id=tenant_id, owner_user_id=reviewer, role=role)
+        return self.get_tool_checkpoint(
+            checkpoint_id, tenant_id=tenant_id, owner_user_id=reviewer, role=role
+        )
 
-    def list_tool_checkpoints(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_tool_checkpoints(
+        self, limit: int = 50, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         if tenant_id is not None:
             with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
@@ -386,10 +395,16 @@ class PgHarnessRepoMixin:
                     ),
                 )
                 if not cur.rowcount:
-                    raise PermissionError(f"Runtime MCP server '{server_id}' belongs to another owner or tenant.")
+                    raise PermissionError(
+                        f"Runtime MCP server '{server_id}' belongs to another owner or tenant."
+                    )
         except (pg_errors.InsufficientPrivilege, pg_errors.UniqueViolation) as exc:
-            raise PermissionError(f"Runtime MCP server '{server_id}' conflict or access denied.") from exc
-        row = self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
+            raise PermissionError(
+                f"Runtime MCP server '{server_id}' conflict or access denied."
+            ) from exc
+        row = (
+            self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
+        )
         row.pop("encrypted_headers", None)
         return row
 
@@ -401,7 +416,9 @@ class PgHarnessRepoMixin:
         user_id: str | None = None,
     ) -> dict[str, Any] | None:
         if tenant_id is not None:
-            with self.tenant_scoped_connection(tenant_id, user_id or "", "platform_admin" if user_id is None else "viewer") as conn:
+            with self.tenant_scoped_connection(
+                tenant_id, user_id or "", "platform_admin" if user_id is None else "viewer"
+            ) as conn:
                 if user_id is not None:
                     r = conn.execute(
                         """
@@ -485,7 +502,9 @@ class PgHarnessRepoMixin:
         owner_user_id: str | None = None,
         is_admin: bool = False,
     ) -> bool:
-        with self.tenant_scoped_connection(tenant_id, owner_user_id or "", "platform_admin" if is_admin else "viewer") as conn:
+        with self.tenant_scoped_connection(
+            tenant_id, owner_user_id or "", "platform_admin" if is_admin else "viewer"
+        ) as conn:
             if is_admin:
                 cur = conn.execute(
                     "DELETE FROM runtime_mcp_servers WHERE server_id = %s AND tenant_id = %s",
@@ -556,7 +575,9 @@ class PgHarnessRepoMixin:
             "satisfaction_pct": round(pos / tot * 100.0, 1) if tot else 100.0,
         }
 
-    def list_message_feedback(self, *, limit: int = 200, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_message_feedback(
+        self, *, limit: int = 200, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         if tenant_id is not None:
             with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
@@ -651,8 +672,12 @@ class PgHarnessRepoMixin:
                     "SELECT status, COUNT(*) AS cnt FROM tool_approval_checkpoints GROUP BY status"
                 ).fetchall()
                 sess_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM chat_sessions").fetchone()
-                users_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM users WHERE is_active = TRUE").fetchone()
-                mcp_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = TRUE").fetchone()
+                users_cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM users WHERE is_active = TRUE"
+                ).fetchone()
+                mcp_cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM runtime_mcp_servers WHERE enabled = TRUE"
+                ).fetchone()
             if tenant_id is not None:
                 incidents = conn.execute(
                     "SELECT COUNT(*) AS cnt, AVG(noise_reduction_pct) AS avg_nr, SUM(raw_event_count) AS raw_sum FROM incident_records WHERE tenant_id = %s",
@@ -686,14 +711,18 @@ class PgHarnessRepoMixin:
             "cache_hits": cache_hits,
             "cache_hit_rate_pct": round(cache_hits / total_req * 100.0, 1) if total_req else 0.0,
             "verified_total": ver_total,
-            "verifier_pass_rate_pct": round(ver_pass / ver_total * 100.0, 1) if ver_total else 100.0,
+            "verifier_pass_rate_pct": round(ver_pass / ver_total * 100.0, 1)
+            if ver_total
+            else 100.0,
             "avg_latency_ms": avg_ms,
             "p95_latency_ms": p95_ms,
             "total_tokens": tok_sum,
             "approvals_by_status": appr_map,
             "incidents_count": int(incidents["cnt"] or 0) if incidents else 0,
             "incidents_raw_events": int(incidents["raw_sum"] or 0) if incidents else 0,
-            "incidents_avg_noise_reduction_pct": round(float(incidents["avg_nr"] or 0.0), 2) if incidents else 0.0,
+            "incidents_avg_noise_reduction_pct": round(float(incidents["avg_nr"] or 0.0), 2)
+            if incidents
+            else 0.0,
             "ingest_jobs_by_status": {r["status"]: int(r["cnt"]) for r in ingests},
             "active_sessions": int(sess_cnt["cnt"] or 0) if sess_cnt else 0,
             "active_users": int(users_cnt["cnt"] or 0) if users_cnt else 0,

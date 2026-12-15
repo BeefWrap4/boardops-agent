@@ -42,7 +42,11 @@ def _resolve_principal_workspace_dir(
     create: bool = True,
 ) -> Path:
     cfg = _api.get_settings()
-    base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else cfg.workspace_sandbox_dir
+    base = (
+        Path(tempfile.gettempdir()) / "boardops_workspaces"
+        if cfg.demo_mode
+        else cfg.workspace_sandbox_dir
+    )
     clean_sid = (session_id or "default").strip() or "default"
     if len(clean_sid) > 128 or "\x00" in clean_sid:
         raise HTTPException(status_code=400, detail="非法 session_id。")
@@ -57,7 +61,11 @@ def _resolve_principal_workspace_dir(
         )
         if same_tenant_sess is not None:
             sess_owner = str(same_tenant_sess.get("owner_user_id") or "")
-            if sess_owner and sess_owner != principal.user_id and principal.role != "platform_admin":
+            if (
+                sess_owner
+                and sess_owner != principal.user_id
+                and principal.role != "platform_admin"
+            ):
                 raise HTTPException(status_code=404, detail="工作区会话不存在或无权访问。")
             owner_uid = sess_owner or principal.user_id
     return resolve_jailed_workspace_root(
@@ -128,7 +136,9 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
         role=principal.role,
     )
     if session is None:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
     messages = store.list_chat_messages(
         session_id,
         limit=120,
@@ -162,7 +172,11 @@ def get_chat_session_messages(session_id: str, request: Request) -> dict[str, An
             if s_str and s_str not in accum_skills:
                 accum_skills.append(s_str)
     for m in reversed(messages):
-        mt = (m.get("meta") or {}).get("context_telemetry") if isinstance(m.get("meta"), dict) else None
+        mt = (
+            (m.get("meta") or {}).get("context_telemetry")
+            if isinstance(m.get("meta"), dict)
+            else None
+        )
         if isinstance(mt, dict):
             kv = mt.get("kv_cache") if isinstance(mt.get("kv_cache"), dict) else {}
             last_in_toks = int(kv.get("prompt_tokens") or 0)
@@ -239,7 +253,9 @@ def list_chat_session_events_endpoint(
         role=principal.role,
     )
     if sess is None:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
     safe_limit = max(1, min(500, int(limit)))
     events = (
         store.list_session_events(
@@ -273,7 +289,9 @@ def rename_chat_session(
         role=principal.role,
     )
     if sess is None:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
     clean_title: str | None = None
     if req.title is not None:
         clean_title = req.title.strip()
@@ -303,7 +321,9 @@ def rename_chat_session(
             else sess
         )
     if updated is None:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
     return updated
 
 
@@ -384,7 +404,9 @@ def read_workspace_file(
         clean_name = re.sub(r'[\x00-\x1f\x7f"\\;]', "_", target.name).strip() or "download.txt"
         ascii_fallback = re.sub(r"[^A-Za-z0-9._ -]", "_", clean_name).strip() or "download.txt"
         encoded_utf8 = quote(target.name.replace("\r", "").replace("\n", ""), safe="")
-        headers["Content-Disposition"] = f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded_utf8}'
+        headers["Content-Disposition"] = (
+            f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded_utf8}"
+        )
     return Response(content=content, media_type="text/plain; charset=utf-8", headers=headers)
 
 
@@ -407,11 +429,17 @@ def delete_chat_session(session_id: str, request: Request) -> dict[str, Any]:
         role=principal.role,
     )
     if not deleted:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
     if sess is not None:
         try:
             cfg = _api.get_settings()
-            base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else cfg.workspace_sandbox_dir
+            base = (
+                Path(tempfile.gettempdir()) / "boardops_workspaces"
+                if cfg.demo_mode
+                else cfg.workspace_sandbox_dir
+            )
             ws_dir = resolve_jailed_workspace_root(
                 base,
                 tenant_id=principal.tenant_id,
@@ -445,7 +473,9 @@ def compact_chat_session(
         role=principal.role,
     )
     if sess is None:
-        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
     with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, 384):
         try:
             res = _api.get_universal_loop().compact_session(
@@ -460,7 +490,9 @@ def compact_chat_session(
                 principal,
                 model=str(res.get("model") or eff_model),
                 input_tokens=int(res.get("input_tokens") or 200),
-                output_tokens=int(res.get("output_tokens") or max(48, int(res.get("summary_chars", 0)) // 3)),
+                output_tokens=int(
+                    res.get("output_tokens") or max(48, int(res.get("summary_chars", 0)) // 3)
+                ),
                 cached_tokens=int(res.get("cached_tokens") or 0),
             )
             return res
@@ -468,7 +500,9 @@ def compact_chat_session(
             raise
         except Exception as exc:
             logger.exception("Compact session failed (session_id=%s)", session_id)
-            raise HTTPException(status_code=502, detail="会话上下文压缩失败，请检查上游模型状态后重试。") from exc
+            raise HTTPException(
+                status_code=502, detail="会话上下文压缩失败，请检查上游模型状态后重试。"
+            ) from exc
 
 
 @router.post("/chat/runs/{run_id}/cancel")
@@ -502,7 +536,9 @@ def submit_message_feedback(req: MessageFeedbackRequest, request: Request) -> di
         role=principal.role,
     )
     if sess is None:
-        raise HTTPException(status_code=404, detail=f"Session '{req.session_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Session '{req.session_id}' not found or forbidden."
+        )
     return _api.get_trace_store().save_message_feedback(
         tenant_id=principal.tenant_id,
         user_id=principal.user_id,
@@ -545,7 +581,9 @@ def approve_in_chat_action(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("In-chat approval failed")
-        raise HTTPException(status_code=500, detail="对话内审批执行失败，请检查服务端日志。") from exc
+        raise HTTPException(
+            status_code=500, detail="对话内审批执行失败，请检查服务端日志。"
+        ) from exc
 
 
 @router.post("/chat/stream")
@@ -570,9 +608,13 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
         eff_provider, eff_model = _api._resolve_effective_provider_model(req.provider, req.model)
         permitted_plugins: list[str] = []
     else:
-        eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
+        eff_provider, eff_model = _api._enforce_llm_budget(
+            principal, req.model, provider=req.provider
+        )
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        redis_layer.register_sse_owner(run_id, tenant_id=principal.tenant_id, user_id=principal.user_id)
+        redis_layer.register_sse_owner(
+            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id
+        )
         if req.session_id:
             _api._validate_session_ownership(req.session_id, principal, allow_admin=False)
         permitted_plugins = _api._filter_permitted_plugins_with_mcp(principal, req.enabled_plugins)
@@ -602,9 +644,13 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
                 return
 
             try:
-                reserve_day, reserved_toks = _api.get_quota_manager().check_and_reserve_inflight(principal, est_reserve)
+                reserve_day, reserved_toks = _api.get_quota_manager().check_and_reserve_inflight(
+                    principal, est_reserve
+                )
             except QuotaExceededError as qerr:
-                yield _api._format_sse("error", {"event": "error", "code": 429, "message": str(qerr)})
+                yield _api._format_sse(
+                    "error", {"event": "error", "code": 429, "message": str(qerr)}
+                )
                 return
 
             stream_iter = _api.get_universal_loop().stream_chat(
@@ -630,10 +676,15 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
                 ev_id = redis_layer.publish_sse_event(run_id, ev, item)
                 yield _api._format_sse(ev, item, event_id=ev_id)
         except HTTPException as exc:
-            yield _api._format_sse("error", {"event": "error", "code": exc.status_code, "message": exc.detail})
+            yield _api._format_sse(
+                "error", {"event": "error", "code": exc.status_code, "message": exc.detail}
+            )
         except Exception:
             logger.exception("Unified chat SSE stream failed (run_id=%s)", run_id)
-            yield _api._format_sse("error", {"event": "error", "code": 500, "message": "流式对话执行异常，请稍后重试。"})
+            yield _api._format_sse(
+                "error",
+                {"event": "error", "code": 500, "message": "流式对话执行异常，请稍后重试。"},
+            )
         finally:
             if reserve_day is not None and reserved_toks > 0:
                 _api.get_quota_manager().release_inflight(principal, reserved_toks, day=reserve_day)

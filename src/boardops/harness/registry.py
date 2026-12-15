@@ -203,7 +203,9 @@ class PluginRegistry:
                 return sk
         return None
 
-    def find_hook_owner(self, event: str, tool_or_target: str, enabled_plugins: list[str] | None) -> HookSpec | None:
+    def find_hook_owner(
+        self, event: str, tool_or_target: str, enabled_plugins: list[str] | None
+    ) -> HookSpec | None:
         from fnmatch import fnmatch
 
         mode_priority = {"block": 3, "interrupt": 2, "allow": 1}

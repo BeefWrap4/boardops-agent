@@ -59,7 +59,9 @@ def test_sha256_incremental_sync_and_metadata_filtering(tmp_path: Path) -> None:
     doc_dir = tmp_path / "docs"
     doc_dir.mkdir()
     md1 = doc_dir / "sop_power.md"
-    md1.write_text("# Power SOP\n\n## TPS546D24A\nRegister 79h STATUS_WORD Bit11 PGOOD.\n", encoding="utf-8")
+    md1.write_text(
+        "# Power SOP\n\n## TPS546D24A\nRegister 79h STATUS_WORD Bit11 PGOOD.\n", encoding="utf-8"
+    )
     csv1 = doc_dir / "bom_eth.csv"
     csv1.write_text("RefDes,Chip,Addr\nU15,DP83867IR,0x0086\n", encoding="utf-8")
 
@@ -100,7 +102,10 @@ def test_sha256_incremental_sync_and_metadata_filtering(tmp_path: Path) -> None:
         assert hits_csv and all(h.doc_type == "csv" for h in hits_csv)
 
         # 修改 md1 并删除 csv1：验证精准更新与孤儿切片清理
-        md1.write_text("# Power SOP Rev2\n\n## TPS546D24A\nUpdated 79h STATUS_WORD 42A limit.\n", encoding="utf-8")
+        md1.write_text(
+            "# Power SOP Rev2\n\n## TPS546D24A\nUpdated 79h STATUS_WORD 42A limit.\n",
+            encoding="utf-8",
+        )
         csv1.unlink()
         r3 = rag.sync_knowledge_directories([doc_dir], force_rebuild=False)
         assert r3.modified_files == ["sop_power.md"]

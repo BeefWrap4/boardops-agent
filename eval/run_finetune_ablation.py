@@ -167,10 +167,16 @@ def main() -> None:
         default=["qwen3.5:9b", "qwen3:30b-a3b"],
         help="待评测本地 Ollama 模型名列表（导入微调模型后加入 boardops-qwen3-8b:v1 和 qwen3:8b）",
     )
-    parser.add_argument("--include-cloud", action="store_true", help="是否同时评测云端 gemini-4-hydrogen")
-    parser.add_argument("--limit", type=int, default=30, help="评测场景数（默认全量 30 组 Hold-out）")
+    parser.add_argument(
+        "--include-cloud", action="store_true", help="是否同时评测云端 gemini-4-hydrogen"
+    )
+    parser.add_argument(
+        "--limit", type=int, default=30, help="评测场景数（默认全量 30 组 Hold-out）"
+    )
     parser.add_argument("--skip-forgetting", action="store_true", help="跳过 20 题防遗忘测试")
-    parser.add_argument("--merge-from", type=Path, default=None, help="合并已有评测结果 JSON，避免重复跑基线模型")
+    parser.add_argument(
+        "--merge-from", type=Path, default=None, help="合并已有评测结果 JSON，避免重复跑基线模型"
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
 
@@ -197,7 +203,10 @@ def main() -> None:
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
         for prov, mname in targets:
-            print(f"\n>>> 正在评测 [{prov}] {mname}（{len(scenario_ids)} 组 Hold-out 故障场景）...", flush=True)
+            print(
+                f"\n>>> 正在评测 [{prov}] {mname}（{len(scenario_ids)} 组 Hold-out 故障场景）...",
+                flush=True,
+            )
             res = evaluate_model_on_30_scenarios(
                 agent,
                 provider=prov,
@@ -206,7 +215,9 @@ def main() -> None:
                 scenarios=scenarios,
             )
             if not args.skip_forgetting:
-                res["general_forgetting"] = evaluate_general_forgetting(gw, provider=prov, model_name=mname)
+                res["general_forgetting"] = evaluate_general_forgetting(
+                    gw, provider=prov, model_name=mname
+                )
             results.append(res)
             print(
                 f"    Device={res['root_device_top1_pct']}% | Cat={res['root_category_top1_pct']}% | "
@@ -216,7 +227,11 @@ def main() -> None:
                 flush=True,
             )
             args.output.write_text(
-                json.dumps({"scenario_count": len(scenario_ids), "models": results}, ensure_ascii=False, indent=2),
+                json.dumps(
+                    {"scenario_count": len(scenario_ids), "models": results},
+                    ensure_ascii=False,
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
 

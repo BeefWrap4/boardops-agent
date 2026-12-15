@@ -258,7 +258,9 @@ print("  cd <gguf_dir> && ollama create boardops-qwen3-8b:v1 -f Modelfile")"""
         ),
     ]
     path = NB_DIR / "01_colab_qlora_sft_qwen3_8b.ipynb"
-    path.write_text(json.dumps(_make_notebook(cells), ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(
+        json.dumps(_make_notebook(cells), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return path
 
 
@@ -542,7 +544,9 @@ print("GPU Reranker FP16 实测:", json.dumps(rerank_report, ensure_ascii=False,
         ),
     ]
     path = NB_DIR / "02_colab_vllm_benchmark_and_gpu_rerank.ipynb"
-    path.write_text(json.dumps(_make_notebook(cells), ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(
+        json.dumps(_make_notebook(cells), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return path
 
 
@@ -550,7 +554,9 @@ def main() -> None:
     NB_DIR.mkdir(parents=True, exist_ok=True)
     p1 = build_qlora_notebook()
     p2 = build_vllm_and_rerank_notebook()
-    print(f"Generated:\n - {p1} ({p1.stat().st_size:,} bytes)\n - {p2} ({p2.stat().st_size:,} bytes)")
+    print(
+        f"Generated:\n - {p1} ({p1.stat().st_size:,} bytes)\n - {p2} ({p2.stat().st_size:,} bytes)"
+    )
 
 
 if __name__ == "__main__":

@@ -263,10 +263,16 @@ class BoardDiagnosisAgent:
                 raise ValueError(
                     f"Approval ticket '{thread_id}' is already finalized ({ticket.get('status')})."
                 )
-        elif tenant_id is not None and self._trace_store is not None and hasattr(self._trace_store, "get_approval_ticket"):
+        elif (
+            tenant_id is not None
+            and self._trace_store is not None
+            and hasattr(self._trace_store, "get_approval_ticket")
+        ):
             # 租户作用域内未找到工单直接报 KeyError(404)，彻底消除跨租户 thread_id 存在性预言机
             raise KeyError(f"Approval ticket not found for thread_id='{thread_id}'")
-        eff_lookup_tenant = tenant_id or (str(ticket.get("tenant_id") or "default") if ticket else "default")
+        eff_lookup_tenant = tenant_id or (
+            str(ticket.get("tenant_id") or "default") if ticket else "default"
+        )
         scoped_config = {"configurable": {"thread_id": f"{eff_lookup_tenant}:{thread_id}"}}
         legacy_config = {"configurable": {"thread_id": thread_id}}
 
@@ -300,14 +306,15 @@ class BoardDiagnosisAgent:
                     raise ValueError(
                         f"Approval action mismatch for thread_id='{thread_id}': checkpoint action '{action_name}' != ticket '{ticket.get('action_name')}'"
                     )
-                if ticket.get("target_device") and target_device != str(ticket.get("target_device")):
+                if ticket.get("target_device") and target_device != str(
+                    ticket.get("target_device")
+                ):
                     raise ValueError(
                         f"Approval target mismatch for thread_id='{thread_id}': checkpoint target '{target_device}' != ticket '{ticket.get('target_device')}'"
                     )
             # 强制绑定服务端确定性工单幂等键（完全忽略客户端伪造键），杜绝跨租户回执探测与幂等绕过
-            bound_idem = (
-                str(pending.get("idempotency_key") or "")
-                or (str((ticket.get("payload") or {}).get("idempotency_key") or "") if ticket else "")
+            bound_idem = str(pending.get("idempotency_key") or "") or (
+                str((ticket.get("payload") or {}).get("idempotency_key") or "") if ticket else ""
             )
             _ = idempotency_key
             idem_key = bound_idem or f"idem_{pending_tenant}_{thread_id}_{action_name}"
@@ -358,7 +365,9 @@ class BoardDiagnosisAgent:
                     config=config,
                 )
             except Exception as exc:
-                if self._trace_store is not None and hasattr(self._trace_store, "upsert_approval_ticket"):
+                if self._trace_store is not None and hasattr(
+                    self._trace_store, "upsert_approval_ticket"
+                ):
                     self._trace_store.upsert_approval_ticket(
                         thread_id=thread_id,
                         scenario_id=scenario_id,
@@ -377,7 +386,9 @@ class BoardDiagnosisAgent:
             record_approval_interrupt(action_name or "unknown", decision_label)
 
             remediation = final_state.get("remediation_result")
-            executed_ok = bool(isinstance(remediation, dict) and remediation.get("executed") is True)
+            executed_ok = bool(
+                isinstance(remediation, dict) and remediation.get("executed") is True
+            )
             if not approved:
                 ticket_status = "REJECTED"
                 rep_status = "rejected"
@@ -521,7 +532,9 @@ class BoardDiagnosisAgent:
                     use_reranker=False,
                     acl_context=acl,
                 )
-                max_hit_sec = max((int(getattr(h, "security_level", 0) or 0) for h in hits), default=0)
+                max_hit_sec = max(
+                    (int(getattr(h, "security_level", 0) or 0) for h in hits), default=0
+                )
                 extra_docs = [
                     {
                         "source": f"[{h.source_file} P.{h.page}]",

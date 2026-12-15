@@ -46,7 +46,9 @@ class PgIamRepoMixin:
     def is_jti_revoked(self, jti: str) -> bool:
         now_ts = time.time()
         with self._pool.connection() as conn:
-            row = conn.execute("SELECT expires_at FROM revoked_jtis WHERE jti = %s", (jti,)).fetchone()
+            row = conn.execute(
+                "SELECT expires_at FROM revoked_jtis WHERE jti = %s", (jti,)
+            ).fetchone()
         return bool(row and float(row["expires_at"]) > now_ts)
 
     def ensure_tenant_exists(
@@ -72,7 +74,9 @@ class PgIamRepoMixin:
                     name,
                     quota_rpm,
                     quota_daily_tokens,
-                    json.dumps(["*"] if allowed_models is None else allowed_models, ensure_ascii=False),
+                    json.dumps(
+                        ["*"] if allowed_models is None else allowed_models, ensure_ascii=False
+                    ),
                     now,
                 ),
             )
@@ -104,7 +108,9 @@ class PgIamRepoMixin:
                     name,
                     quota_rpm,
                     quota_daily_tokens,
-                    json.dumps(["*"] if allowed_models is None else allowed_models, ensure_ascii=False),
+                    json.dumps(
+                        ["*"] if allowed_models is None else allowed_models, ensure_ascii=False
+                    ),
                     now,
                 ),
             )
@@ -174,7 +180,9 @@ class PgIamRepoMixin:
             "role": r["role"],
             "dept": r["dept"],
             "security_clearance": int(r["security_clearance"]),
-            "quota_daily_tokens": int(r["quota_daily_tokens"]) if r["quota_daily_tokens"] is not None else None,
+            "quota_daily_tokens": int(r["quota_daily_tokens"])
+            if r["quota_daily_tokens"] is not None
+            else None,
             "is_active": bool(r["is_active"]),
             "created_at": r["created_at"],
             "last_login_at": r["last_login_at"],
@@ -330,7 +338,9 @@ class PgIamRepoMixin:
             "created_at": r["created_at"],
         }
 
-    def list_api_keys(self, *, tenant_id: str = "default", user_id: str | None = None) -> list[dict[str, Any]]:
+    def list_api_keys(
+        self, *, tenant_id: str = "default", user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         if user_id is not None:
             with self.tenant_scoped_connection(tenant_id, user_id, "viewer") as conn:
                 rows = conn.execute(
@@ -406,11 +416,21 @@ class PgIamRepoMixin:
                 INSERT INTO iam_audit_logs (audit_id, actor_user_id, tenant_id, action, target_id, detail_json, created_at)
                 VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
                 """,
-                (aid, actor_user_id, tenant_id, action, target_id, json.dumps(detail or {}, ensure_ascii=False), now),
+                (
+                    aid,
+                    actor_user_id,
+                    tenant_id,
+                    action,
+                    target_id,
+                    json.dumps(detail or {}, ensure_ascii=False),
+                    now,
+                ),
             )
         return aid
 
-    def list_iam_audit_logs(self, *, tenant_id: str = "default", limit: int = 50) -> list[dict[str, Any]]:
+    def list_iam_audit_logs(
+        self, *, tenant_id: str = "default", limit: int = 50
+    ) -> list[dict[str, Any]]:
         with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
             rows = conn.execute(
                 "SELECT * FROM iam_audit_logs WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",

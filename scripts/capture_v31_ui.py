@@ -35,14 +35,18 @@ def main() -> None:
             device_scale_factor=1.5,
         )
         page = context.new_page()
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+        page.on(
+            "console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None
+        )
         page.on("pageerror", lambda err: page_errors.append(str(err)))
 
         # 1) 打开主界面：Bright Chat-First Harness Workstation
         page.goto(f"{BASE_URL}/", wait_until="networkidle", timeout=30000)
         if page.locator("#login-modal").is_visible():
             admin_user = os.getenv("BOARDOPS_ADMIN_USER", "admin")
-            admin_pass = os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+            admin_pass = (
+                os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+            )
             if not admin_pass:
                 raise RuntimeError("AUTH_MODE=required 下需要提供 BOARDOPS_ADMIN_PASSWORD")
             page.fill("#login-user", admin_user)
@@ -50,8 +54,12 @@ def main() -> None:
             page.click("#login-form button[type='submit']")
             page.locator("#login-modal").wait_for(state="hidden", timeout=15000)
         page.wait_for_selector("#tools-menu-btn", timeout=15000)
-        page.wait_for_function("() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000)
-        page.wait_for_function("() => document.querySelectorAll('#model-picker option').length > 0", timeout=15000)
+        page.wait_for_function(
+            "() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000
+        )
+        page.wait_for_function(
+            "() => document.querySelectorAll('#model-picker option').length > 0", timeout=15000
+        )
 
         # Turn 1: 确定性寄存器译码 + 上下文建立
         page.fill("#chat-input", "/decode LMK04828 0x182 0x05")
@@ -70,11 +78,15 @@ def main() -> None:
         page.click("#send-btn")
         approve_btn = page.locator("button:has-text('批准并执行')").first
         approve_btn.wait_for(state="visible", timeout=90000)
-        page.wait_for_function("() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000)
+        page.wait_for_function(
+            "() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000
+        )
         page.wait_for_timeout(800)
 
         # 确保滚动到底部，使多轮对话与琥珀色对话内审批卡完整呈现在视口内
-        page.evaluate("() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }")
+        page.evaluate(
+            "() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }"
+        )
         page.wait_for_timeout(400)
 
         page.screenshot(path=str(chat_png), full_page=False)
@@ -90,9 +102,9 @@ def main() -> None:
             timeout=60000,
         )
         page.wait_for_timeout(600)
-        summary["approval_executed_ok"] = (
-            "PLL_LOCKED" in page.inner_text("body") or "已批准并完成受控执行" in page.inner_text("body")
-        )
+        summary["approval_executed_ok"] = "PLL_LOCKED" in page.inner_text(
+            "body"
+        ) or "已批准并完成受控执行" in page.inner_text("body")
 
         # 2) 打开后台：Strictly Read-Only Telemetry & Observability Admin Console
         page.goto(f"{BASE_URL}/admin", wait_until="networkidle", timeout=30000)
@@ -118,7 +130,11 @@ def main() -> None:
     summary["console_errors"] = console_errors
     summary["page_errors"] = page_errors
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    if not summary.get("approval_card_visible") or not summary.get("approval_executed_ok") or not summary.get("admin_read_only_verified"):
+    if (
+        not summary.get("approval_card_visible")
+        or not summary.get("approval_executed_ok")
+        or not summary.get("admin_read_only_verified")
+    ):
         sys.exit(1)
 
 

@@ -20,13 +20,13 @@ class AlarmEvent(BaseModel):
     """单条单板启动/器件监控告警日志结构体。"""
 
     timestamp: datetime
-    boot_stage: str                     # 启动阶段，如 STAGE1_PWR / STAGE2_CLK / STAGE3_FPGA
-    device: str                         # 器件标识，如 PMIC_U1 / PLL_LMK04828 / FPGA_XC7K
-    alarm_code: str                     # 告警码，如 PLL_REF_LOS / FPGA_DONE_TIMEOUT
+    boot_stage: str  # 启动阶段，如 STAGE1_PWR / STAGE2_CLK / STAGE3_FPGA
+    device: str  # 器件标识，如 PMIC_U1 / PLL_LMK04828 / FPGA_XC7K
+    alarm_code: str  # 告警码，如 PLL_REF_LOS / FPGA_DONE_TIMEOUT
     severity: Severity
     message: str
     register_schema: str | None = None  # 若附带寄存器快照，指定对应的位域解析 Schema
-    register_hex: str | None = None     # 抓拍到的寄存器十六进制值
+    register_hex: str | None = None  # 抓拍到的寄存器十六进制值
 
     @field_validator("timestamp", mode="after")
     @classmethod
@@ -42,8 +42,8 @@ class BoardScenario(BaseModel):
     scenario_id: str
     title: str
     description: str
-    expected_root_device: str           # 评测标准根因器件（或 UNKNOWN_INSUFFICIENT_EVIDENCE）
-    expected_root_category: str         # 评测标准故障分类枚举
+    expected_root_device: str  # 评测标准根因器件（或 UNKNOWN_INSUFFICIENT_EVIDENCE）
+    expected_root_category: str  # 评测标准故障分类枚举
     expect_human_escalation: bool = False  # 是否期望触发“证据不足转人工”
     ground_truth_root_cause: str
     events: list[AlarmEvent]

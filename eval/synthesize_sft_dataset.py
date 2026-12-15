@@ -352,7 +352,8 @@ def _build_mutated_diagnosis_prompt(
                 device=tpl["device"],
                 severity="CRITICAL" if "CML" not in code else "WARN",
                 alarm_code=code,
-                message=f"Slot-{slot_id} ambient {temp_c}C: {tpl['device']} triggered {code}" + (f" ({reg_hex})" if reg_hex else ""),
+                message=f"Slot-{slot_id} ambient {temp_c}C: {tpl['device']} triggered {code}"
+                + (f" ({reg_hex})" if reg_hex else ""),
                 register_schema=schema,
                 register_hex=reg_hex,
             )
@@ -362,7 +363,8 @@ def _build_mutated_diagnosis_prompt(
             for r in range(noise_reps):
                 events.append(
                     AlarmEvent(
-                        timestamp=base_t + timedelta(milliseconds=45 + c_idx * 15 + r * rng.randint(3, 9)),
+                        timestamp=base_t
+                        + timedelta(milliseconds=45 + c_idx * 15 + r * rng.randint(3, 9)),
                         boot_stage=c_stage,
                         device=c_dev,
                         severity="ERROR",
@@ -466,7 +468,14 @@ def _generate_pillar_a(
     rag_cache: dict[str, list[dict[str, Any]]] = {}
     tasks = [_build_mutated_diagnosis_prompt(rng, rag, rag_cache, i) for i in range(count)]
 
-    stats = {"raw": count, "gate1_schema_fail": 0, "gate2_hex_fail": 0, "gate3_cite_fail": 0, "api_err": 0, "kept": 0}
+    stats = {
+        "raw": count,
+        "gate1_schema_fail": 0,
+        "gate2_hex_fail": 0,
+        "gate3_cite_fail": 0,
+        "api_err": 0,
+        "kept": 0,
+    }
     kept: list[dict[str, Any]] = []
 
     first_err_logged = False
@@ -554,7 +563,8 @@ def _generate_pillar_b_rag_qa(
     rng = random.Random(seed)
     # 排除 Hold-out 测试集出现过的 PDF 页码，确保文档级零泄露
     safe_docs = [
-        d for d in bm25_docs
+        d
+        for d in bm25_docs
         if len(str(d.get("parent_text", ""))) >= 350
         and (str(d.get("source_file", "")), int(d.get("page", 0))) not in holdout_pages
     ]
@@ -562,7 +572,12 @@ def _generate_pillar_b_rag_qa(
     chosen_pos = safe_docs[:pos_batches]
     chosen_neg = safe_docs[pos_batches : pos_batches + neg_batches]
 
-    stats = {"raw_pos_target": pos_batches * 3, "raw_neg_target": neg_batches * 3, "gate3_fail": 0, "kept": 0}
+    stats = {
+        "raw_pos_target": pos_batches * 3,
+        "raw_neg_target": neg_batches * 3,
+        "gate3_fail": 0,
+        "kept": 0,
+    }
     kept: list[dict[str, Any]] = []
 
     def _synth_pos(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -603,8 +618,7 @@ def _generate_pillar_b_rag_qa(
                 stats["gate3_fail"] += 1
                 continue
             bad_cite = any(
-                (cf.strip(), int(cp)) != (fname, page)
-                for cf, cp in CITATION_RE.findall(a)
+                (cf.strip(), int(cp)) != (fname, page) for cf, cp in CITATION_RE.findall(a)
             )
             if bad_cite or (_normalize_hex_set(a) - allowed_hex):
                 stats["gate3_fail"] += 1
@@ -636,7 +650,7 @@ def _generate_pillar_b_rag_qa(
             f"请看下方硬件文档片段 [{fname} P.{page}]，故意设计 3 个「文档中完全没有提及答案」的硬件对抗陷阱问题"
             "（例如张冠李戴问其他芯片/接口、问不存在的寄存器或超出规格的参数），"
             "并给出严格拒答回复（必须明确包含「参考手册中未找到相关依据」且不编造任何数值）。\n"
-            "仅输出 JSON 数组：[{\"question\": \"...\", \"answer\": \"...\"}, ...]。\n\n"
+            '仅输出 JSON 数组：[{"question": "...", "answer": "..."}, ...]。\n\n'
             f"--- 参考片段 [{fname} P.{page}] ---\n{ctx}"
         )
         try:
@@ -712,7 +726,14 @@ def _generate_pillar_c_register_followup(
         hx = rng.choice(hexes)
         parsed = parse_register_hex(schema_id, hx)
         pjson = json.dumps(parsed.model_dump(mode="json"), ensure_ascii=False, indent=2)
-        prompts_meta.append({"schema_id": schema_id, "hex": hx, "parsed_json": pjson, "allowed_hex": _normalize_hex_set(pjson)})
+        prompts_meta.append(
+            {
+                "schema_id": schema_id,
+                "hex": hx,
+                "parsed_json": pjson,
+                "allowed_hex": _normalize_hex_set(pjson),
+            }
+        )
 
     kept: list[dict[str, Any]] = []
     stats = {"raw_target": batches * 3, "gate2_hex_fail": 0, "kept": 0}
@@ -725,7 +746,7 @@ def _generate_pillar_c_register_followup(
         prompt = (
             "基于下方确定性硬件寄存器位域解码结果，生成 3 组真实的一线硬件工程师追问与专业中文回答。\n"
             "要求：回答必须紧扣解码出的位域名称与异常清单，给出可落地的排查步骤，禁止编造解码结果之外的 0x 数值。\n"
-            "仅输出 JSON 数组：[{\"followup\": \"...\", \"reply\": \"...\"}, ...]。\n\n"
+            '仅输出 JSON 数组：[{"followup": "...", "reply": "..."}, ...]。\n\n'
             f"【寄存器确定性解码结果】\n{meta['parsed_json']}"
         )
         try:
@@ -795,7 +816,7 @@ def _generate_pillar_d_replay_and_forgetting_eval(
     def _synth_topic(topic: str) -> list[dict[str, Any]]:
         prompt = (
             f"请围绕主题「{topic}」生成 10 组高质量、多样性强的中文工程问答（不要涉及任何 TI 芯片寄存器）。\n"
-            "要求：问题贴近真实开发场景，回答准确精炼。仅输出 JSON 数组：[{\"q\": \"...\", \"a\": \"...\"}, ...]。"
+            '要求：问题贴近真实开发场景，回答准确精炼。仅输出 JSON 数组：[{"q": "...", "a": "..."}, ...]。'
         )
         try:
             resp = gw.generate(
@@ -862,7 +883,9 @@ def _zero_leakage_dedup(
         norms = np.where(norms == 0, 1.0, norms)
         return mat / norms
 
-    holdout_mat = _l2_norm(np.array(embedder.embed_batch(holdout_texts, batch_size=32), dtype=np.float32))
+    holdout_mat = _l2_norm(
+        np.array(embedder.embed_batch(holdout_texts, batch_size=32), dtype=np.float32)
+    )
     cand_texts = [str(c.get("dedup_text", ""))[:600] for c in candidates]
     cand_mat = _l2_norm(np.array(embedder.embed_batch(cand_texts, batch_size=32), dtype=np.float32))
 
@@ -925,14 +948,18 @@ def main() -> None:
         for sc in scenarios.values():
             holdout_texts.append(f"{sc.title} {sc.description} {sc.ground_truth_root_cause}")
 
-        print(f">>> 已锁定 {len(holdout_texts)} 条 Hold-out 测试样本（120 RAG + 30 场景）进入零泄露物理隔离区。")
+        print(
+            f">>> 已锁定 {len(holdout_texts)} 条 Hold-out 测试样本（120 RAG + 30 场景）进入零泄露物理隔离区。"
+        )
 
         print(">>> [1/5] 合成 Pillar A: 多子系统级联告警结构化 JSON 诊断 (target ~480)...")
         pillar_a, stats_a = _generate_pillar_a(gw, rag, count=520)
         print(f"    Pillar A 完成: {stats_a}")
 
         print(">>> [2/5] 合成 Pillar B: 多源硬件文档溯源问答 + 严格拒答负样本 (target ~330)...")
-        pillar_b, stats_b = _generate_pillar_b_rag_qa(gw, bm25_docs, holdout_pages, pos_batches=95, neg_batches=32)
+        pillar_b, stats_b = _generate_pillar_b_rag_qa(
+            gw, bm25_docs, holdout_pages, pos_batches=95, neg_batches=32
+        )
         print(f"    Pillar B 完成: {stats_b}")
 
         print(">>> [3/5] 合成 Pillar C: 确定性位域多轮排障追问 (target ~160)...")
@@ -941,10 +968,14 @@ def main() -> None:
 
         print(">>> [4/5] 合成 Pillar D: 通用中文工程防遗忘回放集 (~100) + 20 题防遗忘测试集...")
         pillar_d, forgetting_eval = _generate_pillar_d_replay_and_forgetting_eval(gw)
-        print(f"    Pillar D 完成: train_replay={len(pillar_d)}, forgetting_eval={len(forgetting_eval)}")
+        print(
+            f"    Pillar D 完成: train_replay={len(pillar_d)}, forgetting_eval={len(forgetting_eval)}"
+        )
 
         raw_all = [*pillar_a, *pillar_b, *pillar_c, *pillar_d]
-        print(f">>> [5/5] 执行 Gate 4 零数据泄露语义去重（候选 {len(raw_all)} 条 vs {len(holdout_texts)} 条 Hold-out）...")
+        print(
+            f">>> [5/5] 执行 Gate 4 零数据泄露语义去重（候选 {len(raw_all)} 条 vs {len(holdout_texts)} 条 Hold-out）..."
+        )
         clean_all, gate4_stats = _zero_leakage_dedup(raw_all, holdout_texts, embedder)
         print(f"    Gate 4 完成: {gate4_stats} -> 最终保留 {len(clean_all)} 条零泄露高质量样本！")
 
@@ -961,11 +992,19 @@ def main() -> None:
         report_path = OUT_DIR / "dataset_quality_report.json"
 
         train_path.write_text(
-            "\n".join(json.dumps({"pillar": r["pillar"], "messages": r["messages"]}, ensure_ascii=False) for r in train_set) + "\n",
+            "\n".join(
+                json.dumps({"pillar": r["pillar"], "messages": r["messages"]}, ensure_ascii=False)
+                for r in train_set
+            )
+            + "\n",
             encoding="utf-8",
         )
         val_path.write_text(
-            "\n".join(json.dumps({"pillar": r["pillar"], "messages": r["messages"]}, ensure_ascii=False) for r in val_set) + "\n",
+            "\n".join(
+                json.dumps({"pillar": r["pillar"], "messages": r["messages"]}, ensure_ascii=False)
+                for r in val_set
+            )
+            + "\n",
             encoding="utf-8",
         )
         FORGETTING_EVAL_PATH.write_text(
@@ -998,7 +1037,9 @@ def main() -> None:
             "elapsed_sec": round(time.perf_counter() - t0, 2),
         }
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"\n=== SFT 数据集与质检报告已落盘 ===\n{json.dumps(report, ensure_ascii=False, indent=2)}")
+        print(
+            f"\n=== SFT 数据集与质检报告已落盘 ===\n{json.dumps(report, ensure_ascii=False, indent=2)}"
+        )
     finally:
         rag.close()
 

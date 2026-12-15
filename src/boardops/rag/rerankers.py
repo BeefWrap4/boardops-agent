@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 _QWEN3_RERANK_PREFIX = (
     "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query "
-    "and the Instruct provided. Note that the answer can only be \"yes\" or \"no\".<|im_end|>\n"
+    'and the Instruct provided. Note that the answer can only be "yes" or "no".<|im_end|>\n'
     "<|im_start|>user\n"
 )
 _QWEN3_RERANK_SUFFIX = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
@@ -77,19 +77,30 @@ class Qwen3Reranker:
                 try:
                     self._model = AutoModelForCausalLM.from_pretrained(self.model_ref, dtype=dtype)
                 except TypeError:
-                    self._model = AutoModelForCausalLM.from_pretrained(self.model_ref, torch_dtype=dtype)
+                    self._model = AutoModelForCausalLM.from_pretrained(
+                        self.model_ref, torch_dtype=dtype
+                    )
                 self._model.to(self._device)
                 self._model.eval()
                 yes_id = self._tokenizer.convert_tokens_to_ids("yes")
                 no_id = self._tokenizer.convert_tokens_to_ids("no")
-                if not isinstance(yes_id, int) or yes_id < 0 or not isinstance(no_id, int) or no_id < 0:
-                    raise ValueError(f"Tokenizer missing valid yes/no token ids: yes={yes_id!r}, no={no_id!r}")
+                if (
+                    not isinstance(yes_id, int)
+                    or yes_id < 0
+                    or not isinstance(no_id, int)
+                    or no_id < 0
+                ):
+                    raise ValueError(
+                        f"Tokenizer missing valid yes/no token ids: yes={yes_id!r}, no={no_id!r}"
+                    )
                 self._yes_id = yes_id
                 self._no_id = no_id
                 logger.info("Loaded Qwen3Reranker '%s' on %s", self.model_ref, self._device)
                 return True
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Qwen3Reranker unavailable (%s); degrading to score pass-through.", exc)
+                logger.warning(
+                    "Qwen3Reranker unavailable (%s); degrading to score pass-through.", exc
+                )
                 self._load_failed = True
                 return False
 

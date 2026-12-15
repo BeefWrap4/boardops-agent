@@ -42,7 +42,7 @@ class SpillStore:
     @staticmethod
     def _safe_segment(raw: str, fallback: str, max_len: int = 36) -> str:
         cleaned = _SAFE_TOKEN_RE.sub("_", str(raw or "").strip()).strip("._-")
-        return (cleaned[:max_len] or fallback)
+        return cleaned[:max_len] or fallback
 
     def save_text(
         self,
@@ -85,7 +85,7 @@ class SpillStore:
         hint = (
             f"完整原始输出已落盘至会话工作区 `{rel_path}`"
             f"（共 {total_lines} 行 / {len(raw_bytes)} 字节）。"
-            f"如需回查省略部分，请调用 `read_workspace_file(path=\"{rel_path}\", start_line=..., end_line=..., grep_pattern=...)`。"
+            f'如需回查省略部分，请调用 `read_workspace_file(path="{rel_path}", start_line=..., end_line=..., grep_pattern=...)`。'
         )
         return SpillRef(
             locator=rel_path,
@@ -151,4 +151,6 @@ def best_effort_spill_text(
         except Exception as exc:  # noqa: BLE001
             logger.warning("SpillStore best-effort save failed for %s: %s", tool_name, exc)
             spill_ref = None
-    return format_spilled_preview(content, max_inline_chars=max_inline_chars, spill_ref=spill_ref), spill_ref
+    return format_spilled_preview(
+        content, max_inline_chars=max_inline_chars, spill_ref=spill_ref
+    ), spill_ref

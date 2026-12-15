@@ -46,7 +46,11 @@ def _infer_corpus_acl(path: Path) -> tuple[list[str], int, str]:
     if "sop_ops_" in low or "oam" in low or "sop" in low:
         return ["ops", "oncall", "qa", "rd", "rf_hw", "admin"], 1, "default"
     # Linux Kernel / TI Datasheets / IETF RFCs 为 L0 公开共享技术资料
-    return ["public", "guest", "rd", "qa", "ops", "rf_hw", "baseband", "hw_qa", "oncall", "admin"], 0, "__shared__"
+    return (
+        ["public", "guest", "rd", "qa", "ops", "rf_hw", "baseband", "hw_qa", "oncall", "admin"],
+        0,
+        "__shared__",
+    )
 
 
 def _build_stores(
@@ -92,18 +96,31 @@ def _build_stores(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="批量将 4,000+ 公开语料按三阶多模态管线灌入 ES 8.x / Qdrant")
+    parser = argparse.ArgumentParser(
+        description="批量将 4,000+ 公开语料按三阶多模态管线灌入 ES 8.x / Qdrant"
+    )
     parser.add_argument("--corpus-dir", type=Path, default=DEFAULT_CORPUS_DIR)
     parser.add_argument("--backend", choices=["elasticsearch", "qdrant", "both"], default="both")
     parser.add_argument("--embed-mode", choices=["dense", "lexical"], default="dense")
-    parser.add_argument("--cascading-pdf", action="store_true", help="对 PDF 启用三阶多模态解析漏斗")
-    parser.add_argument("--vlm-model", type=str, default="", help="可选：启用 Tier 3 本地 VLM 模型名（如 qwen3-vl:8b）")
+    parser.add_argument(
+        "--cascading-pdf", action="store_true", help="对 PDF 启用三阶多模态解析漏斗"
+    )
+    parser.add_argument(
+        "--vlm-model",
+        type=str,
+        default="",
+        help="可选：启用 Tier 3 本地 VLM 模型名（如 qwen3-vl:8b）",
+    )
     parser.add_argument("--recreate", action="store_true", help="重建目标索引/集合")
-    parser.add_argument("--qdrant-int8", action="store_true", help="为 Qdrant 开启 Int8 标量量化与 on_disk")
+    parser.add_argument(
+        "--qdrant-int8", action="store_true", help="为 Qdrant 开启 Int8 标量量化与 on_disk"
+    )
     parser.add_argument("--es-index", type=str, default="boardops_kb_120k")
     parser.add_argument("--qdrant-collection", type=str, default="boardops_kb_120k")
     parser.add_argument("--batch-size", type=int, default=64, help="Embedding 与批量写入批次大小")
-    parser.add_argument("--embed-max-len", type=int, default=512, help="本地 HF Embedder 最大截断 token 长度")
+    parser.add_argument(
+        "--embed-max-len", type=int, default=512, help="本地 HF Embedder 最大截断 token 长度"
+    )
     parser.add_argument("--max-chunks", type=int, default=120_000, help="目标最大入库切片数")
     parser.add_argument("--report-out", type=Path, default=DEFAULT_REPORT_PATH)
     args = parser.parse_args()
@@ -111,7 +128,9 @@ def main() -> None:
     settings = get_settings()
     files = discover_knowledge_files([args.corpus_dir], recursive=True)
     if not files:
-        raise FileNotFoundError(f"语料目录为空，请先运行 fetch_enterprise_corpus.py: {args.corpus_dir}")
+        raise FileNotFoundError(
+            f"语料目录为空，请先运行 fetch_enterprise_corpus.py: {args.corpus_dir}"
+        )
 
     # 优先入库高价值核心语料（TI 芯片手册 -> 三角色基站 SOP/ECN/PPTX -> IETF 通信标准 -> Linux Kernel 文档）
     def _priority_key(p: Path) -> tuple[int, str]:
@@ -142,7 +161,9 @@ def main() -> None:
     if embedder is not None and hasattr(embedder, "max_length"):
         embedder.max_length = int(args.embed_max_len)
     vlm = (
-        OpenAICompatVLMDescriber(settings.local_llm_base_url, args.vlm_model, api_key=settings.local_llm_api_key)
+        OpenAICompatVLMDescriber(
+            settings.local_llm_base_url, args.vlm_model, api_key=settings.local_llm_api_key
+        )
         if args.vlm_model.strip()
         else None
     )
@@ -165,7 +186,9 @@ def main() -> None:
             return
         chunks_only = [item[0] for item in pending_chunks]
         if embedder is not None:
-            raw_vecs = embedder.embed_batch([c.child_text for c in chunks_only], batch_size=args.batch_size)
+            raw_vecs = embedder.embed_batch(
+                [c.child_text for c in chunks_only], batch_size=args.batch_size
+            )
             vecs: list[list[float] | None] = list(raw_vecs)
             vec_dim = len(raw_vecs[0])
         else:
@@ -178,7 +201,9 @@ def main() -> None:
             index_initialized = True
 
         # 按 (allowed_depts, security_level, tenant_id) 分组批量写入以保持精确 ACL 元数据
-        grouped: dict[tuple[tuple[str, ...], int, str], tuple[list[StructuredChunk], list[list[float] | None]]] = {}
+        grouped: dict[
+            tuple[tuple[str, ...], int, str], tuple[list[StructuredChunk], list[list[float] | None]]
+        ] = {}
         for (chk, depts, sec_lvl, tid), v in zip(pending_chunks, vecs, strict=True):
             key = (tuple(depts), sec_lvl, tid)
             bucket = grouped.setdefault(key, ([], []))
@@ -225,7 +250,10 @@ def main() -> None:
             selected = chunks[:remaining]
             for c in selected:
                 c.chunk_id = str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, f"boardops-120k:{tid}:{rel_name}:{c.source_locator}:{c.chunk_index}")
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"boardops-120k:{tid}:{rel_name}:{c.source_locator}:{c.chunk_index}",
+                    )
                 )
                 by_doc_type[c.doc_type] += 1
                 by_domain[c.doc_domain or "general"] += 1
@@ -272,7 +300,9 @@ def main() -> None:
     }
     args.report_out.parent.mkdir(parents=True, exist_ok=True)
     args.report_out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n[DONE] 批量入库完成：{total_chunks} chunks（耗时 {elapsed_sec}s）-> {args.report_out}")
+    print(
+        f"\n[DONE] 批量入库完成：{total_chunks} chunks（耗时 {elapsed_sec}s）-> {args.report_out}"
+    )
 
 
 if __name__ == "__main__":

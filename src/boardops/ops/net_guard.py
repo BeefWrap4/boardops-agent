@@ -22,7 +22,9 @@ _VALID_AUTHORITY_HOST_RE = re.compile(
 _PCT_TRIPLET_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 
 
-def _extract_embedded_ipv4_candidates(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+def _extract_embedded_ipv4_candidates(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> list[ipaddress.IPv4Address]:
     """提取 IPv4、IPv4-mapped、IPv4-compatible(::x)、SIIT(::ffff:0:x)、NAT64、6to4 与 Teredo 中可能嵌入的 IPv4 地址。"""
     if isinstance(ip_obj, ipaddress.IPv4Address):
         return [ip_obj]
@@ -57,7 +59,9 @@ def _extract_embedded_ipv4_candidates(ip_obj: ipaddress.IPv4Address | ipaddress.
     return out
 
 
-def _extract_embedded_ipv4(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+def _extract_embedded_ipv4(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | None:
     cands = _extract_embedded_ipv4_candidates(ip_obj)
     return cands[0] if cands else None
 
@@ -143,9 +147,15 @@ def validate_and_resolve_all_ips(
         pass
 
     explicitly_allowed = bool(
-        allowed_private_hosts and host in {h.strip().lower().rstrip(".") for h in allowed_private_hosts if h.strip()}
+        allowed_private_hosts
+        and host in {h.strip().lower().rstrip(".") for h in allowed_private_hosts if h.strip()}
     )
-    if not (allow_private or explicitly_allowed) and host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+    if not (allow_private or explicitly_allowed) and host in (
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "0.0.0.0",
+    ):
         return False, "公网/受限模式下禁止访问本机回环地址", []
 
     try:
@@ -240,7 +250,9 @@ class _PinnedDNSBackend(httpcore.SyncBackend):
     ) -> httpcore.NetworkStream:
         clean = _canonicalize_host_idna(host)
         if clean != self._expected_host:
-            raise ValueError(f"DNS-pinned transport rejected unexpected host '{host}' (expected '{self._expected_host}')")
+            raise ValueError(
+                f"DNS-pinned transport rejected unexpected host '{host}' (expected '{self._expected_host}')"
+            )
         last_exc: Exception | None = None
         for ip in self._pinned_ips:
             try:
@@ -271,9 +283,13 @@ def build_pinned_httpx_client(
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     transport = httpx.HTTPTransport()
     if not (hasattr(transport, "_pool") and hasattr(transport._pool, "_network_backend")):
-        raise RuntimeError("httpcore transport network backend hook unavailable; refusing unpinned connection")
+        raise RuntimeError(
+            "httpcore transport network backend hook unavailable; refusing unpinned connection"
+        )
     transport._pool._network_backend = _PinnedDNSBackend(host, pinned_ip)
-    return httpx.Client(timeout=timeout, follow_redirects=follow_redirects, transport=transport, trust_env=False)
+    return httpx.Client(
+        timeout=timeout, follow_redirects=follow_redirects, transport=transport, trust_env=False
+    )
 
 
 def _encode_userinfo_password(pwd: str) -> str:

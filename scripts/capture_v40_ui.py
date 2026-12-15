@@ -20,7 +20,9 @@ def _login_if_prompted(page: Any, username: str, password: str) -> None:
     modal = page.locator("#login-modal")
     if modal.is_visible():
         if not password:
-            raise RuntimeError("AUTH_MODE=required 下需要通过 BOARDOPS_ADMIN_PASSWORD 环境变量提供登录密码")
+            raise RuntimeError(
+                "AUTH_MODE=required 下需要通过 BOARDOPS_ADMIN_PASSWORD 环境变量提供登录密码"
+            )
         page.fill("#login-user", username)
         page.fill("#login-pass", password)
         page.click("#login-form button[type='submit']")
@@ -64,17 +66,25 @@ def main() -> None:
             device_scale_factor=1.5,
         )
         page = context.new_page()
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+        page.on(
+            "console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None
+        )
         page.on("pageerror", lambda err: page_errors.append(str(err)))
 
         # 1) 打开主界面：v4.3 Universal Microkernel Chat Workstation
         admin_user = os.getenv("BOARDOPS_ADMIN_USER", "admin")
-        admin_pass = os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+        admin_pass = (
+            os.getenv("BOARDOPS_ADMIN_PASSWORD") or os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or ""
+        )
         page.goto(f"{BASE_URL}/", wait_until="networkidle", timeout=30000)
         _login_if_prompted(page, admin_user, admin_pass)
         page.wait_for_selector("#tools-menu-btn", timeout=15000)
-        page.wait_for_function("() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000)
-        page.wait_for_function("() => document.querySelectorAll('#model-picker option').length > 0", timeout=15000)
+        page.wait_for_function(
+            "() => document.querySelectorAll('#plugin-list > label').length >= 4", timeout=15000
+        )
+        page.wait_for_function(
+            "() => document.querySelectorAll('#model-picker option').length > 0", timeout=15000
+        )
         # 展开插件 Popover 验证渲染后自动收起
         page.click("#tools-menu-btn")
         page.wait_for_selector("#plugin-list > label", state="visible", timeout=10000)
@@ -97,10 +107,14 @@ def main() -> None:
         page.click("#send-btn")
         approve_btn = page.locator("button:has-text('批准并执行')").first
         approve_btn.wait_for(state="visible", timeout=90000)
-        page.wait_for_function("() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000)
+        page.wait_for_function(
+            "() => document.getElementById('stop-btn').classList.contains('hidden')", timeout=30000
+        )
         page.wait_for_timeout(800)
 
-        page.evaluate("() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }")
+        page.evaluate(
+            "() => { const s = document.getElementById('chat-scroll'); if (s) s.scrollTop = s.scrollHeight; }"
+        )
         page.wait_for_timeout(400)
 
         page.screenshot(path=str(chat_png), full_page=False)
@@ -119,9 +133,9 @@ def main() -> None:
             timeout=60000,
         )
         page.wait_for_timeout(500)
-        summary["approval_executed_ok"] = (
-            "PLL_LOCKED" in page.inner_text("body") or "已批准并完成受控执行" in page.inner_text("body")
-        )
+        summary["approval_executed_ok"] = "PLL_LOCKED" in page.inner_text(
+            "body"
+        ) or "已批准并完成受控执行" in page.inner_text("body")
 
         # 通过真实 /auth/login 切为 platform_admin（不依赖 demo_impersonate 下拉框）以验签态访问 /admin
         _login_via_api(page, admin_user, admin_pass)
@@ -136,13 +150,17 @@ def main() -> None:
         )
         # 点开静态 IAM Tab 验证用户与审计日志渲染，再切回默认 Trace 视图或保留 IAM 展示
         page.click("#tab-btn-iam")
-        page.wait_for_function("() => document.querySelectorAll('#iam-users-tbody tr').length >= 1", timeout=10000)
+        page.wait_for_function(
+            "() => document.querySelectorAll('#iam-users-tbody tr').length >= 1", timeout=10000
+        )
         summary["iam_users_rendered"] = page.locator("#iam-users-tbody tr").count()
         page.wait_for_timeout(1200)
 
         admin_text = page.inner_text("body")
         has_approve_btn = page.locator("button:has-text('批准并执行')").count()
-        summary["admin_zero_approval_buttons"] = (has_approve_btn == 0) and ("监控与执行严格隔离" in admin_text)
+        summary["admin_zero_approval_buttons"] = (has_approve_btn == 0) and (
+            "监控与执行严格隔离" in admin_text
+        )
         summary["pg_rls_shown"] = "RLS" in admin_text
 
         # 滚回页面顶部，防止 sticky top-0 导航栏在 full_page 截图时悬停覆盖中段图表

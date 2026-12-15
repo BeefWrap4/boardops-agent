@@ -55,7 +55,8 @@ def connect_runtime_mcp(req: RuntimeMCPConnectRequest, request: Request) -> dict
             detail=f"角色 '{principal.role}' 无权接入作用域为 '{scope}' 的外部 MCP Server。",
         )
     if req.auth_headers is not None and (
-        len(req.auth_headers) > 16 or sum(len(str(k)) + len(str(v)) for k, v in req.auth_headers.items()) > 4096
+        len(req.auth_headers) > 16
+        or sum(len(str(k)) + len(str(v)) for k, v in req.auth_headers.items()) > 4096
     ):
         raise HTTPException(status_code=400, detail="外部 MCP 自定义鉴权头不得超过 16 项或 4 KiB。")
     if req.default_risk_level not in ("read", "write"):
@@ -84,16 +85,26 @@ def connect_runtime_mcp(req: RuntimeMCPConnectRequest, request: Request) -> dict
         )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.warning("External MCP connect probe failed (%s): %s", sanitize_url_for_log(req.url), exc)
-        raise HTTPException(status_code=502, detail="无法探测目标外部 MCP Server，请检查服务连通性与鉴权配置。") from exc
+        logger.warning(
+            "External MCP connect probe failed (%s): %s", sanitize_url_for_log(req.url), exc
+        )
+        raise HTTPException(
+            status_code=502, detail="无法探测目标外部 MCP Server，请检查服务连通性与鉴权配置。"
+        ) from exc
 
 
 @router.delete("/plugins/mcp/{server_id}")
 def delete_runtime_mcp(server_id: str, request: Request) -> dict[str, Any]:
     principal = _api._resolve_principal(request)
     _api._enforce_demo_rate_limit(request)
-    if not (has_scope(principal, "mcp:connect") or has_scope(principal, "tools:write") or can_manage_iam(principal)):
-        raise HTTPException(status_code=403, detail="当前令牌缺少 mcp:connect 或 tools:write 作用域。")
+    if not (
+        has_scope(principal, "mcp:connect")
+        or has_scope(principal, "tools:write")
+        or can_manage_iam(principal)
+    ):
+        raise HTTPException(
+            status_code=403, detail="当前令牌缺少 mcp:connect 或 tools:write 作用域。"
+        )
     deleted = _api.get_trace_store().delete_runtime_mcp_server(
         server_id,
         tenant_id=principal.tenant_id,
@@ -101,7 +112,9 @@ def delete_runtime_mcp(server_id: str, request: Request) -> dict[str, Any]:
         is_admin=can_manage_iam(principal),
     )
     if not deleted:
-        raise HTTPException(status_code=404, detail=f"Runtime MCP server '{server_id}' not found or forbidden.")
+        raise HTTPException(
+            status_code=404, detail=f"Runtime MCP server '{server_id}' not found or forbidden."
+        )
     return {"deleted": True, "server_id": server_id}
 
 
@@ -112,7 +125,9 @@ def get_selectable_models(request: Request) -> dict[str, Any]:
     catalog = list_available_models(_api.get_settings())
     qm = _api.get_quota_manager()
     filtered_models = [
-        m for m in catalog.get("models", []) if qm.is_model_allowed(principal, str(m.get("id") or m.get("model") or ""))
+        m
+        for m in catalog.get("models", [])
+        if qm.is_model_allowed(principal, str(m.get("id") or m.get("model") or ""))
     ]
     return {**catalog, "models": filtered_models}
 
@@ -146,7 +161,9 @@ def save_user_plugin_settings_endpoint(
     update_default = "default_enabled_plugins" in req.model_fields_set
     filtered_enabled: list[str] | None = None
     if update_default and req.default_enabled_plugins is not None:
-        filtered_enabled = _api._filter_permitted_plugins_with_mcp(principal, req.default_enabled_plugins)
+        filtered_enabled = _api._filter_permitted_plugins_with_mcp(
+            principal, req.default_enabled_plugins
+        )
 
     store = _api.get_trace_store()
     try:
@@ -256,8 +273,7 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
         default_enabled = list(role_permitted)
 
     builtin_configs = [
-        {**sec, "values": plugin_configs.get(sec["id"], {})}
-        for sec in BUILTIN_CONFIG_SCHEMAS
+        {**sec, "values": plugin_configs.get(sec["id"], {})} for sec in BUILTIN_CONFIG_SCHEMAS
     ]
 
     pol = get_role_policy(principal.role)

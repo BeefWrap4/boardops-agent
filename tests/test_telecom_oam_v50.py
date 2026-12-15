@@ -140,7 +140,9 @@ def test_ab_bank_safety_redlines_dev_bundle_and_auto_rollback() -> None:
         target_bank="active",
         package_id="pkg_rru_v2_4_1",
     )
-    assert res_active["ok"] is False and res_active["blocked_reason"] == "ACTIVE_BANK_WRITE_FORBIDDEN"
+    assert (
+        res_active["ok"] is False and res_active["blocked_reason"] == "ACTIVE_BANK_WRITE_FORBIDDEN"
+    )
 
     # 2. 制品库非白名单外网 URL -> SSRF / 白名单拦截
     res_ssrf = gw.verify_firmware_package(
@@ -148,7 +150,10 @@ def test_ab_bank_safety_redlines_dev_bundle_and_auto_rollback() -> None:
         source_type="artifact_portal",
         portal_url="https://attacker.example.com/rru_fw_V2.4.1.bin",
     )
-    assert res_ssrf["verified"] is False and res_ssrf["blocked_reason"] == "PORTAL_URL_NOT_IN_ALLOWLIST"
+    assert (
+        res_ssrf["verified"] is False
+        and res_ssrf["blocked_reason"] == "PORTAL_URL_NOT_IN_ALLOWLIST"
+    )
 
     # 3. 型号错配（拿 HUB 包刷 RRU）-> 100% 拦截
     res_mismatch = gw.verify_firmware_package(
@@ -156,7 +161,10 @@ def test_ab_bank_safety_redlines_dev_bundle_and_auto_rollback() -> None:
         source_type="artifact_portal",
         package_id="pkg_hub_v2_4_1",
     )
-    assert res_mismatch["verified"] is False and res_mismatch["blocked_reason"] == "MODULE_TYPE_MISMATCH"
+    assert (
+        res_mismatch["verified"] is False
+        and res_mismatch["blocked_reason"] == "MODULE_TYPE_MISMATCH"
+    )
 
     # 4. 开发者未签名自打包试图下发 production -> 100% 拦截；下发 lab 测试台架 -> 允许通过
     res_dev_prod = gw.execute_standby_upgrade_and_switch(
@@ -168,7 +176,10 @@ def test_ab_bank_safety_redlines_dev_bundle_and_auto_rollback() -> None:
         sha256=dev_sha,
         filename="rru_fw_V2.4.1-dev1.bin",
     )
-    assert res_dev_prod["ok"] is False and res_dev_prod["blocked_reason"] == "UNSIGNED_DEV_BUNDLE_FORBIDDEN_IN_PROD"
+    assert (
+        res_dev_prod["ok"] is False
+        and res_dev_prod["blocked_reason"] == "UNSIGNED_DEV_BUNDLE_FORBIDDEN_IN_PROD"
+    )
 
     res_dev_lab = gw.execute_standby_upgrade_and_switch(
         module_id="RRU-02",
@@ -225,14 +236,25 @@ def test_e2e_universal_loop_hitl_approval_and_mcp_idempotent_standby_upgrade() -
                 }
             else:
                 yield {"type": "token", "delta": "已完成 RRU-02 备区升级与切换验证。"}
-            yield {"type": "usage", "provider": "local", "model": "stub", "input_tokens": 120, "output_tokens": 40, "cached_tokens": 0}
+            yield {
+                "type": "usage",
+                "provider": "local",
+                "model": "stub",
+                "input_tokens": 120,
+                "output_tokens": 40,
+                "cached_tokens": 0,
+            }
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         store = TraceAndMemoryStore(tmp_path / "v50.db")
         set_audit_store(store)
         try:
-            cfg = Settings(workspace_sandbox_dir=tmp_path / "ws", allow_dev_defaults=True, seed_default_users=True)
+            cfg = Settings(
+                workspace_sandbox_dir=tmp_path / "ws",
+                allow_dev_defaults=True,
+                seed_default_users=True,
+            )
             auth = AuthService(store, cfg)
             eng_login = auth.login("rf_eng", "BoardOps#Eng2026")
             oncall_login = auth.login("oncall_lead", "BoardOps#Oncall2026")
@@ -275,7 +297,9 @@ def test_e2e_universal_loop_hitl_approval_and_mcp_idempotent_standby_upgrade() -
                 loop.resume_tool_checkpoint(ckpt_id, principal=eng, approved=True)
 
             # 值班专家 oncall_admin 批准 -> 自动签发全参数 HMAC 令牌经 MCP 幂等刷写 Bank B 并切换生效
-            receipt = loop.resume_tool_checkpoint(ckpt_id, principal=oncall, approved=True, comment="确认台架备区升级")
+            receipt = loop.resume_tool_checkpoint(
+                ckpt_id, principal=oncall, approved=True, comment="确认台架备区升级"
+            )
             assert receipt["status"] == "completed"
             res = receipt["result"]
             assert res["ok"] is True and res["executed"] is True

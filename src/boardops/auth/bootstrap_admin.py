@@ -51,7 +51,12 @@ def bootstrap_admin_user(
         existing = store.get_user_by_username(clean_user)
         if existing is not None:
             if not reset_password:
-                return {"action": "exists", "user_id": existing["user_id"], "username": clean_user, "tenant_id": existing["tenant_id"]}
+                return {
+                    "action": "exists",
+                    "user_id": existing["user_id"],
+                    "username": clean_user,
+                    "tenant_id": existing["tenant_id"],
+                }
             store.update_user(
                 user_id=existing["user_id"],
                 tenant_id=existing["tenant_id"],
@@ -60,7 +65,12 @@ def bootstrap_admin_user(
                 is_active=True,
                 password_hash=hash_password(password),
             )
-            return {"action": "password_reset", "user_id": existing["user_id"], "username": clean_user, "tenant_id": existing["tenant_id"]}
+            return {
+                "action": "password_reset",
+                "user_id": existing["user_id"],
+                "username": clean_user,
+                "tenant_id": existing["tenant_id"],
+            }
 
         uid = f"u_admin_{uuid.uuid4().hex[:8]}"
         try:
@@ -77,7 +87,12 @@ def bootstrap_admin_user(
         except Exception:
             concurrent = store.get_user_by_username(clean_user)
             if concurrent is not None:
-                return {"action": "exists", "user_id": concurrent["user_id"], "username": clean_user, "tenant_id": concurrent["tenant_id"]}
+                return {
+                    "action": "exists",
+                    "user_id": concurrent["user_id"],
+                    "username": clean_user,
+                    "tenant_id": concurrent["tenant_id"],
+                }
             raise
         return {"action": "created", "user_id": uid, "username": clean_user, "tenant_id": tenant_id}
     finally:
@@ -85,15 +100,22 @@ def bootstrap_admin_user(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Bootstrap initial BoardOps platform_admin account.")
+    parser = argparse.ArgumentParser(
+        description="Bootstrap initial BoardOps platform_admin account."
+    )
     parser.add_argument("--username", default=os.getenv("BOOTSTRAP_ADMIN_USERNAME", "admin"))
     parser.add_argument("--password", default=os.getenv("BOOTSTRAP_ADMIN_PASSWORD", ""))
     parser.add_argument("--tenant", default=os.getenv("SYSTEM_ADMIN_TENANT", "default"))
     parser.add_argument("--display-name", default="Platform Administrator")
-    parser.add_argument("--reset-password", action="store_true", help="Reset password if admin already exists")
+    parser.add_argument(
+        "--reset-password", action="store_true", help="Reset password if admin already exists"
+    )
     args = parser.parse_args(argv)
     if not args.password:
-        print("Error: provide --password or set BOOTSTRAP_ADMIN_PASSWORD (>=16 chars).", file=sys.stderr)
+        print(
+            "Error: provide --password or set BOOTSTRAP_ADMIN_PASSWORD (>=16 chars).",
+            file=sys.stderr,
+        )
         return 2
     res = bootstrap_admin_user(
         username=args.username,

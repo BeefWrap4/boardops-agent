@@ -18,7 +18,11 @@ from typing import Any
 
 
 def _md(s: str) -> dict[str, Any]:
-    return {"cell_type": "markdown", "metadata": {}, "source": [ln + "\n" for ln in s.strip().splitlines()]}
+    return {
+        "cell_type": "markdown",
+        "metadata": {},
+        "source": [ln + "\n" for ln in s.strip().splitlines()],
+    }
 
 
 def _code(s: str) -> dict[str, Any]:
@@ -31,7 +35,7 @@ def _code(s: str) -> dict[str, Any]:
     }
 
 
-SFT_STAGE_CODE = r'''%%writefile /content/boardops_v21/stage4a_sft.py
+SFT_STAGE_CODE = r"""%%writefile /content/boardops_v21/stage4a_sft.py
 # Stage 4A: Optimal QLoRA SFT (100 steps) -> Merge BF16 as true pi_ref for Stage 4B DPO
 import json, time
 from pathlib import Path
@@ -120,7 +124,7 @@ merged_dir = OUT / "sft_merged_bf16"
 print(f">>> Merging SFT checkpoint into {merged_dir} as exact pi_ref...", flush=True)
 model.save_pretrained_merged(str(merged_dir), tokenizer, save_method="merged_16bit")
 print(f"=== STAGE 4A DONE in {round(time.time() - t0, 1)}s ===", sft_meta, flush=True)
-'''
+"""
 
 DPO_STAGE_CODE = r'''%%writefile /content/boardops_v21/stage4b_dpo.py
 # Stage 4B: True pi_ref (=SFT merged) + Fresh DPO LoRA -> DPO Alignment -> Q4_K_M GGUF
@@ -359,9 +363,13 @@ for fname in [
 !pip install -q --upgrade unsloth trl datasets accelerate bitsandbytes matplotlib"""
         ),
         _code(SFT_STAGE_CODE),
-        _code("# Cell 4: 运行 Stage 4A 最优 QLoRA SFT 并合并导出 pi_ref\n!python3 -u /content/boardops_v21/stage4a_sft.py"),
+        _code(
+            "# Cell 4: 运行 Stage 4A 最优 QLoRA SFT 并合并导出 pi_ref\n!python3 -u /content/boardops_v21/stage4a_sft.py"
+        ),
         _code(DPO_STAGE_CODE),
-        _code("# Cell 6: 运行 Stage 4B DPO 偏好对齐并导出 Q4_K_M GGUF\n!python3 -u /content/boardops_v21/stage4b_dpo.py"),
+        _code(
+            "# Cell 6: 运行 Stage 4B DPO 偏好对齐并导出 Q4_K_M GGUF\n!python3 -u /content/boardops_v21/stage4b_dpo.py"
+        ),
         _code(
             """# Cell 7: 打包 DPO 实验报告并持久化备份至 Google Drive (MyDrive/boardops_v21/)
 import shutil, zipfile

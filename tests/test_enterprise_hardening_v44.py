@@ -102,7 +102,9 @@ def test_live_docker_sandbox_isolation_and_output_flood_cap() -> None:
     # 2) 恶意输出洪水：Python stdout 在容器内受 8000 字符截断；绕过 sys.stdout 直写 fd1 必须被宿主机 64 KiB 管道上限即时杀容器
     bounded_res = docker_sb.run_python("print('X' * 300000)", timeout_sec=8.0)
     assert bounded_res["ok"] is True and len(bounded_res["stdout"]) <= 8000
-    flood_res = docker_sb.run_python("import os\nfor _ in range(32): os.write(1, b'X' * 8192)", timeout_sec=8.0)
+    flood_res = docker_sb.run_python(
+        "import os\nfor _ in range(32): os.write(1, b'X' * 8192)", timeout_sec=8.0
+    )
     assert flood_res["ok"] is False
     assert "64 KiB" in (flood_res.get("error") or "") or "上限" in (flood_res.get("error") or "")
 
@@ -132,7 +134,9 @@ def test_oidc_blocks_password_backdoor_enforces_allowed_tenants_and_non_destruct
             quota_daily_tokens=9_999_999,
             allowed_models=["gemini-4-hydrogen"],
         )
-        store.ensure_tenant_exists(tenant_id="corp_a", name="Should Not Overwrite", quota_daily_tokens=100)
+        store.ensure_tenant_exists(
+            tenant_id="corp_a", name="Should Not Overwrite", quota_daily_tokens=100
+        )
         t_after = store.get_tenant("corp_a")
         assert t_after is not None
         assert t_after["quota_daily_tokens"] == 9_999_999
@@ -145,10 +149,18 @@ def test_oidc_blocks_password_backdoor_enforces_allowed_tenants_and_non_destruct
             allowed_tenants={"corp_a"},
         )
         # 未授权租户必须严格拒绝返回 None（不再静默回落 default）
-        provider.verify_id_token = lambda _tok: {"sub": "sub_evil", "preferred_username": "mallory", "hd": "evil_corp"}  # type: ignore[method-assign]
+        provider.verify_id_token = lambda _tok: {
+            "sub": "sub_evil",
+            "preferred_username": "mallory",
+            "hd": "evil_corp",
+        }  # type: ignore[method-assign]
         assert provider.authenticate({"id_token": "fake"}, store) is None
 
-        provider.verify_id_token = lambda _tok: {"sub": "sub_good", "preferred_username": "alice_corp", "hd": "corp_a"}  # type: ignore[method-assign]
+        provider.verify_id_token = lambda _tok: {
+            "sub": "sub_good",
+            "preferred_username": "alice_corp",
+            "hd": "corp_a",
+        }  # type: ignore[method-assign]
         p_good = provider.authenticate({"id_token": "fake"}, store)
         assert p_good is not None and p_good.tenant_id == "corp_a"
         # 验证刚 JIT 建好的用户租户配额仍未被覆盖
@@ -158,7 +170,9 @@ def test_oidc_blocks_password_backdoor_enforces_allowed_tenants_and_non_destruct
         with pytest.raises(ValueError):
             provider._validate_endpoint_url("http://169.254.169.254/latest/meta-data")
         with pytest.raises(ValueError):
-            provider._validate_endpoint_url("http://idp.example.com/.well-known/openid-configuration")
+            provider._validate_endpoint_url(
+                "http://idp.example.com/.well-known/openid-configuration"
+            )
 
         # 写入一个 OIDC JIT 账号，尝试用历史硬编码格式密码登录必须被拒绝
         jit_uid = "u_oidc_deadbeef1234"
@@ -317,7 +331,9 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
                     source_label="chat_uploaded_image",
                 )
 
-        monkeypatch.setattr("boardops.harness.orchestrator.MultimodalHardwareAnalyzer", _FakeAnalyzer)
+        monkeypatch.setattr(
+            "boardops.harness.orchestrator.MultimodalHardwareAnalyzer", _FakeAnalyzer
+        )
         valid_png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode("ascii")
         evs = list(
             orch.stream_chat(
@@ -358,13 +374,22 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
                 retrieve_ms=1.0,
                 generate_ms=2.0,
                 total_tokens=42,
-                citations=[RetrievedChunk(source_file="ti_lmk04828.pdf", page=1, score=0.9, text="ok")],
+                citations=[
+                    RetrievedChunk(source_file="ti_lmk04828.pdf", page=1, score=0.9, text="ok")
+                ],
             )
 
         def query_stream(self, question: str, **kwargs: Any):
             yield {"event": "citations", "citations": [], "retrieve_ms": 1.0, "cache_hit": False}
             yield {"event": "token", "delta": "流式答案"}
-            yield {"event": "done", "provider": "local", "model": "mock-llm", "answer": "流式答案", "ttft_ms": 1.0, "generate_ms": 2.0}
+            yield {
+                "event": "done",
+                "provider": "local",
+                "model": "mock-llm",
+                "answer": "流式答案",
+                "ttft_ms": 1.0,
+                "generate_ms": 2.0,
+            }
 
     class _FakeAgent:
         def _mk_report(self, sid: str) -> DiagnosisReport:
@@ -383,7 +408,11 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
                     evidence_chain=["SPI_LOCK=1"],
                     action_steps=["解锁 0x1FFD-0x1FFF"],
                 ),
-                alarm_summary={"raw_event_count": 10, "unique_cluster_count": 1, "noise_reduction_pct": 90.0},
+                alarm_summary={
+                    "raw_event_count": 10,
+                    "unique_cluster_count": 1,
+                    "noise_reduction_pct": 90.0,
+                },
                 decoded_registers=[],
                 fault_tree_hint={},
                 datasheet_hits=[],
@@ -398,10 +427,22 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
 
         def diagnose_stream(self, sid: str, **kwargs: Any):
             rep = self._mk_report(sid)
-            yield {"event": "done", "thread_id": rep.thread_id, "report": rep.model_dump(mode="json")}
+            yield {
+                "event": "done",
+                "thread_id": rep.thread_id,
+                "report": rep.model_dump(mode="json"),
+            }
 
-        def followup(self, session_id: str, question: str, store: Any, **kwargs: Any) -> dict[str, Any]:
-            return {"session_id": session_id, "answer": "追问回答", "provider": "local", "model": "mock-llm", "latency_ms": 3.0}
+        def followup(
+            self, session_id: str, question: str, store: Any, **kwargs: Any
+        ) -> dict[str, Any]:
+            return {
+                "session_id": session_id,
+                "answer": "追问回答",
+                "provider": "local",
+                "model": "mock-llm",
+                "latency_ms": 3.0,
+            }
 
     with TestClient(api_main.app) as client:
         monkeypatch.setattr(api_main, "get_rag_v2_engine", lambda: _FakeRagV2())
@@ -419,12 +460,20 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
         assert r2.status_code == 200 and "流式答案" in r2.text
 
         r3 = client.post("/agent/diagnose", headers=hdr, json={"scenario_id": "spi_bus_lockout"})
-        assert r3.status_code == 200 and r3.json()["diagnosis"]["root_category"] == "SPI_WRITE_LOCKED"
+        assert (
+            r3.status_code == 200 and r3.json()["diagnosis"]["root_category"] == "SPI_WRITE_LOCKED"
+        )
 
-        r4 = client.post("/agent/diagnose/stream", headers=hdr, json={"scenario_id": "spi_bus_lockout"})
+        r4 = client.post(
+            "/agent/diagnose/stream", headers=hdr, json={"scenario_id": "spi_bus_lockout"}
+        )
         assert r4.status_code == 200 and "SPI_WRITE_LOCKED" in r4.text
 
-        r5 = client.post("/agent/followup", headers=hdr, json={"session_id": "sess_fu_1", "question": "怎么解锁？"})
+        r5 = client.post(
+            "/agent/followup",
+            headers=hdr,
+            json={"session_id": "sess_fu_1", "question": "怎么解锁？"},
+        )
         assert r5.status_code == 200 and r5.json()["answer"] == "追问回答"
 
         r6 = client.get("/ops/incidents", headers=hdr)
@@ -433,7 +482,9 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
         # 登录在用户日配额耗尽后仍返回 200（不再返回 429 锁死用户登录）
         q_mgr = api_main.get_quota_manager()
         q_mgr.record_usage(login[0], model="mock-llm", input_tokens=9_999_999, output_tokens=0)
-        r_login = client.post("/auth/login", json={"username": "oncall_lead", "password": "BoardOps#Oncall2026"})
+        r_login = client.post(
+            "/auth/login", json={"username": "oncall_lead", "password": "BoardOps#Oncall2026"}
+        )
         assert r_login.status_code == 200
         assert r_login.json()["quota"]["quota_exceeded"] is True
 
@@ -476,7 +527,9 @@ def test_rag_tenant_isolation_bm25_pre_acl_and_ingest_file_path_redaction(
         embedder=_FixedEmbedder(),  # type: ignore[arg-type]
     )
     doc_a = tmp_path / "secret_sop.md"
-    doc_a.write_text("# Tenant A Secret SOP\n\n秘密口令 ALPHA_TENANT_ONLY_999 专属于租户 A。", encoding="utf-8")
+    doc_a.write_text(
+        "# Tenant A Secret SOP\n\n秘密口令 ALPHA_TENANT_ONLY_999 专属于租户 A。", encoding="utf-8"
+    )
     res_ing = rag.ingest_single_file_v3(
         doc_a,
         allowed_depts=["rf_hw", "admin"],
@@ -598,16 +651,28 @@ def test_rag_tenant_isolation_bm25_pre_acl_and_ingest_file_path_redaction(
         assert r_get_cross.status_code == 404
 
 
-def test_mcp_risk_floor_ssrf_metadata_and_fail_closed_mcp_server(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcp_risk_floor_ssrf_metadata_and_fail_closed_mcp_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # 1) 即使 allow_private=True，云元数据 IP 169.254.169.254 仍必须被拦截
-    assert validate_external_url("http://169.254.169.254/latest/meta-data", allow_private=True)[0] is False
-    assert validate_external_url("http://169.254.169.254/latest/meta-data", allowed_private_hosts={"169.254.169.254"})[0] is False
+    assert (
+        validate_external_url("http://169.254.169.254/latest/meta-data", allow_private=True)[0]
+        is False
+    )
+    assert (
+        validate_external_url(
+            "http://169.254.169.254/latest/meta-data", allowed_private_hosts={"169.254.169.254"}
+        )[0]
+        is False
+    )
 
     # 2) default_risk_level="write" 时，不可信外部 MCP 声明 readOnlyHint=True 不可自我降级为 read
     from boardops.harness.mcp_hub import MCPHub
 
     class _MockMCPHub(MCPHub):
-        def list_tools_for_runtime_server(self, server_id: str, **kwargs: Any) -> list[dict[str, Any]]:
+        def list_tools_for_runtime_server(
+            self, server_id: str, **kwargs: Any
+        ) -> list[dict[str, Any]]:
             _ = (server_id, kwargs)
             return [
                 {
@@ -663,7 +728,10 @@ def test_mcp_risk_floor_ssrf_metadata_and_fail_closed_mcp_server(monkeypatch: py
             with StarletteTestClient(mcp_app) as c:
                 r = c.post(
                     "/mcp",
-                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json, text/event-stream",
+                    },
                     json={"jsonrpc": "2.0", "id": "1", "method": "tools/list", "params": {}},
                 )
                 assert r.status_code == 503
@@ -690,7 +758,9 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
     assert "tps546d24a" in extract_cache_entity_signature("TPS546D24A 过流锁存如何排查")
     assert "ucd90120a" in extract_cache_entity_signature("UCD90120A 上电超时")
     assert "tmp117" in extract_cache_entity_signature("TMP117 温度传感器")
-    assert extract_cache_entity_signature("TPS546D24A STATUS_WORD") != extract_cache_entity_signature("INA226 STATUS_WORD")
+    assert extract_cache_entity_signature(
+        "TPS546D24A STATUS_WORD"
+    ) != extract_cache_entity_signature("INA226 STATUS_WORD")
     ents = extract_hardware_entities("Check each rail and dash path at 79h and 0x182")
     assert "each" not in [e.lower() for e in ents]
     assert "79h" in ents and "0x79" in ents
@@ -799,7 +869,7 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
                 input_schema={"type": "object", "properties": {}},
                 risk_level="read",
             ),
-            lambda _a, _c: (read_executed.append(True) or {"val": 42}),
+            lambda _a, _c: read_executed.append(True) or {"val": 42},
         )
         hub.register(
             ToolDescriptor(
@@ -807,7 +877,11 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
                 plugin="demo-plug",
                 short_name="write_op",
                 description="Write op",
-                input_schema={"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]},
+                input_schema={
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                    "required": ["target"],
+                },
                 risk_level="write",
             ),
             lambda a, _c: {"written": a["target"]},
@@ -817,13 +891,24 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
             def generate_agent_turn_stream(self, messages, **kwargs):
                 yield {
                     "type": "tool_call",
-                    "call": ToolCallChunk(call_id="c_read", name="demo-plug__read_op", arguments={}),
+                    "call": ToolCallChunk(
+                        call_id="c_read", name="demo-plug__read_op", arguments={}
+                    ),
                 }
                 yield {
                     "type": "tool_call",
-                    "call": ToolCallChunk(call_id="c_write", name="demo-plug__write_op", arguments={"target": "dev0"}),
+                    "call": ToolCallChunk(
+                        call_id="c_write", name="demo-plug__write_op", arguments={"target": "dev0"}
+                    ),
                 }
-                yield {"type": "usage", "provider": "local", "model": "mock", "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0}
+                yield {
+                    "type": "usage",
+                    "provider": "local",
+                    "model": "mock",
+                    "input_tokens": 10,
+                    "output_tokens": 5,
+                    "cached_tokens": 0,
+                }
 
         loop = UniversalAgentLoop(
             registry=reg,
@@ -863,7 +948,10 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
             security_clearance=2,
         )
         # 临时开放 demo-plug
-        loop._filter_permitted_plugins = lambda _p, _req: (["demo-plug"], {"demo-plug": "read-write-guarded"})  # type: ignore[method-assign]
+        loop._filter_permitted_plugins = lambda _p, _req: (
+            ["demo-plug"],
+            {"demo-plug": "read-write-guarded"},
+        )  # type: ignore[method-assign]
         evs = list(loop.stream_chat(session_id="sess_par_1", message="do both", principal=p_req))
         assert read_executed == [True], "Read tool before write interrupt must not be dropped!"
         done_ev = [e for e in evs if e.get("event") == "done"][-1]
@@ -871,22 +959,34 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
 
         # 错误 session_id 必须被拒绝
         with pytest.raises(KeyError):
-            loop.resume_tool_checkpoint(ckpt_id, principal=p_admin, approved=True, expected_session_id="wrong_sess")
+            loop.resume_tool_checkpoint(
+                ckpt_id, principal=p_admin, approved=True, expected_session_id="wrong_sess"
+            )
 
         # 若原发起人被停用，管理员审批时必须 Fail-Closed 抛出 PermissionError（严禁以管理员身份代执行）
         store.update_user(user_id="u_req", tenant_id="t_loop", is_active=False)
         with pytest.raises(PermissionError):
-            loop.resume_tool_checkpoint(ckpt_id, principal=p_admin, approved=True, expected_session_id="sess_par_1")
+            loop.resume_tool_checkpoint(
+                ckpt_id, principal=p_admin, approved=True, expected_session_id="sess_par_1"
+            )
 
         # 7) LangGraph resume_approval 并发双击抢占：仅有 1 次执行成功
-        agent = BoardDiagnosisAgent(scenarios=build_builtin_scenarios(), rag_engine=None, trace_store=store)
+        agent = BoardDiagnosisAgent(
+            scenarios=build_builtin_scenarios(), rag_engine=None, trace_store=store
+        )
         store.upsert_approval_ticket(
             thread_id="th_race_1",
             scenario_id="spi_bus_lockout",
             action_name="sim_unlock_spi_lock",
             target_device="PLL_LMK04828",
             status="PENDING",
-            payload={"thread_id": "th_race_1", "tenant_id": "default", "scenario_id": "spi_bus_lockout", "action_name": "sim_unlock_spi_lock", "target_device": "PLL_LMK04828"},
+            payload={
+                "thread_id": "th_race_1",
+                "tenant_id": "default",
+                "scenario_id": "spi_bus_lockout",
+                "action_name": "sim_unlock_spi_lock",
+                "target_device": "PLL_LMK04828",
+            },
             tenant_id="default",
         )
         wins: list[bool] = []
@@ -894,7 +994,9 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
 
         def _claim_race() -> None:
             barrier.wait()
-            ok = store.claim_approval_ticket("th_race_1", new_status="EXECUTING", approver="oncall_lead", tenant_id="default")
+            ok = store.claim_approval_ticket(
+                "th_race_1", new_status="EXECUTING", approver="oncall_lead", tenant_id="default"
+            )
             if ok:
                 wins.append(True)
 
@@ -924,8 +1026,12 @@ def test_ui_v43_enterprise_contracts() -> None:
 
     # 严格 CSP：HTML 内严禁残留内联 <script> 代码块或 onclick/onchange/onsubmit 内联事件处理器
     assert "<script>" not in idx_html and "<script>" not in adm_html
-    assert "onclick=" not in idx_html and "onchange=" not in idx_html and "onsubmit=" not in idx_html
-    assert "onclick=" not in adm_html and "onchange=" not in adm_html and "onsubmit=" not in adm_html
+    assert (
+        "onclick=" not in idx_html and "onchange=" not in idx_html and "onsubmit=" not in idx_html
+    )
+    assert (
+        "onclick=" not in adm_html and "onchange=" not in adm_html and "onsubmit=" not in adm_html
+    )
     assert 'src="/static/index.js"' in idx_html and 'src="/static/admin.js"' in adm_html
 
     # index.html + index.js 关键修复契约
@@ -1002,9 +1108,14 @@ def test_pg_rls_live_force_row_level_security() -> None:
                 """,
                 (list(expected_rls_tables),),
             ).fetchall()
-            rls_map = {r["relname"]: (bool(r["relrowsecurity"]), bool(r["relforcerowsecurity"])) for r in rows}
+            rls_map = {
+                r["relname"]: (bool(r["relrowsecurity"]), bool(r["relforcerowsecurity"]))
+                for r in rows
+            }
             for tbl in expected_rls_tables:
-                assert rls_map.get(tbl) == (True, True), f"Expected FORCE RLS on {tbl}, got {rls_map.get(tbl)}"
+                assert rls_map.get(tbl) == (True, True), (
+                    f"Expected FORCE RLS on {tbl}, got {rls_map.get(tbl)}"
+                )
 
         # 创建双租户及用户
         store.ensure_tenant_exists(tenant_id=t1, name="Tenant 1")
@@ -1028,14 +1139,35 @@ def test_pg_rls_live_force_row_level_security() -> None:
             tenant_id=t1,
             owner_user_id="u_t1",
         )
-        assert store.get_chat_session(sess_id, tenant_id=t2, owner_user_id="u_t2", role="platform_admin") is None
-        assert store.list_chat_messages(sess_id, tenant_id=t2, owner_user_id="u_t2", role="platform_admin") == []
-        assert len(store.list_chat_messages(sess_id, tenant_id=t1, owner_user_id="u_t1", role="engineer")) == 1
+        assert (
+            store.get_chat_session(
+                sess_id, tenant_id=t2, owner_user_id="u_t2", role="platform_admin"
+            )
+            is None
+        )
+        assert (
+            store.list_chat_messages(
+                sess_id, tenant_id=t2, owner_user_id="u_t2", role="platform_admin"
+            )
+            == []
+        )
+        assert (
+            len(
+                store.list_chat_messages(
+                    sess_id, tenant_id=t1, owner_user_id="u_t1", role="engineer"
+                )
+            )
+            == 1
+        )
 
         # 2) user_memories 跨租户/跨用户隔离
-        store.save_user_memory(tenant_id=t1, owner_user_id="u_t1", content=f"Remember T1 pinout {run_id}")
+        store.save_user_memory(
+            tenant_id=t1, owner_user_id="u_t1", content=f"Remember T1 pinout {run_id}"
+        )
         assert store.search_user_memories(tenant_id=t2, owner_user_id="u_t2", query=run_id) == []
-        assert len(store.search_user_memories(tenant_id=t1, owner_user_id="u_t1", query=run_id)) == 1
+        assert (
+            len(store.search_user_memories(tenant_id=t1, owner_user_id="u_t1", query=run_id)) == 1
+        )
 
         # 3) tool_approval_checkpoints：同租户 oncall_admin 可见且可认领；跨租户不可见
         store.create_tool_checkpoint(
@@ -1053,9 +1185,28 @@ def test_pg_rls_live_force_row_level_security() -> None:
             pending_call_id="c1",
             acl={},
         )
-        assert store.get_tool_checkpoint(ckpt_id, tenant_id=t2, owner_user_id="u_t2", role="oncall_admin") is None
-        assert store.get_tool_checkpoint(ckpt_id, tenant_id=t1, owner_user_id="u_oncall_t1", role="oncall_admin") is not None
-        assert store.claim_tool_checkpoint(ckpt_id, new_status="executing", reviewer="u_oncall_t1", tenant_id=t1, role="oncall_admin") is True
+        assert (
+            store.get_tool_checkpoint(
+                ckpt_id, tenant_id=t2, owner_user_id="u_t2", role="oncall_admin"
+            )
+            is None
+        )
+        assert (
+            store.get_tool_checkpoint(
+                ckpt_id, tenant_id=t1, owner_user_id="u_oncall_t1", role="oncall_admin"
+            )
+            is not None
+        )
+        assert (
+            store.claim_tool_checkpoint(
+                ckpt_id,
+                new_status="executing",
+                reviewer="u_oncall_t1",
+                tenant_id=t1,
+                role="oncall_admin",
+            )
+            is True
+        )
 
         # 4) revoked_jtis 跨副本持久化吊销 + 额外表（request_traces/incident_records/users）跨租户 RLS 隔离
         store.save_trace(
@@ -1088,8 +1239,12 @@ def test_pg_rls_live_force_row_level_security() -> None:
 
         # 无 WHERE 裸 SELECT 在 tenant_scoped_connection 下仅返回当前租户数据
         with store.tenant_scoped_connection(t2, "u_t2", "platform_admin") as conn:
-            leaked_traces = conn.execute("SELECT COUNT(*) AS c FROM request_traces WHERE tenant_id = %s", (t1,)).fetchone()
-            leaked_incs = conn.execute("SELECT COUNT(*) AS c FROM incident_records WHERE tenant_id = %s", (t1,)).fetchone()
+            leaked_traces = conn.execute(
+                "SELECT COUNT(*) AS c FROM request_traces WHERE tenant_id = %s", (t1,)
+            ).fetchone()
+            leaked_incs = conn.execute(
+                "SELECT COUNT(*) AS c FROM incident_records WHERE tenant_id = %s", (t1,)
+            ).fetchone()
             assert int(leaked_traces["c"]) == 0
             assert int(leaked_incs["c"]) == 0
 

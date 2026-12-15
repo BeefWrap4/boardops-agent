@@ -110,7 +110,11 @@ def test_p0_1_oam_portal_ssrf_fail_closed_and_net_guard_hardening() -> None:
     assert verify_desc is not None
     res_untrusted = hub.invoke(
         verify_desc,
-        {"module_id": "RRU-02", "source_type": "artifact_portal", "portal_url": "https://evil.example.com/fw.bin"},
+        {
+            "module_id": "RRU-02",
+            "source_type": "artifact_portal",
+            "portal_url": "https://evil.example.com/fw.bin",
+        },
         {},
     )
     assert res_untrusted["ok"] is False
@@ -123,7 +127,9 @@ def test_p0_1_oam_portal_ssrf_fail_closed_and_net_guard_hardening() -> None:
     assert "端口" in reason_port
 
     # normalize_uri_password 仅编码 authority 密码段，不破坏 query 参数中的 @，并保留已有 %XX 转义
-    dsn = "postgresql://boardops:p@ss#1%23%raw?x@db.internal:5432/boardops?application_name=ops@prod"
+    dsn = (
+        "postgresql://boardops:p@ss#1%23%raw?x@db.internal:5432/boardops?application_name=ops@prod"
+    )
     norm = normalize_uri_password(dsn)
     assert norm.endswith("@db.internal:5432/boardops?application_name=ops@prod")
     assert "p%40ss%231%23%25raw%3Fx" in norm
@@ -225,7 +231,9 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                 ]
                 return _FakeCursor(rows=[{"tablename": t} for t in all_tables])
             if "from pg_roles" in low:
-                return _FakeCursor(one={"rolsuper": self.is_superuser, "rolbypassrls": self.is_superuser})
+                return _FakeCursor(
+                    one={"rolsuper": self.is_superuser, "rolbypassrls": self.is_superuser}
+                )
             if "set local role boardops_app" in low:
                 if not self.role_switch_ok:
                     raise RuntimeError("permission denied to set role boardops_app")
@@ -490,10 +498,14 @@ def test_p1_5_p1_8_p2_12_oidc_padding_bootstrap_mcp_acl_and_rbac(
 
         # P1-5: OIDC id_token 附加 "==" 填充重放必须拦截（规范化 key 基于 iss+jti 或 header.payload）
         now_i = int(time.time())
-        hdr_b64 = base64.urlsafe_b64encode(json.dumps({"alg": "RS256"}).encode()).rstrip(b"=").decode()
+        hdr_b64 = (
+            base64.urlsafe_b64encode(json.dumps({"alg": "RS256"}).encode()).rstrip(b"=").decode()
+        )
         pay_b64 = (
             base64.urlsafe_b64encode(
-                json.dumps({"iss": "https://idp.example.com", "sub": "alice", "exp": now_i + 300}).encode()
+                json.dumps(
+                    {"iss": "https://idp.example.com", "sub": "alice", "exp": now_i + 300}
+                ).encode()
             )
             .rstrip(b"=")
             .decode()
@@ -513,7 +525,9 @@ def test_p1_5_p1_8_p2_12_oidc_padding_bootstrap_mcp_acl_and_rbac(
             security_clearance=1,
             auth_method="oidc_jwt",
         )
-        monkeypatch.setattr(svc.oidc_provider, "authenticate", lambda creds, st, **kw: fake_principal)
+        monkeypatch.setattr(
+            svc.oidc_provider, "authenticate", lambda creds, st, **kw: fake_principal
+        )
 
         first = svc.oidc_exchange(raw_tok)
         assert first is not None
@@ -537,11 +551,23 @@ def test_p1_5_p1_8_p2_12_oidc_padding_bootstrap_mcp_acl_and_rbac(
 
         # P2-12 (MCP ACL Token): 无签名伪造 admin/L2 被强制降级到 default/guest/L0；合法签名完整保留
         secret = "r3-mcp-acl-signing-secret-32-bytes!!"
-        monkeypatch.setattr(mcp_server, "get_settings", lambda: Settings(mcp_approval_secret=secret, allow_dev_defaults=True))
+        monkeypatch.setattr(
+            mcp_server,
+            "get_settings",
+            lambda: Settings(mcp_approval_secret=secret, allow_dev_defaults=True),
+        )
         captured_acl: list[ACLContext] = []
 
         class _FakeRAG:
-            def retrieve(self, query: str, *, top_k: int = 4, use_reranker: bool = False, acl_context: ACLContext, **kw):
+            def retrieve(
+                self,
+                query: str,
+                *,
+                top_k: int = 4,
+                use_reranker: bool = False,
+                acl_context: ACLContext,
+                **kw,
+            ):
                 captured_acl.append(acl_context)
                 return []
 
@@ -560,13 +586,29 @@ def test_p1_5_p1_8_p2_12_oidc_padding_bootstrap_mcp_acl_and_rbac(
         assert captured_acl[-1].security_clearance == 0
 
         # 携带合法签名 ACL Token -> 准确恢复授权租户/部门/密级
-        signed_acl = mint_acl_token(secret, tenant_id="tenant_alpha", user_dept="rf_hw", security_clearance=2)
-        assert verify_acl_token(
-            secret, signed_acl, tenant_id="tenant_alpha", user_dept="rf_hw", security_clearance=2
-        ) is True
-        assert verify_acl_token(
-            secret, signed_acl, tenant_id="tenant_alpha", user_dept="admin", security_clearance=2
-        ) is False
+        signed_acl = mint_acl_token(
+            secret, tenant_id="tenant_alpha", user_dept="rf_hw", security_clearance=2
+        )
+        assert (
+            verify_acl_token(
+                secret,
+                signed_acl,
+                tenant_id="tenant_alpha",
+                user_dept="rf_hw",
+                security_clearance=2,
+            )
+            is True
+        )
+        assert (
+            verify_acl_token(
+                secret,
+                signed_acl,
+                tenant_id="tenant_alpha",
+                user_dept="admin",
+                security_clearance=2,
+            )
+            is False
+        )
         mcp_server.search_hardware_datasheet(
             "LMK04828",
             tenant_id="tenant_alpha",
@@ -600,7 +642,9 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
             owner_user_id="u_eng",
         )
         assert store.get_chat_session("sess_taint")["tainted"] is False  # type: ignore[index]
-        store.set_chat_session_tainted("sess_taint", tainted=True, tenant_id="default", owner_user_id="u_eng")
+        store.set_chat_session_tainted(
+            "sess_taint", tainted=True, tenant_id="default", owner_user_id="u_eng"
+        )
         assert store.get_chat_session("sess_taint")["tainted"] is True  # type: ignore[index]
 
         # P1-10 + P1-11: 外源工具返回伪造 citations/registers 不得注入 UI 块；客户端断流仍须在 finally 计费
@@ -811,7 +855,9 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
     assert res_dt["ok"] is True and res_dt["result"] == "2026"
     assert set(res_dt.keys()) <= {"ok", "backend", "stdout", "result", "error"}
 
-    res_nt = ast_sb.run_python("import collections\nresult = collections.namedtuple('X', 'a')", timeout_sec=3.0)
+    res_nt = ast_sb.run_python(
+        "import collections\nresult = collections.namedtuple('X', 'a')", timeout_sec=3.0
+    )
     assert res_nt["ok"] is False
 
     # DockerSandboxExecutor 非 dict JSON 输出拒绝 + 额外字段剔除 + allow_fallback=False fail-closed
@@ -975,7 +1021,11 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
 
         res_term = asyncio.run(
             process_ingest_event(
-                {"job_id": j_dlq["job_id"], "file_path": str(tmp_path / "nonexistent.pdf"), "filename": "bad.pdf"},
+                {
+                    "job_id": j_dlq["job_id"],
+                    "file_path": str(tmp_path / "nonexistent.pdf"),
+                    "filename": "bad.pdf",
+                },
                 store=iw_store,
                 rag_engine=None,  # type: ignore[arg-type]
                 publish_dlq=_fake_dlq,
@@ -996,7 +1046,11 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
         iw_store.update_ingest_job(j_prog["job_id"], status="PROCESSING")
         res_prog = asyncio.run(
             process_ingest_event(
-                {"job_id": j_prog["job_id"], "file_path": str(tmp_path / "nonexistent.pdf"), "filename": "busy.pdf"},
+                {
+                    "job_id": j_prog["job_id"],
+                    "file_path": str(tmp_path / "nonexistent.pdf"),
+                    "filename": "busy.pdf",
+                },
                 store=iw_store,
                 rag_engine=None,  # type: ignore[arg-type]
                 publish_dlq=_fake_dlq,
@@ -1008,7 +1062,7 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
 
     # P1-15: YAML Billion Laughs 别名炸弹拦截
     bomb_yaml = "a: &a ['x','x','x','x','x','x','x','x','x','x']\n" + "\n".join(
-        f"b{i}: &b{i} [*{'a' if i == 0 else f'b{i-1}'}, *{'a' if i == 0 else f'b{i-1}'}]"
+        f"b{i}: &b{i} [*{'a' if i == 0 else f'b{i - 1}'}, *{'a' if i == 0 else f'b{i - 1}'}]"
         for i in range(18)
     )
     with pytest.raises(ValueError, match="YAML"):
@@ -1041,7 +1095,10 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
     dist_df = (PROJECT_ROOT / "Dockerfile.distributed").read_text(encoding="utf-8")
 
     app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
-    assert "[hidden]{display:none!important}" in app_css or "[hidden] { display: none !important; }" in app_css
+    assert (
+        "[hidden]{display:none!important}" in app_css
+        or "[hidden] { display: none !important; }" in app_css
+    )
     assert "<style" not in idx_html and "<style" not in adm_html
     assert "cdn.tailwindcss.com" not in idx_html and "cdn.tailwindcss.com" not in adm_html
     assert "cdn.jsdelivr.net" not in adm_html
@@ -1126,7 +1183,11 @@ def test_qdrant_v3_sparse_fallback_when_embedder_offline(tmp_path: Path) -> None
     assert res["index_mode"] == "hw_sparse_only"
     assert res["chunk_count"] >= 1
     assert res["kb_version"] == 2
-    assert upserted_points and "hw_sparse" in upserted_points[0].vector and "dense" not in upserted_points[0].vector
+    assert (
+        upserted_points
+        and "hw_sparse" in upserted_points[0].vector
+        and "dense" not in upserted_points[0].vector
+    )
 
 
 def test_session_rename_and_jailed_workspace_files_api(
@@ -1172,7 +1233,9 @@ def test_session_rename_and_jailed_workspace_files_api(
         paths = [f["path"] for f in r_list.json()["files"]]
         assert "report.md" in paths and "中文报告.txt" in paths
 
-        r_read = client.get("/workspace/files/report.md", params={"session_id": sid}, headers=hdr_admin)
+        r_read = client.get(
+            "/workspace/files/report.md", params={"session_id": sid}, headers=hdr_admin
+        )
         assert r_read.status_code == 200
         assert r_read.headers.get("x-content-type-options") == "nosniff"
         assert "text/plain" in r_read.headers.get("content-type", "")
@@ -1227,5 +1290,3 @@ def test_benchmark_workbench_ui_v43_contracts() -> None:
     assert "!e.isComposing" in idx_js
     assert "/rag/v2/documents/upload" in idx_js
     assert "'Last-Event-ID': cursor" in idx_js
-
-

@@ -35,7 +35,9 @@ def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisRepo
     _api._require_scope(principal, "rag")
     _api._enforce_demo_rate_limit(request)
     if req.require_approval and principal.role in ("guest", "viewer"):
-        raise HTTPException(status_code=403, detail=f"角色 '{principal.role}' 无权创建写操作审批工单。")
+        raise HTTPException(
+            status_code=403, detail=f"角色 '{principal.role}' 无权创建写操作审批工单。"
+        )
     eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
     if req.scenario_id not in _api.SCENARIOS:
         raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
@@ -44,7 +46,10 @@ def agent_diagnose(req: AgentDiagnoseRequest, request: Request) -> DiagnosisRepo
     if req.thread_id:
         existing_ticket = _api.get_trace_store().get_approval_ticket(req.thread_id)
         if existing_ticket is not None:
-            raise HTTPException(status_code=409, detail="该 thread_id 已存在或不可复用，请使用新的 thread_id 或留空由服务端自动生成。")
+            raise HTTPException(
+                status_code=409,
+                detail="该 thread_id 已存在或不可复用，请使用新的 thread_id 或留空由服务端自动生成。",
+            )
     acl = principal.to_acl_context()
     target_sid = req.session_id or f"diag_{principal.user_id}_{req.scenario_id}"
     with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, 512):
@@ -79,7 +84,9 @@ def agent_diagnose_resume(
 ) -> DiagnosisReport:
     """从 PostgreSQL Checkpoint 恢复高危写修复流程（强制校验审批人角色、tools:write Scope 与租户归属）。"""
     principal = _api._resolve_principal(request)
-    if principal.role not in ("oncall_admin", "platform_admin") or not has_scope(principal, "tools:write"):
+    if principal.role not in ("oncall_admin", "platform_admin") or not has_scope(
+        principal, "tools:write"
+    ):
         raise HTTPException(
             status_code=403,
             detail=f"角色 '{principal.role}' 或当前令牌缺少 tools:write 作用域，无权审批高危硬件写操作。",
@@ -95,7 +102,9 @@ def agent_diagnose_resume(
             idempotency_key=req.idempotency_key,
             reason=req.reason,
         )
-        _api._persist_diagnosis_trace_and_memory(report, f"diag_{principal.user_id}_{thread_id}", principal=principal)
+        _api._persist_diagnosis_trace_and_memory(
+            report, f"diag_{principal.user_id}_{thread_id}", principal=principal
+        )
         return report
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -127,7 +136,9 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
     _api._require_scope(principal, "rag")
     _api._enforce_demo_rate_limit(request)
     if req.require_approval and principal.role in ("guest", "viewer"):
-        raise HTTPException(status_code=403, detail=f"角色 '{principal.role}' 无权创建写操作审批工单。")
+        raise HTTPException(
+            status_code=403, detail=f"角色 '{principal.role}' 无权创建写操作审批工单。"
+        )
     last_event_id = request.headers.get("last-event-id", "").strip()
     redis_layer = _api.get_redis_layer()
     target_sid = req.session_id or f"diag_{principal.user_id}_{req.scenario_id}"
@@ -144,7 +155,9 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
         run_id = req.run_id
         eff_provider, eff_model = _api._resolve_effective_provider_model(req.provider, req.model)
     else:
-        eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
+        eff_provider, eff_model = _api._enforce_llm_budget(
+            principal, req.model, provider=req.provider
+        )
         if req.scenario_id not in _api.SCENARIOS:
             raise HTTPException(status_code=404, detail=f"Scenario '{req.scenario_id}' not found.")
         if req.session_id:
@@ -152,9 +165,14 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
         if req.thread_id:
             existing_ticket = _api.get_trace_store().get_approval_ticket(req.thread_id)
             if existing_ticket is not None:
-                raise HTTPException(status_code=409, detail="该 thread_id 已存在或不可复用，请使用新的 thread_id 或留空由服务端自动生成。")
+                raise HTTPException(
+                    status_code=409,
+                    detail="该 thread_id 已存在或不可复用，请使用新的 thread_id 或留空由服务端自动生成。",
+                )
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        redis_layer.register_sse_owner(run_id, tenant_id=principal.tenant_id, user_id=principal.user_id)
+        redis_layer.register_sse_owner(
+            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id
+        )
     acl = principal.to_acl_context()
 
     slot_lock = threading.Lock()
@@ -189,9 +207,13 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
                 return
 
             try:
-                reserve_day, reserved_toks = _api.get_quota_manager().check_and_reserve_inflight(principal, 512)
+                reserve_day, reserved_toks = _api.get_quota_manager().check_and_reserve_inflight(
+                    principal, 512
+                )
             except QuotaExceededError as qerr:
-                yield _api._format_sse("error", {"event": "error", "code": 429, "message": str(qerr)})
+                yield _api._format_sse(
+                    "error", {"event": "error", "code": 429, "message": str(qerr)}
+                )
                 return
 
             started_agent = True
@@ -220,15 +242,22 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
                         output_tokens=max(120, len(report.diagnosis.root_cause_summary) // 2),
                     )
                     done_billed = True
-                    tid = _api._persist_diagnosis_trace_and_memory(report, target_sid, principal=principal)
+                    tid = _api._persist_diagnosis_trace_and_memory(
+                        report, target_sid, principal=principal
+                    )
                     item["trace_id"] = tid
                 ev_id = redis_layer.publish_sse_event(run_id, ev, item)
                 yield _api._format_sse(ev, item, event_id=ev_id)
         except HTTPException as exc:
-            yield _api._format_sse("error", {"event": "error", "code": exc.status_code, "message": exc.detail})
+            yield _api._format_sse(
+                "error", {"event": "error", "code": exc.status_code, "message": exc.detail}
+            )
         except Exception:
             logger.exception("Diagnosis SSE stream failed (run_id=%s)", run_id)
-            yield _api._format_sse("error", {"event": "error", "code": 500, "message": "流式诊断执行异常，请稍后重试。"})
+            yield _api._format_sse(
+                "error",
+                {"event": "error", "code": 500, "message": "流式诊断执行异常，请稍后重试。"},
+            )
         finally:
             if reserve_day is not None and reserved_toks > 0:
                 _api.get_quota_manager().release_inflight(principal, reserved_toks, day=reserve_day)
@@ -280,7 +309,10 @@ def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any
     safe_q = guard.redacted_text
     _api._validate_session_ownership(req.session_id, principal, allow_admin=False)
     acl = principal.to_acl_context()
-    with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, max(256, len(safe_q) // 3 + 128)):
+    with (
+        _api._acquire_llm_slot(),
+        _api._reserve_llm_inflight(principal, max(256, len(safe_q) // 3 + 128)),
+    ):
         try:
             res = _api.get_diagnosis_agent().followup(
                 req.session_id,

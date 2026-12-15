@@ -65,13 +65,21 @@ class PgChatRepoMixin:
                     ),
                 )
                 if not cur.rowcount:
-                    raise PermissionError(f"Chat session '{session_id}' belongs to another user or tenant.")
+                    raise PermissionError(
+                        f"Chat session '{session_id}' belongs to another user or tenant."
+                    )
         except (pg_errors.InsufficientPrivilege, pg_errors.UniqueViolation) as exc:
-            raise PermissionError(f"Chat session '{session_id}' conflict or access denied.") from exc
-        return (
-            self.get_chat_session(session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role)
-            or {"session_id": session_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id, "title": title}
-        )
+            raise PermissionError(
+                f"Chat session '{session_id}' conflict or access denied."
+            ) from exc
+        return self.get_chat_session(
+            session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role
+        ) or {
+            "session_id": session_id,
+            "tenant_id": tenant_id,
+            "owner_user_id": owner_user_id,
+            "title": title,
+        }
 
     @staticmethod
     def _decode_session_row(r: dict[str, Any]) -> dict[str, Any]:
@@ -352,10 +360,22 @@ class PgChatRepoMixin:
         eff_tid = tenant_id or existing["tenant_id"]
         eff_uid = owner_user_id or existing["owner_user_id"]
         with self.tenant_scoped_connection(eff_tid, eff_uid, role or "viewer") as conn:
-            cur = conn.execute("DELETE FROM chat_sessions WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
-            conn.execute("DELETE FROM chat_messages WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
-            conn.execute("DELETE FROM conversation_turns WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
-            conn.execute("DELETE FROM session_events WHERE session_id = %s AND tenant_id = %s", (session_id, eff_tid))
+            cur = conn.execute(
+                "DELETE FROM chat_sessions WHERE session_id = %s AND tenant_id = %s",
+                (session_id, eff_tid),
+            )
+            conn.execute(
+                "DELETE FROM chat_messages WHERE session_id = %s AND tenant_id = %s",
+                (session_id, eff_tid),
+            )
+            conn.execute(
+                "DELETE FROM conversation_turns WHERE session_id = %s AND tenant_id = %s",
+                (session_id, eff_tid),
+            )
+            conn.execute(
+                "DELETE FROM session_events WHERE session_id = %s AND tenant_id = %s",
+                (session_id, eff_tid),
+            )
             return bool(cur.rowcount and cur.rowcount > 0)
 
     def append_chat_message(
@@ -621,7 +641,14 @@ class PgChatRepoMixin:
                     INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
                     VALUES (%s, %s, %s, %s, %s, %s)
                     """,
-                    (new_sid, tenant_id, eff_owner, a_row["role"], str(a_row["content"])[:2000], a_row["created_at"] or now),
+                    (
+                        new_sid,
+                        tenant_id,
+                        eff_owner,
+                        a_row["role"],
+                        str(a_row["content"])[:2000],
+                        a_row["created_at"] or now,
+                    ),
                 )
             for m in src_msgs:
                 conn.execute(
@@ -646,7 +673,14 @@ class PgChatRepoMixin:
                         INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
                         VALUES (%s, %s, %s, %s, %s, %s)
                         """,
-                        (new_sid, tenant_id, eff_owner, m["role"], str(m["content"])[:2000], m.get("created_at") or now),
+                        (
+                            new_sid,
+                            tenant_id,
+                            eff_owner,
+                            m["role"],
+                            str(m["content"])[:2000],
+                            m.get("created_at") or now,
+                        ),
                     )
             for ev in src_events:
                 conn.execute(
@@ -684,7 +718,9 @@ class PgChatRepoMixin:
                     now,
                 ),
             )
-        forked = self.get_chat_session(new_sid, tenant_id=tenant_id, owner_user_id=eff_owner, role=role) or {
+        forked = self.get_chat_session(
+            new_sid, tenant_id=tenant_id, owner_user_id=eff_owner, role=role
+        ) or {
             "session_id": new_sid,
             "title": title,
         }
@@ -731,7 +767,9 @@ class PgChatRepoMixin:
         if isinstance(raw_cfgs, str):
             raw_cfgs = json.loads(raw_cfgs)
         return {
-            "default_enabled_plugins": [str(x) for x in raw_enabled] if isinstance(raw_enabled, list) else None,
+            "default_enabled_plugins": [str(x) for x in raw_enabled]
+            if isinstance(raw_enabled, list)
+            else None,
             "disabled_tools": normalize_disabled_tools(raw_disabled),
             "plugin_configs": normalize_plugin_configs(raw_cfgs),
             "revision": int(row["revision"] or 1),
@@ -787,12 +825,24 @@ class PgChatRepoMixin:
             cur_cfgs = normalize_plugin_configs(cur_cfgs_raw)
 
             next_enabled = (
-                ([str(x) for x in default_enabled_plugins] if isinstance(default_enabled_plugins, list) else None)
+                (
+                    [str(x) for x in default_enabled_plugins]
+                    if isinstance(default_enabled_plugins, list)
+                    else None
+                )
                 if update_default_enabled
                 else cur_enabled
             )
-            next_disabled = normalize_disabled_tools(disabled_tools) if disabled_tools is not None else normalize_disabled_tools(cur_disabled)
-            next_cfgs = normalize_plugin_configs(plugin_configs, base=cur_cfgs) if plugin_configs is not None else cur_cfgs
+            next_disabled = (
+                normalize_disabled_tools(disabled_tools)
+                if disabled_tools is not None
+                else normalize_disabled_tools(cur_disabled)
+            )
+            next_cfgs = (
+                normalize_plugin_configs(plugin_configs, base=cur_cfgs)
+                if plugin_configs is not None
+                else cur_cfgs
+            )
             next_rev = cur_rev + 1
 
             conn.execute(
@@ -811,7 +861,9 @@ class PgChatRepoMixin:
                 (
                     tenant_id,
                     owner_user_id,
-                    json.dumps(next_enabled, ensure_ascii=False) if next_enabled is not None else None,
+                    json.dumps(next_enabled, ensure_ascii=False)
+                    if next_enabled is not None
+                    else None,
                     json.dumps(next_disabled, ensure_ascii=False),
                     json.dumps(next_cfgs, ensure_ascii=False),
                     next_rev,

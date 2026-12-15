@@ -81,7 +81,9 @@ _MAX_ACTIVE_API_KEYS_PER_USER = 20
 class AuthService:
     """核心认证与静态 IAM 治理服务：统一管理 JWT 签发、API Key 核验与用户/角色管理。"""
 
-    def __init__(self, store: Any, settings: Settings | None = None, *, redis_layer: Any | None = None) -> None:
+    def __init__(
+        self, store: Any, settings: Settings | None = None, *, redis_layer: Any | None = None
+    ) -> None:
         self.store = store
         self.settings = settings or get_settings()
         self.redis = redis_layer
@@ -98,7 +100,9 @@ class AuthService:
             group_role_map=self.settings.oidc_group_role_map,
             default_tenant_id=self.settings.oidc_default_tenant_id,
             allowed_tenants=self.settings.oidc_allowed_tenants,
-            allow_insecure_discovery=bool(self.settings.oidc_allow_insecure_discovery or self.settings.allow_dev_defaults),
+            allow_insecure_discovery=bool(
+                self.settings.oidc_allow_insecure_discovery or self.settings.allow_dev_defaults
+            ),
         )
         self.ensure_seed_data()
 
@@ -109,7 +113,9 @@ class AuthService:
         if sys_tenant not in target_tenants:
             target_tenants.append(sys_tenant)
         for tid in target_tenants:
-            t_name = "Default Hardware Ops Org" if tid == "default" else f"System Admin Tenant ({tid})"
+            t_name = (
+                "Default Hardware Ops Org" if tid == "default" else f"System Admin Tenant ({tid})"
+            )
             if hasattr(self.store, "ensure_tenant_exists"):
                 self.store.ensure_tenant_exists(
                     tenant_id=tid,
@@ -145,8 +151,14 @@ class AuthService:
                 except Exception as exc:
                     if self.store.get_user_by_username(boot_user) is None:
                         raise
-                    logger.info("Bootstrap admin '%s' already created concurrently: %s", boot_user, exc)
-        if not (self.settings.demo_mode or self.settings.seed_default_users or self.settings.allow_dev_defaults):
+                    logger.info(
+                        "Bootstrap admin '%s' already created concurrently: %s", boot_user, exc
+                    )
+        if not (
+            self.settings.demo_mode
+            or self.settings.seed_default_users
+            or self.settings.allow_dev_defaults
+        ):
             return
         include_admin = bool(self.settings.seed_default_users or self.settings.allow_dev_defaults)
         for u in DEFAULT_SEED_USERS:
@@ -168,7 +180,9 @@ class AuthService:
                 except Exception as exc:
                     if self.store.get_user_by_username(u["username"]) is None:
                         raise
-                    logger.info("Seed user '%s' already created concurrently: %s", u["username"], exc)
+                    logger.info(
+                        "Seed user '%s' already created concurrently: %s", u["username"], exc
+                    )
 
     def issue_jwt(self, principal: Principal) -> str:
         return encode_jwt(
@@ -204,7 +218,9 @@ class AuthService:
         )
         return principal, self.issue_jwt(principal)
 
-    def demo_switch(self, username: str = "guest_user", *, record_audit: bool = True) -> tuple[Principal, str] | None:
+    def demo_switch(
+        self, username: str = "guest_user", *, record_audit: bool = True
+    ) -> tuple[Principal, str] | None:
         if self.settings.auth_mode != "demo_impersonate":
             return None
         principal = self.demo_provider.authenticate({"username": username}, self.store)
@@ -258,7 +274,11 @@ class AuthService:
                 if exp > now:
                     return True
                 self._revoked_jtis.pop(jti, None)
-        if self.redis is not None and hasattr(self.redis, "is_jti_revoked") and self.redis.is_jti_revoked(jti):
+        if (
+            self.redis is not None
+            and hasattr(self.redis, "is_jti_revoked")
+            and self.redis.is_jti_revoked(jti)
+        ):
             return True
         if hasattr(self.store, "is_jti_revoked"):
             return bool(self.store.is_jti_revoked(jti))
@@ -313,11 +333,17 @@ class AuthService:
         jti_claim = str(claims.get("jti") or "").strip()
         if jti_claim:
             iss_key = str(claims.get("iss") or self.oidc_provider.issuer_url).strip()
-            replay_key = f"oidc_jti:{_hashlib.sha256(f'{iss_key}|{jti_claim}'.encode()).hexdigest()[:32]}"
+            replay_key = (
+                f"oidc_jti:{_hashlib.sha256(f'{iss_key}|{jti_claim}'.encode()).hexdigest()[:32]}"
+            )
         else:
             parts = clean_tok.split(".")
-            canonical_body = f"{parts[0].rstrip('=')}.{parts[1].rstrip('=')}" if len(parts) >= 2 else clean_tok
-            replay_key = f"oidc_idtok:{_hashlib.sha256(canonical_body.encode('utf-8')).hexdigest()[:32]}"
+            canonical_body = (
+                f"{parts[0].rstrip('=')}.{parts[1].rstrip('=')}" if len(parts) >= 2 else clean_tok
+            )
+            replay_key = (
+                f"oidc_idtok:{_hashlib.sha256(canonical_body.encode('utf-8')).hexdigest()[:32]}"
+            )
 
         exp_ts = time.time() + 3600.0
         if claims.get("exp"):
@@ -328,12 +354,18 @@ class AuthService:
         if not self._consume_once_jti(replay_key, exp_ts=exp_ts):
             return None
 
-        principal = self.oidc_provider.authenticate({"id_token": clean_tok}, self.store, verified_claims=claims)
+        principal = self.oidc_provider.authenticate(
+            {"id_token": clean_tok}, self.store, verified_claims=claims
+        )
         if principal is None:
             return None
 
         self.store.touch_user_login(principal.user_id)
-        detail = {"username": principal.username, "role": principal.role, "issuer": self.oidc_provider.issuer_url}
+        detail = {
+            "username": principal.username,
+            "role": principal.role,
+            "issuer": self.oidc_provider.issuer_url,
+        }
         self.store.record_iam_audit(
             actor_user_id=principal.user_id,
             tenant_id=principal.tenant_id,
@@ -341,7 +373,9 @@ class AuthService:
             target_id=principal.user_id,
             detail=detail,
         )
-        get_audit_sink().emit("oidc_login", {"tenant_id": principal.tenant_id, "actor": principal.username, **detail})
+        get_audit_sink().emit(
+            "oidc_login", {"tenant_id": principal.tenant_id, "actor": principal.username, **detail}
+        )
         return principal, self.issue_jwt(principal)
 
     def authenticate_token(self, token: str) -> Principal | None:
@@ -388,7 +422,9 @@ class AuthService:
                 dept=user_row["dept"],
                 security_clearance=int(user_row["security_clearance"]),
                 auth_method="api_key",
-                scopes=list(raw_ak_scopes) if raw_ak_scopes is not None else ["chat", "rag", "tools:read"],
+                scopes=list(raw_ak_scopes)
+                if raw_ak_scopes is not None
+                else ["chat", "rag", "tools:read"],
                 quota_daily_tokens=user_row.get("quota_daily_tokens"),
             )
 
@@ -486,7 +522,9 @@ class AuthService:
                 active_admins = [
                     u
                     for u in self.store.list_users(tenant_id=actor.tenant_id)
-                    if u.get("role") == "platform_admin" and u.get("is_active") and u.get("user_id") != user_id
+                    if u.get("role") == "platform_admin"
+                    and u.get("is_active")
+                    and u.get("user_id") != user_id
                 ]
                 if not active_admins:
                     raise PermissionError("租户至少需保留一位启用状态的平台管理员。")
@@ -544,14 +582,20 @@ class AuthService:
         if hasattr(self.store, "list_api_keys"):
             active_keys = [
                 k
-                for k in self.store.list_api_keys(tenant_id=principal.tenant_id, user_id=principal.user_id)
+                for k in self.store.list_api_keys(
+                    tenant_id=principal.tenant_id, user_id=principal.user_id
+                )
                 if not k.get("revoked_at")
             ]
             if len(active_keys) >= _MAX_ACTIVE_API_KEYS_PER_USER:
-                raise ValueError(f"单个用户最多保留 {_MAX_ACTIVE_API_KEYS_PER_USER} 个活跃 API Key，请先吊销旧密钥。")
+                raise ValueError(
+                    f"单个用户最多保留 {_MAX_ACTIVE_API_KEYS_PER_USER} 个活跃 API Key，请先吊销旧密钥。"
+                )
         plaintext, prefix, key_hash = generate_api_key()
         key_id = f"ak_{uuid.uuid4().hex[:10]}"
-        requested = [str(s).strip() for s in (scopes or ["chat", "rag", "tools:read"]) if str(s).strip()]
+        requested = [
+            str(s).strip() for s in (scopes or ["chat", "rag", "tools:read"]) if str(s).strip()
+        ]
         if not requested:
             requested = ["chat", "rag", "tools:read"]
 
@@ -598,11 +642,18 @@ class AuthService:
         )
         get_audit_sink().emit(
             "api_key_created",
-            {"tenant_id": principal.tenant_id, "actor": principal.username, "key_id": key_id, "scopes": eff_scopes},
+            {
+                "tenant_id": principal.tenant_id,
+                "actor": principal.username,
+                "key_id": key_id,
+                "scopes": eff_scopes,
+            },
         )
         return {**rec, "plaintext_key": plaintext}
 
-    def revoke_api_key(self, actor: Principal, key_id: str, *, allow_tenant_wide: bool = False) -> bool:
+    def revoke_api_key(
+        self, actor: Principal, key_id: str, *, allow_tenant_wide: bool = False
+    ) -> bool:
         ok = self.store.revoke_api_key(
             key_id=key_id,
             tenant_id=actor.tenant_id,

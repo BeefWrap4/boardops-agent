@@ -73,7 +73,10 @@ _TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "service_name": {"type": "string", "description": "服务名，如 auth-gateway / billing-api / search-index"},
+                "service_name": {
+                    "type": "string",
+                    "description": "服务名，如 auth-gateway / billing-api / search-index",
+                },
             },
         },
     },
@@ -99,7 +102,9 @@ def _check_auth(authorization: str | None) -> None:
     if not expected:
         if os.getenv("EXT_MCP_ALLOW_UNAUTH", "").strip().lower() == "true":
             return
-        raise HTTPException(status_code=503, detail="EXT_MCP_AUTH_TOKEN is not configured (fail-closed)")
+        raise HTTPException(
+            status_code=503, detail="EXT_MCP_AUTH_TOKEN is not configured (fail-closed)"
+        )
     provided = (authorization or "").strip()
     if not hmac.compare_digest(provided, f"Bearer {expected}"):
         raise HTTPException(status_code=401, detail="Invalid or missing external MCP Bearer token")
@@ -111,14 +116,24 @@ def health() -> dict[str, Any]:
 
 
 @app.post("/mcp")
-async def mcp_jsonrpc(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+async def mcp_jsonrpc(
+    request: Request, authorization: str | None = Header(default=None)
+) -> dict[str, Any]:
     _check_auth(authorization)
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
-        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: invalid JSON"}}
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32700, "message": "Parse error: invalid JSON"},
+        }
     if not isinstance(body, dict):
-        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request"},
+        }
     rpc_id = body.get("id")
     method = str(body.get("method") or "")
     params = body.get("params") or {}
@@ -138,16 +153,30 @@ async def mcp_jsonrpc(request: Request, authorization: str | None = Header(defau
                 t
                 for t in snapshot
                 if (not st or t["status"] == st)
-                and (not q or q in t["title"].lower() or q in t["owner"].lower() or q in t["ticket_id"].lower())
+                and (
+                    not q
+                    or q in t["title"].lower()
+                    or q in t["owner"].lower()
+                    or q in t["ticket_id"].lower()
+                )
             ]
             out = {"count": len(hits), "tickets": hits}
         elif name == "service_status":
             svc = str(args.get("service_name") or "").strip().lower()
-            out = {"service": svc, **_SERVICES[svc]} if svc in _SERVICES else {"services": _SERVICES}
+            out = (
+                {"service": svc, **_SERVICES[svc]} if svc in _SERVICES else {"services": _SERVICES}
+            )
         elif name == "ticket_create":
             title = str(args.get("title") or "").strip()
             if not title:
-                return {"jsonrpc": "2.0", "id": rpc_id, "result": {"isError": True, "content": [{"type": "text", "text": "title is required"}]}}
+                return {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "isError": True,
+                        "content": [{"type": "text", "text": "title is required"}],
+                    },
+                }
             rec = {
                 "ticket_id": f"OPS-{uuid.uuid4().hex[:4].upper()}",
                 "title": title,
@@ -162,7 +191,11 @@ async def mcp_jsonrpc(request: Request, authorization: str | None = Header(defau
                     del _TICKETS[: len(_TICKETS) - _MAX_TICKETS]
             out = {"created": True, "ticket": rec}
         else:
-            return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "error": {"code": -32601, "message": f"Unknown tool: {name}"},
+            }
 
         return {
             "jsonrpc": "2.0",
@@ -173,4 +206,8 @@ async def mcp_jsonrpc(request: Request, authorization: str | None = Header(defau
             },
         }
 
-    return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+    return {
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }

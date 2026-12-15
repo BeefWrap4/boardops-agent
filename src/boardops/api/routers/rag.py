@@ -57,7 +57,10 @@ def rag_query(req: RagQueryRequest, request: Request) -> RagAnswer:
     guard = run_input_guardrail(req.question, redact_for_cloud=is_cloud_provider(eff_provider))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
-    with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, max(256, len(guard.redacted_text) // 3 + 256)):
+    with (
+        _api._acquire_llm_slot(),
+        _api._reserve_llm_inflight(principal, max(256, len(guard.redacted_text) // 3 + 256)),
+    ):
         try:
             ans = _api.get_rag_engine().query(
                 guard.redacted_text,
@@ -97,9 +100,11 @@ def rag_v2_sync(request: Request, force_recreate: bool = False) -> dict[str, Any
     """V2.1/V3 多源异构知识库 SHA-256 增量同步（全局同步仅限主控租户系统运维）。"""
     _api._require_system_operator(request)
     try:
-        return _api.get_rag_v2_engine().sync_knowledge_directories(
-            force_rebuild=force_recreate
-        ).model_dump(mode="json")
+        return (
+            _api.get_rag_v2_engine()
+            .sync_knowledge_directories(force_rebuild=force_recreate)
+            .model_dump(mode="json")
+        )
     except Exception as exc:
         logger.exception("RAG V2 sync failed")
         raise HTTPException(status_code=500, detail="RAG V2 增量同步失败。") from exc
@@ -220,7 +225,9 @@ async def upload_rag_document_outbox(
 def list_rag_ingest_jobs(request: Request, limit: int = 50) -> list[dict[str, Any]]:
     """只读查询异步文档入库 Outbox / DLQ 任务列表（仅管理员，按租户隔离且隐藏内部磁盘路径）。"""
     principal = _api._require_admin(request)
-    jobs = _api.get_trace_store().list_ingest_jobs(limit=min(max(1, limit), 200), tenant_id=principal.tenant_id)
+    jobs = _api.get_trace_store().list_ingest_jobs(
+        limit=min(max(1, limit), 200), tenant_id=principal.tenant_id
+    )
     for item in jobs:
         item.pop("file_path", None)
     return jobs
@@ -250,7 +257,10 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
     safe_q = guard.redacted_text
     acl = principal.to_acl_context()
 
-    with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, max(256, len(safe_q) // 3 + 256)):
+    with (
+        _api._acquire_llm_slot(),
+        _api._reserve_llm_inflight(principal, max(256, len(safe_q) // 3 + 256)),
+    ):
         try:
             ans = _api.get_rag_v2_engine().query(
                 safe_q,
@@ -265,8 +275,16 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
                 acl_context=acl,
             )
             if not ans.cache_hit:
-                in_tok = max(64, ans.total_tokens // 2) if ans.total_tokens else max(64, len(safe_q) // 3)
-                out_tok = max(32, ans.total_tokens - in_tok) if ans.total_tokens else max(32, len(ans.answer) // 3)
+                in_tok = (
+                    max(64, ans.total_tokens // 2)
+                    if ans.total_tokens
+                    else max(64, len(safe_q) // 3)
+                )
+                out_tok = (
+                    max(32, ans.total_tokens - in_tok)
+                    if ans.total_tokens
+                    else max(32, len(ans.answer) // 3)
+                )
                 _api.get_quota_manager().record_usage(
                     principal,
                     model=ans.model,
@@ -289,7 +307,9 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
             return ans
         except Exception as exc:
             logger.exception("RAG V2 query failed")
-            raise HTTPException(status_code=500, detail="RAG V2 问答失败，请检查服务端日志。") from exc
+            raise HTTPException(
+                status_code=500, detail="RAG V2 问答失败，请检查服务端日志。"
+            ) from exc
 
 
 @router.post("/rag/v2/query/stream")
@@ -314,13 +334,17 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
         eff_provider, eff_model = _api._resolve_effective_provider_model(req.provider, req.model)
         safe_q = req.question
     else:
-        eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
+        eff_provider, eff_model = _api._enforce_llm_budget(
+            principal, req.model, provider=req.provider
+        )
         guard = run_input_guardrail(req.question, redact_for_cloud=is_cloud_provider(eff_provider))
         if guard.blocked:
             raise HTTPException(status_code=400, detail=guard.reason)
         safe_q = guard.redacted_text
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        redis_layer.register_sse_owner(run_id, tenant_id=principal.tenant_id, user_id=principal.user_id)
+        redis_layer.register_sse_owner(
+            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id
+        )
     acl = principal.to_acl_context()
 
     slot_lock = threading.Lock()
@@ -358,9 +382,13 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                 return
 
             try:
-                reserve_day, reserved_toks = _api.get_quota_manager().check_and_reserve_inflight(principal, est_reserve)
+                reserve_day, reserved_toks = _api.get_quota_manager().check_and_reserve_inflight(
+                    principal, est_reserve
+                )
             except QuotaExceededError as qerr:
-                yield _api._format_sse("error", {"event": "error", "code": 429, "message": str(qerr)})
+                yield _api._format_sse(
+                    "error", {"event": "error", "code": 429, "message": str(qerr)}
+                )
                 return
 
             started_llm = True
@@ -413,10 +441,15 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
                 ev_id = redis_layer.publish_sse_event(run_id, ev, item)
                 yield _api._format_sse(ev, item, event_id=ev_id)
         except HTTPException as exc:
-            yield _api._format_sse("error", {"event": "error", "code": exc.status_code, "message": exc.detail})
+            yield _api._format_sse(
+                "error", {"event": "error", "code": exc.status_code, "message": exc.detail}
+            )
         except Exception:
             logger.exception("RAG v2 SSE stream failed (run_id=%s)", run_id)
-            yield _api._format_sse("error", {"event": "error", "code": 500, "message": "流式检索生成异常，请稍后重试。"})
+            yield _api._format_sse(
+                "error",
+                {"event": "error", "code": 500, "message": "流式检索生成异常，请稍后重试。"},
+            )
         finally:
             if reserve_day is not None and reserved_toks > 0:
                 _api.get_quota_manager().release_inflight(principal, reserved_toks, day=reserve_day)
@@ -462,7 +495,9 @@ def replay_sse_stream(
     """SSE 断线重连补发端点：强制校验流归属权，严禁跨用户窃听 SSE 帧。"""
     principal = _api._resolve_principal(request)
     if not (has_scope(principal, "chat") or has_scope(principal, "rag")):
-        raise HTTPException(status_code=403, detail="当前令牌缺少 chat 或 rag 作用域，无权续传 SSE 流。")
+        raise HTTPException(
+            status_code=403, detail="当前令牌缺少 chat 或 rag 作用域，无权续传 SSE 流。"
+        )
     _api._enforce_demo_rate_limit(request)
     redis_layer = _api.get_redis_layer()
     if not redis_layer.verify_sse_owner(
@@ -484,7 +519,11 @@ def replay_sse_stream(
                 saw_terminal = True
             yield _api._format_sse(frame["event"], frame["data"], event_id=frame["id"])
         # 若流尚未到达终态且在跑，短窗追尾后续新发布帧，支持真实断线续传
-        if not saw_terminal and redis_layer.enabled and _api.get_cancel_registry().get(run_id) is not None:
+        if (
+            not saw_terminal
+            and redis_layer.enabled
+            and _api.get_cancel_registry().get(run_id) is not None
+        ):
             deadline = time.monotonic() + 12.0
             idle_since = time.monotonic()
             while time.monotonic() < deadline and not saw_terminal:
@@ -497,7 +536,10 @@ def replay_sse_stream(
                         if frame.get("event") in ("done", "error"):
                             saw_terminal = True
                         yield _api._format_sse(frame["event"], frame["data"], event_id=frame["id"])
-                elif _api.get_cancel_registry().get(run_id) is None or (time.monotonic() - idle_since) > 3.0:
+                elif (
+                    _api.get_cancel_registry().get(run_id) is None
+                    or (time.monotonic() - idle_since) > 3.0
+                ):
                     break
 
     return StreamingResponse(

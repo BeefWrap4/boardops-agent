@@ -42,7 +42,10 @@ class _StubHarnessLLM:
             "confidence": "HIGH",
             "escalate_to_human": False,
             "root_cause_summary": "LMK04828 SPI 写保护锁置位导致配置写入被拦截且 PLL2 失锁。",
-            "evidence_chain": ["首现异常为 PLL_LMK04828:SPI_CFG_REJECTED", "寄存器位域检出 SPI_LOCK"],
+            "evidence_chain": [
+                "首现异常为 PLL_LMK04828:SPI_CFG_REJECTED",
+                "寄存器位域检出 SPI_LOCK",
+            ],
             "action_steps": ["解除 SPI 写保护锁寄存器并重载配置"],
             "citations": [],
         }
@@ -59,7 +62,10 @@ class _StubHarnessLLM:
     def generate_chat_messages_stream(self, messages: list[dict[str, str]], **kwargs: Any):
         del kwargs
         assert messages[0]["role"] == "system"
-        yield {"type": "token", "delta": "结合上文诊断上下文，建议先复测 0x143 写锁状态并检查 PLL2_LD。"}
+        yield {
+            "type": "token",
+            "delta": "结合上文诊断上下文，建议先复测 0x143 写锁状态并检查 PLL2_LD。",
+        }
         yield {
             "type": "usage",
             "provider": "local",
@@ -80,13 +86,21 @@ class _StubRAG:
         yield {
             "event": "citations",
             "citations": [
-                {"source_file": "ti_lmk04828_datasheet.pdf", "page": 101, "score": 0.91, "text": "RB_PLL_LD_STAT"}
+                {
+                    "source_file": "ti_lmk04828_datasheet.pdf",
+                    "page": 101,
+                    "score": 0.91,
+                    "text": "RB_PLL_LD_STAT",
+                }
             ],
             "retrieve_ms": 12.5,
             "cache_hit": True,
             "cache_similarity": 1.0,
         }
-        yield {"event": "token", "delta": "LMK04828 0x182 为锁相环锁定检测状态寄存器 [ti_lmk04828_datasheet.pdf P.101]。"}
+        yield {
+            "event": "token",
+            "delta": "LMK04828 0x182 为锁相环锁定检测状态寄存器 [ti_lmk04828_datasheet.pdf P.101]。",
+        }
         yield {
             "event": "done",
             "provider": "local",
@@ -104,7 +118,12 @@ def test_plugin_registry_dual_plugins_and_stable_kv_prefix() -> None:
     """验证标准双插件目录扫描、权限分离、渐进式 Skill 披露与 Layer 0 KV-Cache 字节稳定前缀。"""
     reg = PluginRegistry()
     names = reg.default_enabled_plugins()
-    assert set(names) == {"boardops-diagnostics", "boardops-oam-ops", "boardops-rag", "boardops-rd-assist"}
+    assert set(names) == {
+        "boardops-diagnostics",
+        "boardops-oam-ops",
+        "boardops-rag",
+        "boardops-rd-assist",
+    }
 
     rag_p = reg.get_plugin("boardops-rag")
     diag_p = reg.get_plugin("boardops-diagnostics")
@@ -139,11 +158,17 @@ def test_harness_hooks_rbac_and_citation_grounding() -> None:
     assert blocked is True and evs[0].decision == "block"
 
     # viewer 角色被阻断；oncall_admin 触发 interrupt 对话审批
-    gate_viewer = hooks.run_pre_tool_write_gate("oam_upgrade_standby_and_switch", ["boardops-oam-ops"], user_role="viewer")
+    gate_viewer = hooks.run_pre_tool_write_gate(
+        "oam_upgrade_standby_and_switch", ["boardops-oam-ops"], user_role="viewer"
+    )
     assert gate_viewer.decision == "block"
-    gate_admin = hooks.run_pre_tool_write_gate("oam_upgrade_standby_and_switch", ["boardops-oam-ops"], user_role="oncall_admin")
+    gate_admin = hooks.run_pre_tool_write_gate(
+        "oam_upgrade_standby_and_switch", ["boardops-oam-ops"], user_role="oncall_admin"
+    )
     assert gate_admin.decision == "interrupt"
-    gate_off = hooks.run_pre_tool_write_gate("oam_upgrade_standby_and_switch", ["boardops-rag"], user_role="oncall_admin")
+    gate_off = hooks.run_pre_tool_write_gate(
+        "oam_upgrade_standby_and_switch", ["boardops-rag"], user_role="oncall_admin"
+    )
     assert gate_off.decision == "block"
 
     post_bad = hooks.run_post_rag_citations(
@@ -185,7 +210,9 @@ def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
                     session_id=None,
                     message="LMK04828 0x182 寄存器位域是什么？",
                     enabled_plugins=["boardops-rag", "boardops-diagnostics"],
-                    acl_context=ACLContext(user_dept="oncall", security_clearance=2, role="oncall_admin"),
+                    acl_context=ACLContext(
+                        user_dept="oncall", security_clearance=2, role="oncall_admin"
+                    ),
                 )
             )
             sid = evs1[0]["session_id"]
@@ -200,7 +227,9 @@ def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
                     enabled_plugins=["boardops-rag"],
                 )
             )
-            assert "boardops-diagnostics" in [e for e in evs_off if e["event"] == "done"][-1]["answer"]
+            assert (
+                "boardops-diagnostics" in [e for e in evs_off if e["event"] == "done"][-1]["answer"]
+            )
 
             # Turn 3: 打开 diagnostics -> 多轮承接上文 LMK04828 自动调用确定性位域解码！
             evs_dec = list(
@@ -219,7 +248,9 @@ def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
                     session_id=sid,
                     message="帮我排查 spi_bus_lockout 并申请解锁修复",
                     enabled_plugins=["boardops-rag", "boardops-diagnostics", "boardops-oam-ops"],
-                    acl_context=ACLContext(user_dept="oncall", security_clearance=2, role="oncall_admin"),
+                    acl_context=ACLContext(
+                        user_dept="oncall", security_clearance=2, role="oncall_admin"
+                    ),
                 )
             )
             appr_evs = [e for e in evs_diag if e["event"] == "approval_required"]
@@ -264,10 +295,18 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
 
     client = TestClient(api_main.app)
     r_chat = client.get("/")
-    assert r_chat.status_code == 200 and "BoardOps-Agent" in r_chat.text and "对话工作台" in r_chat.text
+    assert (
+        r_chat.status_code == 200
+        and "BoardOps-Agent" in r_chat.text
+        and "对话工作台" in r_chat.text
+    )
 
     r_admin = client.get("/admin")
-    assert r_admin.status_code == 200 and "READ-ONLY TELEMETRY" in r_admin.text and "chart-rag-120q" in r_admin.text
+    assert (
+        r_admin.status_code == 200
+        and "READ-ONLY TELEMETRY" in r_admin.text
+        and "chart-rag-120q" in r_admin.text
+    )
 
     # 默认 AUTH_MODE=required 下匿名访问 /models、/plugins 与 /ops/overview 必须返回 401
     assert client.get("/models").status_code == 401
@@ -275,7 +314,10 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
     assert client.get("/ops/overview").status_code == 401
 
     # 认证为 oncall_lead（oncall_admin）后可访问 /models、/plugins 与只读 /ops/overview
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert login is not None
     auth_hdr = {"Authorization": f"Bearer {login[1]}"}

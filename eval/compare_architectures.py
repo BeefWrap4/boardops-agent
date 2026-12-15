@@ -89,7 +89,11 @@ def _summarize_track(
     latencies = [r["latency_ms"] for r in records]
     tokens = [r["total_tokens"] for r in records]
     lat_sorted = sorted(latencies)
-    p95 = lat_sorted[min(len(lat_sorted) - 1, round(0.95 * (len(lat_sorted) - 1)))] if lat_sorted else 0.0
+    p95 = (
+        lat_sorted[min(len(lat_sorted) - 1, round(0.95 * (len(lat_sorted) - 1)))]
+        if lat_sorted
+        else 0.0
+    )
 
     return {
         "track": track_name,
@@ -184,7 +188,9 @@ def run_gemini_long_context_track(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="三路架构选型对照评测（Local RAG / Cloud RAG / Long-Context）")
+    parser = argparse.ArgumentParser(
+        description="三路架构选型对照评测（Local RAG / Cloud RAG / Long-Context）"
+    )
     parser.add_argument(
         "--tracks",
         choices=["local_rag", "all"],
@@ -193,7 +199,9 @@ def main() -> None:
     )
     parser.add_argument("--eval-file", type=Path, default=Path("data/eval_sets/rag_qa_v1.jsonl"))
     parser.add_argument("--limit", type=int, default=8, help="评测抽样题数（0 表示全量 20 题）")
-    parser.add_argument("--output", type=Path, default=Path("eval/reports/architecture_comparison.json"))
+    parser.add_argument(
+        "--output", type=Path, default=Path("eval/reports/architecture_comparison.json")
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -227,15 +235,23 @@ def main() -> None:
             }
             local_recs.append(rec)
         all_details["local_v2a_rag"] = local_recs
-        summaries.append(_summarize_track(f"Local V2a RAG ({settings.local_llm_model})", "100% 本地不出域", local_recs))
+        summaries.append(
+            _summarize_track(
+                f"Local V2a RAG ({settings.local_llm_model})", "100% 本地不出域", local_recs
+            )
+        )
 
         if args.tracks == "all":
             if not settings.gemini_api_key:
-                print("[提示] 未配置 GEMINI_API_KEY，跳过 Cloud Gemini RAG 与 Gemini Long-Context 路线。")
+                print(
+                    "[提示] 未配置 GEMINI_API_KEY，跳过 Cloud Gemini RAG 与 Gemini Long-Context 路线。"
+                )
             else:
                 try:
                     # 路线 2：云端 Gemini 4 RAG
-                    print(f">>> [Track 2] Cloud Gemini RAG ({settings.gemini_model}) | {len(items)} 题...")
+                    print(
+                        f">>> [Track 2] Cloud Gemini RAG ({settings.gemini_model}) | {len(items)} 题..."
+                    )
                     cloud_rag_recs: list[dict[str, Any]] = []
                     for item in items:
                         ans = rag_v2.query(
@@ -256,11 +272,17 @@ def main() -> None:
                         cloud_rag_recs.append(rec)
                     all_details["cloud_gemini_rag"] = cloud_rag_recs
                     summaries.append(
-                        _summarize_track(f"Cloud Gemini RAG ({settings.gemini_model})", "仅发送命中片段", cloud_rag_recs)
+                        _summarize_track(
+                            f"Cloud Gemini RAG ({settings.gemini_model})",
+                            "仅发送命中片段",
+                            cloud_rag_recs,
+                        )
                     )
 
                     # 路线 3：Gemini 整本 PDF Long-Context 零切片对照
-                    print(f">>> [Track 3] Gemini Long-Context PDF ({settings.gemini_model}) | {len(items)} 题...")
+                    print(
+                        f">>> [Track 3] Gemini Long-Context PDF ({settings.gemini_model}) | {len(items)} 题..."
+                    )
                     lc_recs = run_gemini_long_context_track(
                         items,
                         settings.datasheets_dir,
@@ -269,7 +291,11 @@ def main() -> None:
                     )
                     all_details["gemini_long_context"] = lc_recs
                     summaries.append(
-                        _summarize_track(f"Gemini Long-Context ({settings.gemini_model})", "整本公开 PDF 上云", lc_recs)
+                        _summarize_track(
+                            f"Gemini Long-Context ({settings.gemini_model})",
+                            "整本公开 PDF 上云",
+                            lc_recs,
+                        )
                     )
                 except (genai_errors.APIError, _interactions_errors.APIError) as exc:
                     print(f"[警告] 云端 Gemini 轨道调用失败（将保留本地 V2a 结果）: {exc}")
@@ -288,7 +314,9 @@ def main() -> None:
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
-            json.dumps({"summaries": summaries, "details": all_details}, ensure_ascii=False, indent=2),
+            json.dumps(
+                {"summaries": summaries, "details": all_details}, ensure_ascii=False, indent=2
+            ),
             encoding="utf-8",
         )
         print(f"\n架构对比结果已保存至: {args.output}")

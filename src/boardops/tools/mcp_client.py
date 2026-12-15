@@ -62,7 +62,11 @@ class MCPHardwareToolClient:
     def _refresh_pinned_client(self, stale_client: httpx.Client | None = None) -> httpx.Client:
         # 线程安全合并刷新：避免并发线程同时重建且绝不同步关闭其他线程仍在使用的旧 httpx.Client
         with self._http_lock:
-            if stale_client is not None and self._http is not None and self._http is not stale_client:
+            if (
+                stale_client is not None
+                and self._http is not None
+                and self._http is not stale_client
+            ):
                 return self._http
             new_client = self._build_pinned_client()
             self._http = new_client

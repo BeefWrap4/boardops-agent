@@ -38,7 +38,9 @@ CHIP_MODEL_RE = re.compile(
     r"\b(?:lmk\d{4,5}|lmx\d{4,5}|ucd\d{5}[a-z]?|tps\d{3}[a-z]\d{2}[a-z]?|dp\d{5}[a-z]{0,2}|ds\d{3}[a-z]{2}\d{4}|tca\d{4}[a-z]?|ina\d{3}|tmp\d{3}|kintex\d?|stm32[a-z0-9]*|xc7[a-z0-9]*)\b",
     re.IGNORECASE,
 )
-DOC_TICKET_ID_RE = re.compile(r"\b(?:ECN|INC|RMA|ECO|PCN)-[A-Z0-9][A-Z0-9_-]{1,24}\b", re.IGNORECASE)
+DOC_TICKET_ID_RE = re.compile(
+    r"\b(?:ECN|INC|RMA|ECO|PCN)-[A-Z0-9][A-Z0-9_-]{1,24}\b", re.IGNORECASE
+)
 GENERIC_IC_RE = re.compile(r"\b[A-Z]{2,5}\d{3,5}[A-Z0-9]{0,4}\b")
 BIT_INDEX_RE = re.compile(r"\bbit\s*\[?\s*(\d{1,2}(?::\d{1,2})?)\s*\]?", re.IGNORECASE)
 PIN_RAIL_CH_RE = re.compile(r"\b(pin|rail|ch|channel)\s*[-_#:]?\s*(\d{1,3})\b", re.IGNORECASE)

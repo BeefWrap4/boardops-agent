@@ -20,15 +20,27 @@ from boardops.ops.net_guard import build_pinned_httpx_client, validate_and_resol
 
 logger = logging.getLogger(__name__)
 
-_VALID_ROLES: frozenset[str] = frozenset({"platform_admin", "oncall_admin", "engineer", "viewer", "guest"})
+_VALID_ROLES: frozenset[str] = frozenset(
+    {"platform_admin", "oncall_admin", "engineer", "viewer", "guest"}
+)
 _ASYMMETRIC_OIDC_ALGS: tuple[str, ...] = ("RS256", "RS384", "RS512", "ES256")
-_ROLE_PRIORITY: dict[str, int] = {"platform_admin": 5, "oncall_admin": 4, "engineer": 3, "viewer": 2, "guest": 1}
-_SAFE_OIDC_DEPTS: frozenset[str] = frozenset({"sso", "rf_hw", "baseband", "oncall", "ops", "hw_qa", "general", "guest"})
+_ROLE_PRIORITY: dict[str, int] = {
+    "platform_admin": 5,
+    "oncall_admin": 4,
+    "engineer": 3,
+    "viewer": 2,
+    "guest": 1,
+}
+_SAFE_OIDC_DEPTS: frozenset[str] = frozenset(
+    {"sso", "rf_hw", "baseband", "oncall", "ops", "hw_qa", "general", "guest"}
+)
 _TENANT_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 # OIDC 账号禁止走本地密码登录的不可匹配哨兵（非 pbkdf2_sha256$ 前缀，恒定验证失败）
 _OIDC_DISABLED_PASSWORD_SENTINEL = "!oidc_password_login_disabled!"
 # 预计算固定哑哈希，用于未知用户名时做恒定时间抗枚举校验
-_DUMMY_PASSWORD_HASH: str = hash_password("boardops-constant-time-dummy-password-2026", salt_hex="00112233445566778899aabbccddeeff")
+_DUMMY_PASSWORD_HASH: str = hash_password(
+    "boardops-constant-time-dummy-password-2026", salt_hex="00112233445566778899aabbccddeeff"
+)
 
 
 class IdentityProvider(ABC):
@@ -177,7 +189,9 @@ class OIDCIdentityProvider(IdentityProvider):
         for chunk in resp.iter_bytes(chunk_size=16384):
             buf.extend(chunk)
             if len(buf) > max_bytes:
-                raise ValueError(f"OIDC metadata/JWKS response exceeds {max_bytes} bytes safety limit")
+                raise ValueError(
+                    f"OIDC metadata/JWKS response exceeds {max_bytes} bytes safety limit"
+                )
         data = json.loads(buf.decode("utf-8"))
         if not isinstance(data, dict):
             raise TypeError("OIDC metadata/JWKS response must be a JSON object")
@@ -189,16 +203,22 @@ class OIDCIdentityProvider(IdentityProvider):
         if self._discovered_jwks_uri:
             # 每次刷新仍强制复验 DNS 并重新钉扎 IP，彻底防 DNS Rebinding
             return self._validate_endpoint_url(self._discovered_jwks_uri)
-        disc_url, disc_ip = self._validate_endpoint_url(f"{self.issuer_url}/.well-known/openid-configuration")
+        disc_url, disc_ip = self._validate_endpoint_url(
+            f"{self.issuer_url}/.well-known/openid-configuration"
+        )
         with (
-            build_pinned_httpx_client(disc_url, pinned_ip=disc_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+            build_pinned_httpx_client(
+                disc_url, pinned_ip=disc_ip, timeout=self.timeout_sec, follow_redirects=False
+            ) as client,
             client.stream("GET", disc_url) as resp,
         ):
             resp.raise_for_status()
             data = self._read_bounded_json(resp)
         disc_issuer = str(data.get("issuer") or "").strip().rstrip("/")
         if disc_issuer and disc_issuer != self.issuer_url:
-            raise ValueError(f"OIDC discovery issuer mismatch: expected '{self.issuer_url}', got '{disc_issuer}'")
+            raise ValueError(
+                f"OIDC discovery issuer mismatch: expected '{self.issuer_url}', got '{disc_issuer}'"
+            )
         jwks_uri = str(data.get("jwks_uri") or "").strip()
         if not jwks_uri:
             raise ValueError(f"OIDC discovery document missing jwks_uri: {disc_url}")
@@ -209,7 +229,11 @@ class OIDCIdentityProvider(IdentityProvider):
     def _fetch_jwks_keys(self, *, force_refresh: bool = False) -> list[dict[str, Any]]:
         now = time.monotonic()
         with self._jwks_lock:
-            if not force_refresh and self._jwks_cache is not None and (now - self._jwks_cache[0]) < self.jwks_ttl_sec:
+            if (
+                not force_refresh
+                and self._jwks_cache is not None
+                and (now - self._jwks_cache[0]) < self.jwks_ttl_sec
+            ):
                 return list(self._jwks_cache[1])
             if (now - self._last_force_refresh) < self._force_refresh_cooldown_sec and (
                 force_refresh or self._jwks_cache is None
@@ -219,7 +243,12 @@ class OIDCIdentityProvider(IdentityProvider):
             try:
                 jwks_uri, jwks_ip = self._resolve_jwks_uri()
                 with (
-                    build_pinned_httpx_client(jwks_uri, pinned_ip=jwks_ip, timeout=self.timeout_sec, follow_redirects=False) as client,
+                    build_pinned_httpx_client(
+                        jwks_uri,
+                        pinned_ip=jwks_ip,
+                        timeout=self.timeout_sec,
+                        follow_redirects=False,
+                    ) as client,
                     client.stream("GET", jwks_uri) as resp,
                 ):
                     resp.raise_for_status()
@@ -323,7 +352,11 @@ class OIDCIdentityProvider(IdentityProvider):
         for item in candidates:
             # 仅接受 group_role_map 显式白名单映射，绝不放行未映射的原始声明字符串（防自建 platform_admin 组提权）
             mapped = self.group_role_map.get(item)
-            if mapped and mapped in _VALID_ROLES and _ROLE_PRIORITY[mapped] > _ROLE_PRIORITY[best_role]:
+            if (
+                mapped
+                and mapped in _VALID_ROLES
+                and _ROLE_PRIORITY[mapped] > _ROLE_PRIORITY[best_role]
+            ):
                 best_role = mapped
         return best_role  # type: ignore[return-value]
 
@@ -351,7 +384,9 @@ class OIDCIdentityProvider(IdentityProvider):
 
         email = str(claims.get("email") or "").strip()
         preferred = str(claims.get("preferred_username") or "").strip()
-        raw_username = (preferred or (email.split("@")[0] if "@" in email else "") or f"oidc_{sub[:12]}").strip()
+        raw_username = (
+            preferred or (email.split("@")[0] if "@" in email else "") or f"oidc_{sub[:12]}"
+        ).strip()
         display_name = str(claims.get("name") or raw_username).strip()
 
         raw_tenant = str(claims.get("hd") or claims.get("tenant_id") or "").strip()
@@ -428,7 +463,10 @@ class OIDCIdentityProvider(IdentityProvider):
                 return None
             existing_tenant = str(existing["tenant_id"])
             if self.allowed_tenants and existing_tenant not in self.allowed_tenants:
-                logger.warning("Rejected returning OIDC user whose tenant '%s' is no longer allowlisted", existing_tenant)
+                logger.warning(
+                    "Rejected returning OIDC user whose tenant '%s' is no longer allowlisted",
+                    existing_tenant,
+                )
                 return None
             username = str(existing["username"])
             tenant_id = existing_tenant

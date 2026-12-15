@@ -28,7 +28,9 @@ from boardops.rag.rerankers import NoopReranker, Qwen3Reranker, create_reranker
 
 
 class _FakeCompletions:
-    def __init__(self, *, text: str = "<think>internal</think>Clean answer.", fail: bool = False) -> None:
+    def __init__(
+        self, *, text: str = "<think>internal</think>Clean answer.", fail: bool = False
+    ) -> None:
         self.text = text
         self.fail = fail
         self.last_kwargs: dict[str, Any] = {}
@@ -41,7 +43,13 @@ class _FakeCompletions:
             chunks = [
                 SimpleNamespace(
                     usage=None,
-                    choices=[SimpleNamespace(delta=SimpleNamespace(content="<think>plan</think>Hello ", tool_calls=[]))],
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content="<think>plan</think>Hello ", tool_calls=[]
+                            )
+                        )
+                    ],
                 ),
                 SimpleNamespace(
                     usage=SimpleNamespace(
@@ -49,7 +57,9 @@ class _FakeCompletions:
                         completion_tokens=20,
                         prompt_tokens_details=SimpleNamespace(cached_tokens=80),
                     ),
-                    choices=[SimpleNamespace(delta=SimpleNamespace(content="world!", tool_calls=[]))],
+                    choices=[
+                        SimpleNamespace(delta=SimpleNamespace(content="world!", tool_calls=[]))
+                    ],
                 ),
             ]
             return iter(chunks)
@@ -81,7 +91,9 @@ def test_minimax_generate_redacts_secrets_and_strips_think() -> None:
         minimax_model="MiniMax-M2.5",
     )
     gw = LLMGateway(cfg)
-    fake_comp = _FakeCompletions(text="<think>reasoning step</think>\nRoot cause is HUB-01 firmware.")
+    fake_comp = _FakeCompletions(
+        text="<think>reasoning step</think>\nRoot cause is HUB-01 firmware."
+    )
     gw._minimax_client = _FakeOpenAIClient(fake_comp)  # type: ignore[assignment]
 
     resp = gw.generate("Check board at 10.22.33.44 register 0x182", provider="minimax")
@@ -124,7 +136,9 @@ def test_confidential_data_sovereignty_blocks_cloud_fallback_and_routes_local() 
     mm_comp = _FakeCompletions(text="should not be called")
     gw._minimax_client = _FakeOpenAIClient(mm_comp)  # type: ignore[assignment]
     try:
-        list(gw.generate_agent_turn_stream([{"role": "user", "content": "secret"}], provider="local"))
+        list(
+            gw.generate_agent_turn_stream([{"role": "user", "content": "secret"}], provider="local")
+        )
         raise AssertionError("Expected local failure without silent cloud fallback")
     except RuntimeError as exc:
         assert "timeout" in str(exc)
@@ -144,7 +158,9 @@ def test_minimax_agent_turn_stream_and_model_discovery() -> None:
     gw = LLMGateway(cfg)
     gw._minimax_client = _FakeOpenAIClient(_FakeCompletions())  # type: ignore[assignment]
 
-    events = list(gw.generate_agent_turn_stream([{"role": "user", "content": "hi"}], provider="minimax"))
+    events = list(
+        gw.generate_agent_turn_stream([{"role": "user", "content": "hi"}], provider="minimax")
+    )
     tokens = "".join(e["delta"] for e in events if e["type"] == "token")
     usage = next(e for e in events if e["type"] == "usage")
     assert tokens == "Hello world!"
@@ -199,7 +215,9 @@ def test_qwen3_embedder_mrl_and_reranker_factories() -> None:
     assert captured["body"]["input"][0].startswith("Instruct:")
     emb.close()
 
-    cfg_none = Settings(allow_dev_defaults=True, reranker_backend="none", embed_provider="openai_compat")
+    cfg_none = Settings(
+        allow_dev_defaults=True, reranker_backend="none", embed_provider="openai_compat"
+    )
     assert isinstance(create_embedder(cfg_none), OpenAICompatEmbedder)
     assert isinstance(create_reranker(cfg_none, bge_cls=LocalBgeReranker), NoopReranker)
     cfg_q3 = Settings(allow_dev_defaults=True, reranker_backend="qwen3")

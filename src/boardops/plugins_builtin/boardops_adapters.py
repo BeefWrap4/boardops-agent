@@ -20,9 +20,15 @@ from boardops.tools.log_inspector import inspect_log_bundle
 from boardops.tools.register_tools import parse_register_hex
 
 
-def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
+def _project_log_inspection_card(
+    raw_res: dict[str, Any], spill_locator: str | None = None
+) -> dict[str, Any] | None:
     """将四类现网离线日志巡检结果纯投影为前端结构化卡片。"""
-    if not (raw_res.get("bundle_id") or raw_res.get("files_inspected") or raw_res.get("log_files_parsed")):
+    if not (
+        raw_res.get("bundle_id")
+        or raw_res.get("files_inspected")
+        or raw_res.get("log_files_parsed")
+    ):
         return None
     findings = raw_res.get("findings") if isinstance(raw_res.get("findings"), list) else []
     compact_findings = [
@@ -42,8 +48,17 @@ def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | N
         if isinstance(parsed_files, dict)
         else (list(parsed_files) if isinstance(parsed_files, list) else [])
     )
-    risk_raw = raw_res.get("health_status") or raw_res.get("overall_risk") or raw_res.get("risk_level") or "HEALTHY"
-    inj_list = raw_res.get("injection_warnings") if raw_res.get("injection_warnings") is not None else raw_res.get("injection_alerts")
+    risk_raw = (
+        raw_res.get("health_status")
+        or raw_res.get("overall_risk")
+        or raw_res.get("risk_level")
+        or "HEALTHY"
+    )
+    inj_list = (
+        raw_res.get("injection_warnings")
+        if raw_res.get("injection_warnings") is not None
+        else raw_res.get("injection_alerts")
+    )
     return {
         "type": "domain_card",
         "card_kind": "log_inspection",
@@ -58,12 +73,21 @@ def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | N
     }
 
 
-def _project_issue_triage_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
+def _project_issue_triage_card(
+    raw_res: dict[str, Any], spill_locator: str | None = None
+) -> dict[str, Any] | None:
     """将问题单多源取证结果纯投影为前端结构化卡片。"""
     tkt = raw_res.get("ticket") if isinstance(raw_res.get("ticket"), dict) else {}
-    if not (raw_res.get("ticket_id") or raw_res.get("target_module") or tkt.get("ticket_id") or tkt.get("target_module")):
+    if not (
+        raw_res.get("ticket_id")
+        or raw_res.get("target_module")
+        or tkt.get("ticket_id")
+        or tkt.get("target_module")
+    ):
         return None
-    hints = raw_res.get("fault_tree_hints") if isinstance(raw_res.get("fault_tree_hints"), list) else []
+    hints = (
+        raw_res.get("fault_tree_hints") if isinstance(raw_res.get("fault_tree_hints"), list) else []
+    )
     log_rep = (
         raw_res.get("offline_log_inspection")
         if isinstance(raw_res.get("offline_log_inspection"), dict)
@@ -73,7 +97,9 @@ def _project_issue_triage_card(raw_res: dict[str, Any], spill_locator: str | Non
         "type": "domain_card",
         "card_kind": "issue_triage",
         "ticket_id": str(raw_res.get("ticket_id") or tkt.get("ticket_id") or "CUSTOM"),
-        "title": str(tkt.get("title") or raw_res.get("symptom") or tkt.get("symptom") or "问题单多源取证")[:180],
+        "title": str(
+            tkt.get("title") or raw_res.get("symptom") or tkt.get("symptom") or "问题单多源取证"
+        )[:180],
         "target_module": str(raw_res.get("target_module") or tkt.get("target_module") or "--"),
         "upstream_module": str(raw_res.get("upstream_module") or tkt.get("upstream_module") or ""),
         "reported_version": str(tkt.get("reported_version") or "--"),
@@ -105,15 +131,21 @@ def register_boardops_domain_plugins(
 
         def _search_datasheet(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
             q = str(args.get("query") or "").strip()
-            p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
-            rag_cfg = p_cfgs.get("boardops-rag") if isinstance(p_cfgs.get("boardops-rag"), dict) else {}
+            p_cfgs = (
+                ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
+            )
+            rag_cfg = (
+                p_cfgs.get("boardops-rag") if isinstance(p_cfgs.get("boardops-rag"), dict) else {}
+            )
             cfg_top_k = int(rag_cfg.get("top_k", 5) or 5)
             req_top_k = args.get("top_k")
             top_k = max(1, min(int(req_top_k if req_top_k is not None else cfg_top_k), 15))
             want_rerank = bool(rag_cfg.get("rerank_enabled", False))
             acl = ctx.get("acl")
             try:
-                hits = rag_engine.retrieve(q, top_k=top_k, use_reranker=want_rerank, acl_context=acl)
+                hits = rag_engine.retrieve(
+                    q, top_k=top_k, use_reranker=want_rerank, acl_context=acl
+                )
             except FileNotFoundError:
                 hits = rag_engine.retrieve(q, top_k=top_k, use_reranker=False, acl_context=acl)
             cites = [
@@ -128,7 +160,12 @@ def register_boardops_domain_plugins(
                 for h in hits
             ]
             max_sec = max((c["security_level"] for c in cites), default=0)
-            return {"ok": True, "hit_count": len(cites), "max_security_level": max_sec, "citations": cites}
+            return {
+                "ok": True,
+                "hit_count": len(cites),
+                "max_security_level": max_sec,
+                "citations": cites,
+            }
 
         tool_hub.register(
             ToolDescriptor(
@@ -175,7 +212,8 @@ def register_boardops_domain_plugins(
             res = analyzer.analyze_image_bytes(
                 raw_bytes,
                 mime_type=img_mime,
-                question=question or "请提取图中的关键信号特征、建立/保持时间参数、潜在异常与排查建议。",
+                question=question
+                or "请提取图中的关键信号特征、建立/保持时间参数、潜在异常与排查建议。",
                 provider=active_provider,
                 model=active_model,
                 source_label="chat_uploaded_image",
@@ -213,7 +251,10 @@ def register_boardops_domain_plugins(
                         "type": "string",
                         "description": "可选预置图表 ID，如 lmk_spi_timing / lmk_block_diagram / lmk_dld_flowchart / lmx_block_diagram",
                     },
-                    "question": {"type": "string", "description": "针对该时序图或波形截图的具体分析问题"},
+                    "question": {
+                        "type": "string",
+                        "description": "针对该时序图或波形截图的具体分析问题",
+                    },
                 },
             },
             risk_level="read",
@@ -226,7 +267,11 @@ def register_boardops_domain_plugins(
 
     def _inspect_logs(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
-        diag_cfg = p_cfgs.get("boardops-diagnostics") if isinstance(p_cfgs.get("boardops-diagnostics"), dict) else {}
+        diag_cfg = (
+            p_cfgs.get("boardops-diagnostics")
+            if isinstance(p_cfgs.get("boardops-diagnostics"), dict)
+            else {}
+        )
         max_items = int(diag_cfg.get("max_anomaly_items", 30) or 30)
         noise_fold = bool(diag_cfg.get("noise_folding_enabled", True))
         bid = str(args.get("bundle_id") or "").strip()
@@ -264,7 +309,7 @@ def register_boardops_domain_plugins(
                     },
                     "raw_logs": {
                         "type": "object",
-                        "description": "可选直接传入的四类原始日志映射，如 {\"run.log\": \"...\", \"os.log\": \"...\"}",
+                        "description": '可选直接传入的四类原始日志映射，如 {"run.log": "...", "os.log": "..."}',
                     },
                 },
             },
@@ -293,7 +338,12 @@ def register_boardops_domain_plugins(
             res = dict(
                 mcp_client.call_tool(
                     "triage_issue_ticket",
-                    {"ticket_id": tid, "symptom": symptom, "target_module": mod_id, "log_bundle_id": bid},
+                    {
+                        "ticket_id": tid,
+                        "symptom": symptom,
+                        "target_module": mod_id,
+                        "log_bundle_id": bid,
+                    },
                 )
             )
             if not allow_code:
@@ -319,9 +369,15 @@ def register_boardops_domain_plugins(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "ticket_id": {"type": "string", "description": "问题单 ID（留空列出预置问题单，如 ISS-2026-0109 / ISS-2025-0814）"},
+                    "ticket_id": {
+                        "type": "string",
+                        "description": "问题单 ID（留空列出预置问题单，如 ISS-2026-0109 / ISS-2025-0814）",
+                    },
                     "symptom": {"type": "string", "description": "可选自定义问题现象描述"},
-                    "target_module": {"type": "string", "description": "可选目标模块 ID，如 RRU-01 / RRU-02 / HUB-01"},
+                    "target_module": {
+                        "type": "string",
+                        "description": "可选目标模块 ID，如 RRU-01 / RRU-02 / HUB-01",
+                    },
                     "log_bundle_id": {"type": "string", "description": "可选关联离线日志包 ID"},
                 },
             },
@@ -342,7 +398,11 @@ def register_boardops_domain_plugins(
             return {"ok": True, "available_scenarios": sorted(scenarios.keys())}
         sc = scenarios.get(sid)
         if sc is None:
-            return {"ok": False, "error": f"未知故障场景 ID：{sid}", "available_scenarios": sorted(scenarios.keys())[:10]}
+            return {
+                "ok": False,
+                "error": f"未知故障场景 ID：{sid}",
+                "available_scenarios": sorted(scenarios.keys())[:10],
+            }
         summary = aggregate_alarm_storm(sc.events)
         return {
             "ok": True,
@@ -360,7 +420,10 @@ def register_boardops_domain_plugins(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "scenario_id": {"type": "string", "description": "单板故障场景 ID（留空则列出可用场景）"},
+                    "scenario_id": {
+                        "type": "string",
+                        "description": "单板故障场景 ID（留空则列出可用场景）",
+                    },
                 },
             },
             risk_level="read",
@@ -374,7 +437,11 @@ def register_boardops_domain_plugins(
         schema_id = str(args.get("schema_id") or "")
         hex_val = str(args.get("hex_value") or "")
         if mcp_client is not None and getattr(mcp_client, "is_remote", False):
-            parsed = dict(mcp_client.call_tool("parse_register_bits", {"schema_id": schema_id, "hex_value": hex_val}))
+            parsed = dict(
+                mcp_client.call_tool(
+                    "parse_register_bits", {"schema_id": schema_id, "hex_value": hex_val}
+                )
+            )
         else:
             parsed = parse_register_hex(schema_id, hex_val).model_dump(mode="json")
         return {"ok": True, "registers": [parsed], "summary": parsed}
@@ -388,7 +455,10 @@ def register_boardops_domain_plugins(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "schema_id": {"type": "string", "description": "寄存器 Schema ID，如 TI_LMK04828_PLL_STATUS"},
+                    "schema_id": {
+                        "type": "string",
+                        "description": "寄存器 Schema ID，如 TI_LMK04828_PLL_STATUS",
+                    },
                     "hex_value": {"type": "string", "description": "十六进制寄存器读值，如 0x05"},
                 },
                 "required": ["schema_id", "hex_value"],
@@ -409,7 +479,10 @@ def register_boardops_domain_plugins(
         anomalies = [str(a) for a in (args.get("decoded_anomalies") or []) if str(a).strip()]
         mode_pin = str(args.get("mode_pin_meaning") or "")
         res = query_fault_tree(dev, code, anomalies, mode_pin_meaning=mode_pin)
-        return {"ok": True, "fault_tree": res.model_dump(mode="json") if hasattr(res, "model_dump") else res}
+        return {
+            "ok": True,
+            "fault_tree": res.model_dump(mode="json") if hasattr(res, "model_dump") else res,
+        }
 
     tool_hub.register(
         ToolDescriptor(
@@ -420,7 +493,10 @@ def register_boardops_domain_plugins(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "device": {"type": "string", "description": "器件名，如 PLL_LMK04828 / VR_TPS546D24A_CORE"},
+                    "device": {
+                        "type": "string",
+                        "description": "器件名，如 PLL_LMK04828 / VR_TPS546D24A_CORE",
+                    },
                     "alarm_code": {"type": "string", "description": "告警码"},
                     "decoded_anomalies": {
                         "type": "array",
@@ -445,7 +521,10 @@ def register_boardops_domain_plugins(
         def _run_diag(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
             sid = str(args.get("scenario_id") or "")
             if sid not in scenarios:
-                return {"ok": False, "error": f"未知故障场景 ID：{sid}，可选场景示例：{sorted(scenarios.keys())[:8]}"}
+                return {
+                    "ok": False,
+                    "error": f"未知故障场景 ID：{sid}，可选场景示例：{sorted(scenarios.keys())[:8]}",
+                }
             acl = ctx.get("acl")
             rep = diagnosis_agent.diagnose(
                 sid,
@@ -485,7 +564,10 @@ def register_boardops_domain_plugins(
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "scenario_id": {"type": "string", "description": "内置仿真单板故障场景 ID，如 spi_bus_lockout"},
+                        "scenario_id": {
+                            "type": "string",
+                            "description": "内置仿真单板故障场景 ID，如 spi_bus_lockout",
+                        },
                     },
                     "required": ["scenario_id"],
                 },
@@ -496,4 +578,3 @@ def register_boardops_domain_plugins(
             ),
             _run_diag,
         )
-

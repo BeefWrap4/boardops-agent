@@ -181,7 +181,9 @@ class RedisDistributedLayer:
             "return nxt"
         )
         try:
-            return int(self._client.eval(lua, 1, _KB_VERSION_KEY, str(max(2, int(min_version))))), False
+            return int(
+                self._client.eval(lua, 1, _KB_VERSION_KEY, str(max(2, int(min_version))))
+            ), False
         except Exception:  # noqa: BLE001
             record_redis_fail_open("bump_kb_version")
             return 1, True
@@ -260,13 +262,17 @@ class RedisDistributedLayer:
 
     # ==================== 4. SSE 断线重连事件缓冲（Redis Streams + 归属隔离 + Last-Event-ID） ====================
 
-    def register_sse_owner(self, run_id: str, *, tenant_id: str, user_id: str, ttl_sec: int = 360) -> None:
+    def register_sse_owner(
+        self, run_id: str, *, tenant_id: str, user_id: str, ttl_sec: int = 360
+    ) -> None:
         """记录 SSE run_id 归属（租户+用户），防止跨用户重放或向他人流注入伪造帧。"""
         exp = time.time() + ttl_sec
         with self._owner_lock:
             if len(self._local_sse_owners) > 2048:
                 now = time.time()
-                self._local_sse_owners = {k: v for k, v in self._local_sse_owners.items() if v[2] > now}
+                self._local_sse_owners = {
+                    k: v for k, v in self._local_sse_owners.items() if v[2] > now
+                }
                 while len(self._local_sse_owners) >= 2048:
                     self._local_sse_owners.pop(next(iter(self._local_sse_owners)), None)
             self._local_sse_owners[run_id] = (tenant_id, user_id, exp)
@@ -301,7 +307,9 @@ class RedisDistributedLayer:
                 if not raw:
                     return False
                 owner = json.loads(raw)
-                return owner.get("tenant_id") == tenant_id and (is_admin or owner.get("user_id") == user_id)
+                return owner.get("tenant_id") == tenant_id and (
+                    is_admin or owner.get("user_id") == user_id
+                )
             except Exception:  # noqa: BLE001
                 record_redis_fail_open("verify_sse_owner")
                 return False
@@ -364,7 +372,9 @@ class RedisDistributedLayer:
         if self._client is None:
             return True, True
         try:
-            ok = self._client.set(f"boardops:jwt_revoked:{jti}", "1", nx=True, ex=max(60, int(ttl_sec)))
+            ok = self._client.set(
+                f"boardops:jwt_revoked:{jti}", "1", nx=True, ex=max(60, int(ttl_sec))
+            )
             return bool(ok), False
         except Exception:  # noqa: BLE001
             record_redis_fail_open("consume_jti_once")

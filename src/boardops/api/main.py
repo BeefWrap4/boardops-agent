@@ -148,6 +148,7 @@ async def _lifespan(_app: FastAPI):
         and not cfg.demo_mode
         and not os.getenv("PYTEST_CURRENT_TEST")
     ):
+
         def _bg_warmup() -> None:
             try:
                 rag = get_rag_v2_engine()
@@ -224,12 +225,19 @@ async def _attach_instance_header(request: Request, call_next):
         sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
         origin = (request.headers.get("origin") or "").strip()
         if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
-            return JSONResponse(status_code=403, content={"detail": "跨站或跨子域写请求被 CSRF 防护策略拒绝。"})
+            return JSONResponse(
+                status_code=403, content={"detail": "跨站或跨子域写请求被 CSRF 防护策略拒绝。"}
+            )
         if origin:
             if origin.lower() == "null":
-                return JSONResponse(status_code=403, content={"detail": "Origin=null 沙箱来源写请求被 CSRF 防护策略拒绝。"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Origin=null 沙箱来源写请求被 CSRF 防护策略拒绝。"},
+                )
             parsed_origin = urlparse(origin)
-            origin_auth = _normalize_origin_authority(parsed_origin.scheme or "", parsed_origin.netloc or "")
+            origin_auth = _normalize_origin_authority(
+                parsed_origin.scheme or "", parsed_origin.netloc or ""
+            )
             expected_scheme = "https" if _is_https_request(request) else "http"
             peer = request.client.host if request.client else "unknown"
             xfh = (
@@ -240,11 +248,16 @@ async def _attach_instance_header(request: Request, call_next):
             req_host_raw = xfh or request.headers.get("host") or request.url.netloc or ""
             expected_auth = _normalize_origin_authority(expected_scheme, req_host_raw)
             if origin_auth is None or expected_auth is None or origin_auth != expected_auth:
-                return JSONResponse(status_code=403, content={"detail": "Origin 协议或 Host 与当前服务不一致，已拦截跨源写请求。"})
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Origin 协议或 Host 与当前服务不一致，已拦截跨源写请求。"},
+                )
         elif not sec_fetch_site and request.url.path not in ("/auth/login", "/auth/oidc/exchange"):
             return JSONResponse(
                 status_code=403,
-                content={"detail": "Cookie 鉴权写请求缺少 Origin 或 Sec-Fetch-Site 防护头，已拒绝。"},
+                content={
+                    "detail": "Cookie 鉴权写请求缺少 Origin 或 Sec-Fetch-Site 防护头，已拒绝。"
+                },
             )
 
     response = await call_next(request)
@@ -253,8 +266,12 @@ async def _attach_instance_header(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if _is_https_request(request):
-        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    if request.url.path.startswith("/static/") and not request.url.path.startswith("/static/vendor/"):
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+    if request.url.path.startswith("/static/") and not request.url.path.startswith(
+        "/static/vendor/"
+    ):
         # 未带内容哈希的前端静态资源强制走 ETag/304 协商，防滚动部署后浏览器启发式磁盘缓存命中旧样式/脚本
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
@@ -575,7 +592,9 @@ def _enforce_demo_rate_limit(request: Request) -> None:
         )
 
 
-def _enforce_login_rate_limit(request: Request, username: str, *, check_account: bool = True) -> None:
+def _enforce_login_rate_limit(
+    request: Request, username: str, *, check_account: bool = True
+) -> None:
     """登录与 OIDC 接口防暴力破解及 PBKDF2 CPU 耗尽门控（分布式 Redis 失败锁定 + 分层 IP/账号限流）。"""
     client_ip = _extract_client_ip(request)
     uname = username.strip().lower()[:64]
@@ -585,14 +604,22 @@ def _enforce_login_rate_limit(request: Request, username: str, *, check_account:
 
     redis_layer = get_redis_layer()
     if redis_layer.enabled:
-        allowed_ip, _, degraded_ip = redis_layer.check_rate_limit(f"login:attempt:{ip_key}", limit=30, window_sec=60)
+        allowed_ip, _, degraded_ip = redis_layer.check_rate_limit(
+            f"login:attempt:{ip_key}", limit=30, window_sec=60
+        )
         if not degraded_ip and not allowed_ip:
             raise HTTPException(status_code=429, detail="当前 IP 登录尝试过于频繁，请稍后再试。")
-        ip_fails, degraded_ipf = redis_layer.get_rate_limit_count(f"login:fail:{ip_key}", window_sec=60)
+        ip_fails, degraded_ipf = redis_layer.get_rate_limit_count(
+            f"login:fail:{ip_key}", window_sec=60
+        )
         if not degraded_ipf and ip_fails >= 25:
-            raise HTTPException(status_code=429, detail="当前 IP 登录失败次数过多，请 1 分钟后再试。")
+            raise HTTPException(
+                status_code=429, detail="当前 IP 登录失败次数过多，请 1 分钟后再试。"
+            )
         if check_account and uname:
-            u_fails, degraded_uf = redis_layer.get_rate_limit_count(f"login:fail:{user_key}", window_sec=60)
+            u_fails, degraded_uf = redis_layer.get_rate_limit_count(
+                f"login:fail:{user_key}", window_sec=60
+            )
             if not degraded_uf and u_fails >= 10:
                 raise HTTPException(status_code=429, detail="登录失败次数过多，请 1 分钟后再试。")
             allowed_pair, _, degraded_pair = redis_layer.check_rate_limit(
@@ -605,18 +632,30 @@ def _enforce_login_rate_limit(request: Request, username: str, *, check_account:
                 f"login:attempt:{acct_key}", limit=120, window_sec=60
             )
             if not degraded_acct and not allowed_acct:
-                raise HTTPException(status_code=429, detail="目标账号登录尝试过于频繁，请稍后再试。")
+                raise HTTPException(
+                    status_code=429, detail="目标账号登录尝试过于频繁，请稍后再试。"
+                )
 
-    if not _check_local_sliding_window(_LOGIN_ATTEMPT_BUCKETS, ip_key, limit=30, window_sec=60.0, record=True):
+    if not _check_local_sliding_window(
+        _LOGIN_ATTEMPT_BUCKETS, ip_key, limit=30, window_sec=60.0, record=True
+    ):
         raise HTTPException(status_code=429, detail="当前 IP 登录尝试过于频繁，请稍后再试。")
-    if not _check_local_sliding_window(_LOGIN_FAIL_BUCKETS, ip_key, limit=25, window_sec=60.0, record=False):
+    if not _check_local_sliding_window(
+        _LOGIN_FAIL_BUCKETS, ip_key, limit=25, window_sec=60.0, record=False
+    ):
         raise HTTPException(status_code=429, detail="当前 IP 登录失败次数过多，请稍后再试。")
     if check_account and uname:
-        if not _check_local_sliding_window(_LOGIN_ATTEMPT_BUCKETS, user_key, limit=15, window_sec=60.0, record=True):
+        if not _check_local_sliding_window(
+            _LOGIN_ATTEMPT_BUCKETS, user_key, limit=15, window_sec=60.0, record=True
+        ):
             raise HTTPException(status_code=429, detail="该账号登录尝试过于频繁，请稍后再试。")
-        if not _check_local_sliding_window(_LOGIN_ATTEMPT_BUCKETS, acct_key, limit=120, window_sec=60.0, record=True):
+        if not _check_local_sliding_window(
+            _LOGIN_ATTEMPT_BUCKETS, acct_key, limit=120, window_sec=60.0, record=True
+        ):
             raise HTTPException(status_code=429, detail="目标账号登录尝试过于频繁，请稍后再试。")
-        if not _check_local_sliding_window(_LOGIN_FAIL_BUCKETS, user_key, limit=10, window_sec=60.0, record=False):
+        if not _check_local_sliding_window(
+            _LOGIN_FAIL_BUCKETS, user_key, limit=10, window_sec=60.0, record=False
+        ):
             raise HTTPException(status_code=429, detail="登录失败次数过多，请 1 分钟后再试。")
 
 
@@ -627,7 +666,9 @@ def _record_login_failure(request: Request, username: str, *, record_account: bo
     if redis_layer.enabled:
         redis_layer.check_rate_limit(f"login:fail:ip:{client_ip}", limit=100, window_sec=60)
         if record_account and uname:
-            redis_layer.check_rate_limit(f"login:fail:u:{client_ip}:{uname}", limit=100, window_sec=60)
+            redis_layer.check_rate_limit(
+                f"login:fail:u:{client_ip}:{uname}", limit=100, window_sec=60
+            )
     _check_local_sliding_window(
         _LOGIN_FAIL_BUCKETS, f"ip:{client_ip}", limit=100, window_sec=60.0, record=True
     )
@@ -795,7 +836,9 @@ def get_quota_manager() -> FinOpsQuotaManager:
     if _QUOTA_MANAGER is None:
         with _SINGLETON_LOCK:
             if _QUOTA_MANAGER is None:
-                _QUOTA_MANAGER = FinOpsQuotaManager(get_trace_store(), get_redis_layer(), get_settings())
+                _QUOTA_MANAGER = FinOpsQuotaManager(
+                    get_trace_store(), get_redis_layer(), get_settings()
+                )
     return _QUOTA_MANAGER
 
 
@@ -890,7 +933,9 @@ def _register_chat_orchestrator_delegators(loop: UniversalAgentLoop) -> None:
             owner_user_id=principal.user_id,
         )
 
-    loop.register_fastpath_delegator("hardware_fastpath", _hw_fastpath_matcher, _hw_fastpath_streamer)
+    loop.register_fastpath_delegator(
+        "hardware_fastpath", _hw_fastpath_matcher, _hw_fastpath_streamer
+    )
     loop.register_approval_delegator(
         "langgraph_thread_approval",
         lambda tid: not tid.startswith("ckpt_"),
@@ -935,7 +980,9 @@ def _resolve_principal(request: Request, *, require_explicit: bool = False) -> P
     raw_auth = request.headers.get("authorization")
     tok = _extract_bearer_token(request)
     if raw_auth is not None and not tok:
-        raise HTTPException(status_code=401, detail="无效的 Authorization 请求头格式（仅支持非空 Bearer Token）。")
+        raise HTTPException(
+            status_code=401, detail="无效的 Authorization 请求头格式（仅支持非空 Bearer Token）。"
+        )
     if tok:
         principal = auth_svc.authenticate_token(tok)
         if principal is None:
@@ -943,7 +990,9 @@ def _resolve_principal(request: Request, *, require_explicit: bool = False) -> P
         return principal
 
     if settings.auth_mode == "required" or require_explicit:
-        raise HTTPException(status_code=401, detail="未认证请求：请先通过 /auth/login 登录或携带有效 Bearer Token。")
+        raise HTTPException(
+            status_code=401, detail="未认证请求：请先通过 /auth/login 登录或携带有效 Bearer Token。"
+        )
 
     # AUTH_MODE=demo_impersonate 无头兼容回退：强制最小权限 L0 guest 且不触发审计写放大
     res = auth_svc.demo_switch("guest_user", record_audit=False)
@@ -990,7 +1039,11 @@ def _resolve_effective_provider_model(
     settings = get_settings()
     if provider is not None:
         eff_provider: ProviderName = provider
-    elif settings.demo_mode and settings.default_llm_provider == "local" and settings.gemini_api_key.strip():
+    elif (
+        settings.demo_mode
+        and settings.default_llm_provider == "local"
+        and settings.gemini_api_key.strip()
+    ):
         eff_provider = "gemini"
     else:
         eff_provider = settings.default_llm_provider
@@ -1060,11 +1113,15 @@ def _reserve_llm_inflight(principal: Principal, est_tokens: int = 384):
         qm.release_inflight(principal, reserved, day=day)
 
 
-def _filter_permitted_plugins_with_mcp(principal: Principal, requested: list[str] | None) -> list[str]:
+def _filter_permitted_plugins_with_mcp(
+    principal: Principal, requested: list[str] | None
+) -> list[str]:
     """过滤受权插件并保留显式指定的外部 MCP 白名单（`mcp-*`/`mcp_*`），杜绝静默剥离导致 Fail-Open。"""
     reg = get_plugin_registry()
     permitted = [
-        p.name for p in reg.resolve_enabled(requested) if can_use_plugin(principal, p.name, p.access_mode)
+        p.name
+        for p in reg.resolve_enabled(requested)
+        if can_use_plugin(principal, p.name, p.access_mode)
     ]
     if requested:
         pol = get_role_policy(principal.role)
@@ -1074,7 +1131,11 @@ def _filter_permitted_plugins_with_mcp(principal: Principal, requested: list[str
         if can_mcp:
             for raw_ep in requested:
                 ep = str(raw_ep or "").strip()
-                if ep.startswith(("mcp-", "mcp_")) and ep not in permitted and can_use_plugin(principal, ep, "read-only"):
+                if (
+                    ep.startswith(("mcp-", "mcp_"))
+                    and ep not in permitted
+                    and can_use_plugin(principal, ep, "read-only")
+                ):
                     permitted.append(ep)
     return permitted
 
@@ -1117,7 +1178,19 @@ def _should_use_hardware_fastpath(
     """混合执行分流：显式硬件图纸/场景/斜杠快路径保留 8B DPO 确定性通道，其余所有通用与自然对话交由 UniversalAgentLoop 自主调度。"""
     msg = req.message.strip()
     low = msg.lower()
-    if low.startswith(("/use ", "/plugin ", "/inspect", "/triage", "/oam", "/upgrade", "/code", "/bringup", "/debugpatch")):
+    if low.startswith(
+        (
+            "/use ",
+            "/plugin ",
+            "/inspect",
+            "/triage",
+            "/oam",
+            "/upgrade",
+            "/code",
+            "/bringup",
+            "/debugpatch",
+        )
+    ):
         return False
     if req.preset_diagram_id or req.image_base64 or req.scenario_id:
         return True
@@ -1183,5 +1256,3 @@ from boardops.api.routers.chat import _resolve_principal_workspace_dir  # noqa: 
 
 for _router in ALL_ROUTERS:
     app.include_router(_router)
-
-

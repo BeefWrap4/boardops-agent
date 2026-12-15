@@ -15,7 +15,9 @@ _JWT_ISSUER = "boardops-agent"
 _JWT_AUDIENCE = "boardops-api"
 
 
-def _hkdf_sha256(ikm: bytes, *, info: bytes, salt: bytes = b"boardops-hkdf-v4", length: int = 32) -> bytes:
+def _hkdf_sha256(
+    ikm: bytes, *, info: bytes, salt: bytes = b"boardops-hkdf-v4", length: int = 32
+) -> bytes:
     """RFC 5869 HKDF-SHA256 密钥派生（零第三方依赖），实现加密键与认证键域分离。"""
     prk = hmac.new(salt, ikm, hashlib.sha256).digest()
     okm = bytearray()
@@ -79,8 +81,12 @@ def encode_jwt(
         "iss": issuer,
         "aud": audience,
     }
-    header_b64 = _b64u_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
-    payload_b64 = _b64u_encode(json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    header_b64 = _b64u_encode(
+        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8")
+    )
+    payload_b64 = _b64u_encode(
+        json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
     sig = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
     return f"{header_b64}.{payload_b64}.{_b64u_encode(sig)}"
@@ -201,7 +207,9 @@ def decrypt_secret_json(
         aad_framed = len(aad_bytes).to_bytes(4, "big") + aad_bytes
         expected = hmac.new(mac_key, aad_framed + nonce + ct, hashlib.sha256).digest()
         if not hmac.compare_digest(expected, tag):
-            legacy_expected = hmac.new(mac_key, aad_bytes + b"|" + nonce + ct, hashlib.sha256).digest()
+            legacy_expected = hmac.new(
+                mac_key, aad_bytes + b"|" + nonce + ct, hashlib.sha256
+            ).digest()
             if not (allow_legacy and hmac.compare_digest(legacy_expected, tag)):
                 raise ValueError("Secret envelope authentication tag mismatch")
         stream = bytearray()

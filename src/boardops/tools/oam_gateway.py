@@ -26,7 +26,9 @@ FIRMWARE_CATALOG_PATH = _PROJECT_ROOT / "data" / "oam" / "firmware_catalog.json"
 
 _VERSION_RE = re.compile(r"^V\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-_WHITELISTED_READ_COMMANDS = frozenset({"DSP TOPO", "DSP MODSTAT", "DSP OPTLINK", "DSP DBGINFO", "DSP SESSIONS"})
+_WHITELISTED_READ_COMMANDS = frozenset(
+    {"DSP TOPO", "DSP MODSTAT", "DSP OPTLINK", "DSP DBGINFO", "DSP SESSIONS"}
+)
 
 
 def _default_station_state() -> dict[str, dict[str, Any]]:
@@ -47,8 +49,20 @@ def _default_station_state() -> dict[str, dict[str, Any]]:
                 "B": {"version": "V2.3.1", "state": "STANDBY_READY", "boot_count": 4},
             },
             "optical_links": [
-                {"port": "CPRI0", "peer": "HUB-01", "rx_power_dbm": -6.2, "tx_power_dbm": -2.1, "link_state": "UP"},
-                {"port": "CPRI1", "peer": "HUB-02", "rx_power_dbm": -5.8, "tx_power_dbm": -2.0, "link_state": "UP"},
+                {
+                    "port": "CPRI0",
+                    "peer": "HUB-01",
+                    "rx_power_dbm": -6.2,
+                    "tx_power_dbm": -2.1,
+                    "link_state": "UP",
+                },
+                {
+                    "port": "CPRI1",
+                    "peer": "HUB-02",
+                    "rx_power_dbm": -5.8,
+                    "tx_power_dbm": -2.0,
+                    "link_state": "UP",
+                },
             ],
             "debug_telemetry": {
                 "watchdog_margin_ms": 14800,
@@ -72,9 +86,27 @@ def _default_station_state() -> dict[str, dict[str, Any]]:
                 "B": {"version": "V2.3.1", "state": "STANDBY_READY", "boot_count": 9},
             },
             "optical_links": [
-                {"port": "UPLINK0", "peer": "BBU-01", "rx_power_dbm": -6.0, "tx_power_dbm": -2.2, "link_state": "UP"},
-                {"port": "OPT1", "peer": "RRU-01", "rx_power_dbm": -13.1, "tx_power_dbm": -2.5, "link_state": "FLAPPING"},
-                {"port": "OPT2", "peer": "RRU-02", "rx_power_dbm": -7.4, "tx_power_dbm": -2.3, "link_state": "UP"},
+                {
+                    "port": "UPLINK0",
+                    "peer": "BBU-01",
+                    "rx_power_dbm": -6.0,
+                    "tx_power_dbm": -2.2,
+                    "link_state": "UP",
+                },
+                {
+                    "port": "OPT1",
+                    "peer": "RRU-01",
+                    "rx_power_dbm": -13.1,
+                    "tx_power_dbm": -2.5,
+                    "link_state": "FLAPPING",
+                },
+                {
+                    "port": "OPT2",
+                    "peer": "RRU-02",
+                    "rx_power_dbm": -7.4,
+                    "tx_power_dbm": -2.3,
+                    "link_state": "UP",
+                },
             ],
             "debug_telemetry": {
                 "cpri_elastic_buf_underflow_cnt": 17,
@@ -98,8 +130,20 @@ def _default_station_state() -> dict[str, dict[str, Any]]:
                 "B": {"version": "V2.4.0", "state": "STANDBY_READY", "boot_count": 3},
             },
             "optical_links": [
-                {"port": "UPLINK0", "peer": "BBU-01", "rx_power_dbm": -5.9, "tx_power_dbm": -2.1, "link_state": "UP"},
-                {"port": "OPT1", "peer": "RRU-03", "rx_power_dbm": -6.8, "tx_power_dbm": -2.2, "link_state": "UP"},
+                {
+                    "port": "UPLINK0",
+                    "peer": "BBU-01",
+                    "rx_power_dbm": -5.9,
+                    "tx_power_dbm": -2.1,
+                    "link_state": "UP",
+                },
+                {
+                    "port": "OPT1",
+                    "peer": "RRU-03",
+                    "rx_power_dbm": -6.8,
+                    "tx_power_dbm": -2.2,
+                    "link_state": "UP",
+                },
             ],
             "debug_telemetry": {"cpri_elastic_buf_underflow_cnt": 0},
             "upgrade_history": [],
@@ -119,7 +163,13 @@ def _default_station_state() -> dict[str, dict[str, Any]]:
                 "B": {"version": "V2.3.1", "state": "STANDBY_READY", "boot_count": 11},
             },
             "optical_links": [
-                {"port": "UPLINK0", "peer": "HUB-01", "rx_power_dbm": -12.9, "tx_power_dbm": -2.6, "link_state": "FLAPPING"},
+                {
+                    "port": "UPLINK0",
+                    "peer": "HUB-01",
+                    "rx_power_dbm": -12.9,
+                    "tx_power_dbm": -2.6,
+                    "link_state": "FLAPPING",
+                },
             ],
             "debug_telemetry": {
                 "pll_device": "PLL_LMK04828",
@@ -143,7 +193,13 @@ def _default_station_state() -> dict[str, dict[str, Any]]:
                 "B": {"version": "V2.3.0", "state": "STANDBY_READY", "boot_count": 5},
             },
             "optical_links": [
-                {"port": "UPLINK0", "peer": "HUB-01", "rx_power_dbm": -7.2, "tx_power_dbm": -2.2, "link_state": "UP"},
+                {
+                    "port": "UPLINK0",
+                    "peer": "HUB-01",
+                    "rx_power_dbm": -7.2,
+                    "tx_power_dbm": -2.2,
+                    "link_state": "UP",
+                },
             ],
             "debug_telemetry": {
                 "rf_telemetry_daemon_rss_mb": 71.2,
@@ -167,9 +223,18 @@ def _default_station_state() -> dict[str, dict[str, Any]]:
                 "B": {"version": "V2.4.0", "state": "STANDBY_READY", "boot_count": 2},
             },
             "optical_links": [
-                {"port": "UPLINK0", "peer": "HUB-02", "rx_power_dbm": -6.7, "tx_power_dbm": -2.1, "link_state": "UP"},
+                {
+                    "port": "UPLINK0",
+                    "peer": "HUB-02",
+                    "rx_power_dbm": -6.7,
+                    "tx_power_dbm": -2.1,
+                    "link_state": "UP",
+                },
             ],
-            "debug_telemetry": {"rf_telemetry_daemon_rss_mb": 47.8, "last_reset_reason": "POWER_ON"},
+            "debug_telemetry": {
+                "rf_telemetry_daemon_rss_mb": 47.8,
+                "last_reset_reason": "POWER_ON",
+            },
             "upgrade_history": [],
         },
     }
@@ -199,7 +264,10 @@ class StationOAMGateway:
     def _load_catalog(self) -> dict[str, Any]:
         if self._catalog_path.exists():
             return json.loads(self._catalog_path.read_text(encoding="utf-8"))
-        return {"portal_allowlist_hosts": ["artifacts.intranet.local", "releases.oam.internal"], "packages": []}
+        return {
+            "portal_allowlist_hosts": ["artifacts.intranet.local", "releases.oam.internal"],
+            "packages": [],
+        }
 
     def _reap_expired_sessions_locked(self) -> None:
         now = time.monotonic()
@@ -265,8 +333,12 @@ class StationOAMGateway:
             }
 
     @contextmanager
-    def session_scope(self, *, owner: str, purpose: str, ttl_sec: float = 15.0, exclusive: bool = False):
-        lease = self.acquire_session_lease(owner=owner, purpose=purpose, ttl_sec=ttl_sec, exclusive=exclusive)
+    def session_scope(
+        self, *, owner: str, purpose: str, ttl_sec: float = 15.0, exclusive: bool = False
+    ):
+        lease = self.acquire_session_lease(
+            owner=owner, purpose=purpose, ttl_sec=ttl_sec, exclusive=exclusive
+        )
         try:
             yield lease
         finally:
@@ -314,7 +386,11 @@ class StationOAMGateway:
                             ],
                         }
                     elif cmd_norm == "DSP MODSTAT":
-                        mods = [self._modules[target_mod]] if target_mod else list(self._modules.values())
+                        mods = (
+                            [self._modules[target_mod]]
+                            if target_mod
+                            else list(self._modules.values())
+                        )
                         data = [
                             {
                                 "module_id": m["module_id"],
@@ -329,13 +405,24 @@ class StationOAMGateway:
                             for m in mods
                         ]
                     elif cmd_norm == "DSP OPTLINK":
-                        mods = [self._modules[target_mod]] if target_mod else list(self._modules.values())
+                        mods = (
+                            [self._modules[target_mod]]
+                            if target_mod
+                            else list(self._modules.values())
+                        )
                         data = [
-                            {"module_id": m["module_id"], "optical_links": copy.deepcopy(m["optical_links"])}
+                            {
+                                "module_id": m["module_id"],
+                                "optical_links": copy.deepcopy(m["optical_links"]),
+                            }
                             for m in mods
                         ]
                     else:  # DSP DBGINFO（标准化测试/硬件调试回显查询）
-                        mods = [self._modules[target_mod]] if target_mod else list(self._modules.values())
+                        mods = (
+                            [self._modules[target_mod]]
+                            if target_mod
+                            else list(self._modules.values())
+                        )
                         data = [
                             {
                                 "module_id": m["module_id"],
@@ -360,7 +447,9 @@ class StationOAMGateway:
         mod_key = str(module_id or "").strip().upper()
         try:
             with (
-                self.session_scope(owner=owner, purpose=f"INSPECT_BANKS:{mod_key}", ttl_sec=10.0) as lease,
+                self.session_scope(
+                    owner=owner, purpose=f"INSPECT_BANKS:{mod_key}", ttl_sec=10.0
+                ) as lease,
                 self._lock,
             ):
                 mod = self._modules.get(mod_key)
@@ -403,9 +492,16 @@ class StationOAMGateway:
         with self._lock:
             mod = self._modules.get(mod_key)
             if not mod:
-                return {"ok": False, "verified": False, "error": f"未知目标模块：{mod_key}", "available_modules": sorted(self._modules)}
+                return {
+                    "ok": False,
+                    "verified": False,
+                    "error": f"未知目标模块：{mod_key}",
+                    "available_modules": sorted(self._modules),
+                }
             expected_type = str(mod["module_type"])
-            allow_hosts = {str(h).lower() for h in (self._catalog.get("portal_allowlist_hosts") or [])}
+            allow_hosts = {
+                str(h).lower() for h in (self._catalog.get("portal_allowlist_hosts") or [])
+            }
             packages = list(self._catalog.get("packages") or [])
 
         src = str(source_type or "artifact_portal").strip().lower()
@@ -425,12 +521,21 @@ class StationOAMGateway:
                     }
             matched = None
             if package_id:
-                matched = next((p for p in packages if p.get("package_id") == package_id.strip()), None)
+                matched = next(
+                    (p for p in packages if p.get("package_id") == package_id.strip()), None
+                )
             elif portal_url:
-                matched = next((p for p in packages if p.get("portal_url") == portal_url.strip()), None)
+                matched = next(
+                    (p for p in packages if p.get("portal_url") == portal_url.strip()), None
+                )
             elif version:
                 matched = next(
-                    (p for p in packages if p.get("version") == version.strip() and p.get("module_type") == expected_type),
+                    (
+                        p
+                        for p in packages
+                        if p.get("version") == version.strip()
+                        and p.get("module_type") == expected_type
+                    ),
                     None,
                 )
             if matched is not None:
@@ -454,7 +559,11 @@ class StationOAMGateway:
                     "verified": False,
                     "error": f"内网制品库中未找到匹配 {mod_key}({expected_type}) 的版本包",
                     "available_packages": [
-                        {"package_id": p["package_id"], "module_type": p["module_type"], "version": p["version"]}
+                        {
+                            "package_id": p["package_id"],
+                            "module_type": p["module_type"],
+                            "version": p["version"],
+                        }
                         for p in packages
                     ],
                 }
@@ -488,9 +597,17 @@ class StationOAMGateway:
             digest = str(sha256 or "").strip().lower()
             fname = str(filename or "").strip()
             if not ver or not _VERSION_RE.match(ver):
-                return {"ok": False, "verified": False, "error": f"开发者自打包版本号格式非法（需类似 V2.4.1-dev1）：{ver}"}
+                return {
+                    "ok": False,
+                    "verified": False,
+                    "error": f"开发者自打包版本号格式非法（需类似 V2.4.1-dev1）：{ver}",
+                }
             if not _SHA256_RE.match(digest):
-                return {"ok": False, "verified": False, "error": "开发者自打包必须提供合法 64 位 SHA-256 校验和。"}
+                return {
+                    "ok": False,
+                    "verified": False,
+                    "error": "开发者自打包必须提供合法 64 位 SHA-256 校验和。",
+                }
             if not fname or ".." in fname or "/" in fname or "\\" in fname:
                 return {"ok": False, "verified": False, "error": f"非法自打包文件名：{fname}"}
             if not fname.lower().startswith(expected_type.lower()):
@@ -517,11 +634,17 @@ class StationOAMGateway:
                     "origin": "dev_unverified",
                     "sha256": digest,
                     "signed": False,
-                    "self_check_outcome": "FAIL_WATCHDOG_STALL" if "faulty" in ver.lower() else "PASS",
+                    "self_check_outcome": "FAIL_WATCHDOG_STALL"
+                    if "faulty" in ver.lower()
+                    else "PASS",
                 },
             }
 
-        return {"ok": False, "verified": False, "error": f"不支持的版本包来源类型：{src}（仅支持 artifact_portal / developer_bundle）"}
+        return {
+            "ok": False,
+            "verified": False,
+            "error": f"不支持的版本包来源类型：{src}（仅支持 artifact_portal / developer_bundle）",
+        }
 
     def execute_standby_upgrade_and_switch(
         self,
@@ -645,7 +768,9 @@ class StationOAMGateway:
                     mod["banks"][prev_active_bank]["state"] = "STANDBY_READY"
                     mod["active_bank"] = standby_bank
                     mod["status"] = "ONLINE"
-                    steps.append("5. 启动健康自检通过（watchdog=OK, blackbox=CLEAN, link=UP），正式提交新主区")
+                    steps.append(
+                        "5. 启动健康自检通过（watchdog=OK, blackbox=CLEAN, link=UP），正式提交新主区"
+                    )
                     audit_rec = {
                         "timestamp": now_iso,
                         "approver": approver,
@@ -685,7 +810,9 @@ class StationOAMGateway:
                 }
                 mod["active_bank"] = prev_active_bank
                 mod["banks"][prev_active_bank]["state"] = "ACTIVE_HEALTHY"
-                steps.append(f"5. 启动健康自检失败（{self_check}），触发防变砖保护自动回切至原主区 Bank {prev_active_bank}({prev_active_version})")
+                steps.append(
+                    f"5. 启动健康自检失败（{self_check}），触发防变砖保护自动回切至原主区 Bank {prev_active_bank}({prev_active_version})"
+                )
                 audit_rec = {
                     "timestamp": now_iso,
                     "approver": approver,
@@ -718,7 +845,12 @@ class StationOAMGateway:
                     "banks": copy.deepcopy(mod["banks"]),
                 }
         except SessionPoolExhaustedError as exc:
-            return {"ok": False, "executed": False, "error": str(exc), "session_pool": self.get_session_pool_status()}
+            return {
+                "ok": False,
+                "executed": False,
+                "error": str(exc),
+                "session_pool": self.get_session_pool_status(),
+            }
 
 
 _GLOBAL_OAM_GATEWAY = StationOAMGateway(max_sessions=3)

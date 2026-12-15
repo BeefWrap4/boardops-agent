@@ -238,9 +238,18 @@ def test_m3_sparse_vector_determinism_and_chunk_acl() -> None:
     guest = ACLContext(user_dept="guest", security_clearance=0)
     rf_eng = ACLContext(user_dept="rf_hw", security_clearance=2)
 
-    assert chunk_allowed_for_acl({"allowed_depts": ecn_depts, "security_level": ecn_lvl}, guest) is False
-    assert chunk_allowed_for_acl({"allowed_depts": pdf_depts, "security_level": pdf_lvl}, guest) is True
-    assert chunk_allowed_for_acl({"allowed_depts": ecn_depts, "security_level": ecn_lvl}, rf_eng) is True
+    assert (
+        chunk_allowed_for_acl({"allowed_depts": ecn_depts, "security_level": ecn_lvl}, guest)
+        is False
+    )
+    assert (
+        chunk_allowed_for_acl({"allowed_depts": pdf_depts, "security_level": pdf_lvl}, guest)
+        is True
+    )
+    assert (
+        chunk_allowed_for_acl({"allowed_depts": ecn_depts, "security_level": ecn_lvl}, rf_eng)
+        is True
+    )
 
 
 def test_m4_standalone_mcp_streamable_http_security_and_idempotency(monkeypatch) -> None:
@@ -262,7 +271,10 @@ def test_m4_standalone_mcp_streamable_http_security_and_idempotency(monkeypatch)
                 # 0) 缺失 Bearer 令牌必须被 Fail-Closed 拦截 (401)
                 r_no_bearer = client.post(
                     "/mcp",
-                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json, text/event-stream",
+                    },
                     json={"jsonrpc": "2.0", "id": "0", "method": "tools/list", "params": {}},
                 )
                 assert r_no_bearer.status_code == 401
@@ -337,7 +349,11 @@ def test_m4_standalone_mcp_streamable_http_security_and_idempotency(monkeypatch)
                 assert results[0]["executed"] is True and results[0]["idempotent_replay"] is False
                 assert results[1]["idempotent_replay"] is True
                 assert results[2]["idempotent_replay"] is True
-                assert results[0]["execution_id"] == results[1]["execution_id"] == results[2]["execution_id"]
+                assert (
+                    results[0]["execution_id"]
+                    == results[1]["execution_id"]
+                    == results[2]["execution_id"]
+                )
                 assert get_write_execution_count(f"sim_unlock_spi_lock:{idem_key}") == 1
 
                 # 3) 拿同一令牌换一个新 idempotency_key 企图跨次重放 -> 严格 403 拒绝
@@ -424,6 +440,10 @@ def test_m5_alarm_storm_window_outbox_and_dlq() -> None:
             assert res["status"] == "DLQ_FAILED" and res["attempts"] == 3
             assert len(dlq_captured) == 1 and dlq_captured[0]["dlq_topic"] == "rag.ingest.dlq"
             job_row = store.get_ingest_job(job_info["job_id"])
-            assert job_row is not None and job_row["status"] == "DLQ_FAILED" and job_row["retry_count"] == 3
+            assert (
+                job_row is not None
+                and job_row["status"] == "DLQ_FAILED"
+                and job_row["retry_count"] == 3
+            )
         finally:
             store.close()

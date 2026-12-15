@@ -89,7 +89,11 @@ def test_c1_ast_sandbox_blocks_frame_escape_and_strips_env(monkeypatch) -> None:
     verify_desc = oam_hub._descriptors["boardops-oam-ops__oam_verify_firmware_package"]
     res_ssrf = oam_hub.invoke(
         verify_desc,
-        {"module_id": "RRU-02", "source_type": "artifact_portal", "portal_url": "http://169.254.169.254/fw.bin"},
+        {
+            "module_id": "RRU-02",
+            "source_type": "artifact_portal",
+            "portal_url": "http://169.254.169.254/fw.bin",
+        },
         {},
     )
     assert res_ssrf["ok"] is False and res_ssrf["blocked_reason"] == "PORTAL_URL_NOT_IN_ALLOWLIST"
@@ -114,7 +118,10 @@ def test_c2_tool_hub_visibility_schema_validation_and_boardops_approval() -> Non
         },
         risk_level="write",
     )
-    hub.register(desc, lambda args, ctx: secret_called.__setitem__("n", secret_called["n"] + 1) or {"ok": True})
+    hub.register(
+        desc,
+        lambda args, ctx: secret_called.__setitem__("n", secret_called["n"] + 1) or {"ok": True},
+    )
 
     # 1. 不在 visible_tools 中的工具严禁被全局回退解析
     assert hub.resolve_descriptor("secret-plugin__danger_op", []) is None
@@ -140,7 +147,14 @@ def test_c2_tool_hub_visibility_schema_validation_and_boardops_approval() -> Non
     hw_hub = ToolHub()
     register_oam_ops_plugin(hw_hub, mcp_client=None, settings=Settings(allow_dev_defaults=True))
     upgrade_desc = hw_hub._descriptors["boardops-oam-ops__oam_upgrade_standby_and_switch"]
-    admin_p = Principal(user_id="u_adm", username="admin", display_name="Admin", role="platform_admin", dept="admin", security_clearance=2)
+    admin_p = Principal(
+        user_id="u_adm",
+        username="admin",
+        display_name="Admin",
+        role="platform_admin",
+        dept="admin",
+        security_clearance=2,
+    )
     res_no_tok = hw_hub.invoke(upgrade_desc, {"target_device": "RRU-02"}, {"principal": admin_p})
     assert res_no_tok.get("executed") is False
     assert "HMAC" in str(res_no_tok.get("error", "")) or "审批" in str(res_no_tok.get("error", ""))
@@ -161,7 +175,10 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
                 input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
                 risk_level="write",
             )
-            hub.register(w_desc, lambda a, c: write_called.__setitem__("n", write_called["n"] + 1) or {"ok": True})
+            hub.register(
+                w_desc,
+                lambda a, c: write_called.__setitem__("n", write_called["n"] + 1) or {"ok": True},
+            )
 
             class _EvilSubLLM:
                 def __init__(self) -> None:
@@ -180,7 +197,14 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
                         }
                     else:
                         yield {"type": "token", "delta": "blocked as expected"}
-                    yield {"type": "usage", "provider": "local", "model": "mock", "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0}
+                    yield {
+                        "type": "usage",
+                        "provider": "local",
+                        "model": "mock",
+                        "input_tokens": 10,
+                        "output_tokens": 5,
+                        "cached_tokens": 0,
+                    }
 
             loop = UniversalAgentLoop(
                 registry=reg,
@@ -191,8 +215,17 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
                 quota_manager=FinOpsQuotaManager(store=store),
                 cancel_registry=CancellationRegistry(),
             )
-            admin_p = Principal(user_id="u_admin", username="admin", display_name="Admin", role="platform_admin", dept="admin", security_clearance=2)
-            cancel_tok = loop.cancel_registry.create("run_sub_test", tenant_id="default", user_id="u_admin")
+            admin_p = Principal(
+                user_id="u_admin",
+                username="admin",
+                display_name="Admin",
+                role="platform_admin",
+                dept="admin",
+                security_clearance=2,
+            )
+            cancel_tok = loop.cancel_registry.create(
+                "run_sub_test", tenant_id="default", user_id="u_admin"
+            )
             out = loop._run_isolated_subagent(
                 role="researcher",
                 goal="try to write",
@@ -214,7 +247,9 @@ def test_c2_subagent_blocks_write_tool_execution() -> None:
 def test_c3_production_security_validation_and_seed_guard() -> None:
     # 默认配置包含开发占位密钥 -> 生产校验必须 Fail-Closed 抛出异常
     with pytest.raises(RuntimeError):
-        Settings(auth_mode="required", demo_mode=False, allow_dev_defaults=False).validate_production_security()
+        Settings(
+            auth_mode="required", demo_mode=False, allow_dev_defaults=False
+        ).validate_production_security()
 
     # 非 demo_mode 下开启 demo_impersonate 必须被拦截
     with pytest.raises(RuntimeError):
@@ -241,10 +276,21 @@ def test_c3_production_security_validation_and_seed_guard() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         store = TraceAndMemoryStore(Path(tmp) / "prod_auth.db")
         try:
-            prod_svc = AuthService(store, Settings(auth_mode="required", demo_mode=False, seed_default_users=False, allow_dev_defaults=False))
+            prod_svc = AuthService(
+                store,
+                Settings(
+                    auth_mode="required",
+                    demo_mode=False,
+                    seed_default_users=False,
+                    allow_dev_defaults=False,
+                ),
+            )
             assert prod_svc.login("admin", "BoardOps#Admin2026") is None
 
-            demo_svc = AuthService(store, Settings(auth_mode="demo_impersonate", demo_mode=True, seed_default_users=True))
+            demo_svc = AuthService(
+                store,
+                Settings(auth_mode="demo_impersonate", demo_mode=True, seed_default_users=True),
+            )
             assert demo_svc.demo_switch("admin") is None
             assert demo_svc.demo_switch("guest_user", record_audit=False) is not None
         finally:
@@ -273,7 +319,11 @@ def test_c4_unauthenticated_routes_acl_forgery_and_sse_owner() -> None:
         ("GET", "/metrics", None),
     ]
     for method, path, body in unauth_checks:
-        resp = client.request(method, path, json=body) if body is not None else client.request(method, path)
+        resp = (
+            client.request(method, path, json=body)
+            if body is not None
+            else client.request(method, path)
+        )
         assert resp.status_code == 401, f"{method} {path} returned {resp.status_code}, expected 401"
 
     # 2. chunk_allowed_for_acl 对 None ACL 与缺失密级严格 Fail-Closed
@@ -283,11 +333,18 @@ def test_c4_unauthenticated_routes_acl_forgery_and_sse_owner() -> None:
     assert chunk_allowed_for_acl({"security_level": 0, "allowed_depts": []}, guest_acl) is False
 
     # 3. 访客伪造 X-Security-Clearance: 2 头调用 /rag/v3/retrieve 必须被忽略（ACL 仍为 guest/L0）
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     g_login = seeded.login("guest_user", "BoardOps#Guest2026")
     o_login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert g_login is not None and o_login is not None
-    g_hdr = {"Authorization": f"Bearer {g_login[1]}", "X-Security-Clearance": "2", "X-User-Dept": "admin"}
+    g_hdr = {
+        "Authorization": f"Bearer {g_login[1]}",
+        "X-Security-Clearance": "2",
+        "X-User-Dept": "admin",
+    }
     r_ret = client.post("/rag/v3/retrieve", headers=g_hdr, json={"question": "LMK04828"})
     assert r_ret.status_code == 200
     assert r_ret.json()["acl_context"]["user_dept"] == "guest"
@@ -297,7 +354,9 @@ def test_c4_unauthenticated_routes_acl_forgery_and_sse_owner() -> None:
     api_main.get_redis_layer().register_sse_owner(
         "run_owner_test", tenant_id=o_login[0].tenant_id, user_id=o_login[0].user_id
     )
-    r_steal = client.get("/streams/run_owner_test/replay", headers={"Authorization": f"Bearer {g_login[1]}"})
+    r_steal = client.get(
+        "/streams/run_owner_test/replay", headers={"Authorization": f"Bearer {g_login[1]}"}
+    )
     assert r_steal.status_code == 403
 
 
@@ -318,13 +377,23 @@ def test_c5_mcp_http_auth_least_privilege_and_idempotency_conflict(monkeypatch) 
         set_audit_store(store)
         try:
             mcp_app = build_mcp_http_app()
-            base_hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+            base_hdr = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            }
             with StarletteTestClient(mcp_app) as client:
                 assert client.get("/health").status_code == 200
-                r_no_auth = client.post("/mcp", headers=base_hdr, json={"jsonrpc": "2.0", "id": "1", "method": "tools/list"})
+                r_no_auth = client.post(
+                    "/mcp",
+                    headers=base_hdr,
+                    json={"jsonrpc": "2.0", "id": "1", "method": "tools/list"},
+                )
                 assert r_no_auth.status_code == 401
 
-                auth_hdr = {**base_hdr, "Authorization": "Bearer super-secret-internal-mcp-token-32b"}
+                auth_hdr = {
+                    **base_hdr,
+                    "Authorization": "Bearer super-secret-internal-mcp-token-32b",
+                }
                 idem_key = "idem_c5_conflict_test"
                 secret = get_settings().mcp_approval_secret
                 tok1 = mint_approval_token(
@@ -534,7 +603,12 @@ def test_h4_concurrent_double_approval_executes_once_under_requester_principal()
                 idempotency_key="idem_race_01",
                 loop_messages=[],
                 pending_call_id="call_race_01",
-                acl={"tenant_id": "default", "user_dept": rf_user["dept"], "security_clearance": 2, "role": "engineer"},
+                acl={
+                    "tenant_id": "default",
+                    "user_dept": rf_user["dept"],
+                    "security_clearance": 2,
+                    "role": "engineer",
+                },
             )
 
             outcomes: list[Any] = []
@@ -545,7 +619,9 @@ def test_h4_concurrent_double_approval_executes_once_under_requester_principal()
                 barrier.wait()
                 try:
                     outcomes.append(
-                        loop.resume_tool_checkpoint("ckpt_race_01", principal=admin_p, approved=True)
+                        loop.resume_tool_checkpoint(
+                            "ckpt_race_01", principal=admin_p, approved=True
+                        )
                     )
                 except Exception as exc:  # noqa: BLE001
                     errors.append(exc)
@@ -561,7 +637,14 @@ def test_h4_concurrent_double_approval_executes_once_under_requester_principal()
             assert len(outcomes) == 2
             statuses = sorted(str(o.get("status")) for o in outcomes)
             assert statuses == ["completed", "executing"]
-            assert sum(1 for o in outcomes if o.get("idempotent_replay") or o.get("status") == "executing") == 1
+            assert (
+                sum(
+                    1
+                    for o in outcomes
+                    if o.get("idempotent_replay") or o.get("status") == "executing"
+                )
+                == 1
+            )
             # 底层写工具严格仅执行 1 次，且以原请求者 rf_eng 身份运行（非审批人 admin）
             assert seen_principals == [rf_user["user_id"]]
             del svc
@@ -581,7 +664,11 @@ def test_h5_ssrf_blocks_cgnat_mapped_ipv6_and_untrusted_portal() -> None:
     verify_desc = oam_hub._descriptors["boardops-oam-ops__oam_verify_firmware_package"]
     res = oam_hub.invoke(
         verify_desc,
-        {"module_id": "RRU-02", "source_type": "artifact_portal", "portal_url": "http://127.0.0.1:8010/evil.bin"},
+        {
+            "module_id": "RRU-02",
+            "source_type": "artifact_portal",
+            "portal_url": "http://127.0.0.1:8010/evil.bin",
+        },
         {},
     )
     assert res["ok"] is False
@@ -630,10 +717,15 @@ def test_h6_api_key_scopes_expiry_and_jwt_logout_revocation() -> None:
 
     # 4. 管理员签发的只读 API Key（不含 iam:write / admin:read）调用 /iam/users 与 /ops/overview 必须返回 403
     client = TestClient(api_main.app)
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     adm = seeded.login("admin", "BoardOps#Admin2026")
     assert adm is not None
-    ro_key = seeded.create_user_api_key(adm[0], name="ro-test-key", scopes=["chat", "rag", "tools:read"])
+    ro_key = seeded.create_user_api_key(
+        adm[0], name="ro-test-key", scopes=["chat", "rag", "tools:read"]
+    )
     ro_hdr = {"Authorization": f"Bearer {ro_key['plaintext_key']}"}
     assert client.get("/iam/users", headers=ro_hdr).status_code == 403
     assert client.get("/ops/overview", headers=ro_hdr).status_code == 403
@@ -644,7 +736,9 @@ def test_h6_api_key_scopes_expiry_and_jwt_logout_revocation() -> None:
     assert fresh_login is not None
     tok = fresh_login[1]
     assert client.get("/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
-    assert client.post("/auth/logout", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
+    assert (
+        client.post("/auth/logout", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
+    )
     assert client.get("/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 401
 
 
@@ -671,7 +765,9 @@ def test_h7_parser_bounded_parent_zip_bomb_and_small_chunk() -> None:
             parse_file_to_chunks(bomb_path)
 
     # 3. chunk_structured_page 传入 max_chunk_chars <= 120 不崩溃
-    page = ParsedPage(source_file="t.pdf", page=1, section_title="S1", registers=[], markdown="A" * 300)
+    page = ParsedPage(
+        source_file="t.pdf", page=1, section_title="S1", registers=[], markdown="A" * 300
+    )
     small_chunks = chunk_structured_page(page, max_chunk_chars=80)
     assert len(small_chunks) >= 3
 
@@ -760,7 +856,9 @@ def test_m_series_fixes_think_filter_method_remediation_ingest_and_ui() -> None:
     g_res = run_input_guardrail(obfuscated)
     assert g_res.blocked is True
 
-    sec_res = run_input_guardrail("key=bops_live_abcdef1234567890abcdef1234567890", redact_for_cloud=True)
+    sec_res = run_input_guardrail(
+        "key=bops_live_abcdef1234567890abcdef1234567890", redact_for_cloud=True
+    )
     assert "bops_live_" not in sec_res.redacted_text
 
     # 8. UI 不再把 JWT 存入 localStorage，且独立静态脚本 esc() 转义单引号（零 inline JS 严格 CSP，覆盖 ES Modules 全目录）
@@ -768,7 +866,10 @@ def test_m_series_fixes_think_filter_method_remediation_ingest_and_ui() -> None:
 
     for html_rel, js_text in (
         ("ui/index.html", read_frontend_index_js(PROJECT_ROOT)),
-        ("ui/admin.html", (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")),
+        (
+            "ui/admin.html",
+            (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8"),
+        ),
     ):
         html = (PROJECT_ROOT / html_rel).read_text(encoding="utf-8")
         assert "localStorage.setItem('boardops_jwt'" not in html

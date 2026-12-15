@@ -30,10 +30,14 @@ def calc_percentile(values: list[float], pct: float) -> float:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="BoardOps-Agent V3 LangGraph 诊断 Agent 10 场景评测")
+    parser = argparse.ArgumentParser(
+        description="BoardOps-Agent V3 LangGraph 诊断 Agent 10 场景评测"
+    )
     parser.add_argument("--provider", choices=["local", "gemini"], default="local")
     parser.add_argument("--model", type=str, default=None, help="可选覆盖模型名称")
-    parser.add_argument("--max-retries", type=int, default=1, help="Verifier 拦截后的最大自修复重试次数")
+    parser.add_argument(
+        "--max-retries", type=int, default=1, help="Verifier 拦截后的最大自修复重试次数"
+    )
     parser.add_argument(
         "--output",
         type=Path,
@@ -61,7 +65,9 @@ def main() -> None:
         latencies: list[float] = []
         details: list[dict[str, Any]] = []
 
-        print(f"开始评测 LangGraph 诊断 Agent | 共 {total} 组场景 | provider={provider} | model={args.model or settings.local_llm_model}")
+        print(
+            f"开始评测 LangGraph 诊断 Agent | 共 {total} 组场景 | provider={provider} | model={args.model or settings.local_llm_model}"
+        )
         print("-" * 96)
 
         for sid, sc in scenarios.items():
@@ -120,7 +126,8 @@ def main() -> None:
         summary = {
             "version": "V3_LangGraph_StateMachine_Verifier",
             "provider": provider,
-            "model": args.model or (settings.local_llm_model if provider == "local" else settings.gemini_model),
+            "model": args.model
+            or (settings.local_llm_model if provider == "local" else settings.gemini_model),
             "scenario_count": total,
             "root_device_top1_pct": round((device_hits / total) * 100.0, 2),
             "root_category_top1_pct": round((category_hits / total) * 100.0, 2),
@@ -136,11 +143,21 @@ def main() -> None:
         }
 
         print("\n================ V3 LangGraph Agent 评测汇总 ================")
-        print(f"Root Device Top-1 准确率   : {summary['root_device_top1_pct']}% ({device_hits}/{total})")
-        print(f"Root Category Top-1 准确率 : {summary['root_category_top1_pct']}% ({category_hits}/{total})")
-        print(f"Verifier 防幻觉通过率      : {summary['verifier_pass_rate_pct']}% ({verified_passes}/{total}，其中自修复={self_repaired})")
-        print(f"证据不足正确转人工率       : {summary['insufficient_evidence_escalation_pct']}% ({escalation_hits}/{escalation_expected})")
-        print(f"端到端平均 / P95 耗时      : {summary['avg_latency_ms']} ms / {summary['p95_latency_ms']} ms")
+        print(
+            f"Root Device Top-1 准确率   : {summary['root_device_top1_pct']}% ({device_hits}/{total})"
+        )
+        print(
+            f"Root Category Top-1 准确率 : {summary['root_category_top1_pct']}% ({category_hits}/{total})"
+        )
+        print(
+            f"Verifier 防幻觉通过率      : {summary['verifier_pass_rate_pct']}% ({verified_passes}/{total}，其中自修复={self_repaired})"
+        )
+        print(
+            f"证据不足正确转人工率       : {summary['insufficient_evidence_escalation_pct']}% ({escalation_hits}/{escalation_expected})"
+        )
+        print(
+            f"端到端平均 / P95 耗时      : {summary['avg_latency_ms']} ms / {summary['p95_latency_ms']} ms"
+        )
 
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(

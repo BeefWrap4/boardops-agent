@@ -114,7 +114,10 @@ def _validate_document_limits(path: Path) -> None:
                                         f"文档 '{path.name}' 含非法 XML DOCTYPE/ENTITY 声明，疑似 XXE/DTD 实体膨胀攻击"
                                     )
                                 xml_tail = norm_buf[-32:]
-                            if file_size > 0 and (actual_uncompressed / file_size) > MAX_ZIP_COMPRESSION_RATIO:
+                            if (
+                                file_size > 0
+                                and (actual_uncompressed / file_size) > MAX_ZIP_COMPRESSION_RATIO
+                            ):
                                 raise ValueError(
                                     f"文档 '{path.name}' 实际压缩比异常（>{MAX_ZIP_COMPRESSION_RATIO}x），疑似 ZIP 炸弹"
                                 )
@@ -157,9 +160,12 @@ def _build_bounded_table_parent(
     win_end = min(len(data_rows), start + rows_per_chunk * 2)
     parent = f"### {title}\n{_format_md_table(headers, data_rows[win_start:win_end])}"
     if len(parent) > MAX_PARENT_CHARS:
-        cur_md = f"### {title}\n{_format_md_table(headers, data_rows[start : start + rows_per_chunk])}"
+        cur_md = (
+            f"### {title}\n{_format_md_table(headers, data_rows[start : start + rows_per_chunk])}"
+        )
         return cur_md[:MAX_PARENT_CHARS]
     return parent
+
 
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (
     ".pdf",
@@ -180,17 +186,36 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (
 def infer_doc_domain(source_name: str, text_preview: str = "") -> str:
     """自动识别文档所属领域（3GPP 规范 / 芯片手册 / Linux 内核文档 / 基站运维规程 / 通用）。"""
     low = f"{source_name}\n{text_preview[:400]}".lower()
-    if any(k in low for k in ("3gpp", "ts_38", "ts 38.", "ts_28", "ts 28.", "o-ran", "oran", "gnb", "nr ")):
+    if any(
+        k in low
+        for k in ("3gpp", "ts_38", "ts 38.", "ts_28", "ts 28.", "o-ran", "oran", "gnb", "nr ")
+    ):
         return "3gpp_spec"
     if source_name.lower().endswith(".rst") or any(
-        k in low for k in ("linux kernel", "devicetree", "sysfs", "kbuild", "driver-api", "spi/spidev")
+        k in low
+        for k in ("linux kernel", "devicetree", "sysfs", "kbuild", "driver-api", "spi/spidev")
     ):
         return "linux_kernel"
-    if any(k in low for k in ("datasheet", "lmk04828", "lmx2594", "ucd90120a", "tps546", "texas instruments", "analog devices")):
+    if any(
+        k in low
+        for k in (
+            "datasheet",
+            "lmk04828",
+            "lmx2594",
+            "ucd90120a",
+            "tps546",
+            "texas instruments",
+            "analog devices",
+        )
+    ):
         return "chip_datasheet"
-    if any(k in low for k in ("sop", "ecn", "errata", "postmortem", "release_notes", "oam", "weblmt", "bringup")):
+    if any(
+        k in low
+        for k in ("sop", "ecn", "errata", "postmortem", "release_notes", "oam", "weblmt", "bringup")
+    ):
         return "telecom_sop"
     return "general"
+
 
 # 已知硬件芯片到子系统的映射（用于自动元数据打标与子系统过滤）
 KNOWN_CHIPS_SUBSYSTEM: dict[str, str] = {
@@ -307,7 +332,10 @@ def _format_md_table(headers: list[str], rows: list[list[str]]) -> str:
     sep = ["---"] * len(clean_hdr)
     lines = ["| " + " | ".join(clean_hdr) + " |", "| " + " | ".join(sep) + " |"]
     for row in rows:
-        padded = [str(row[i] if i < len(row) else "").replace("|", "/").replace("\n", " ").strip() for i in range(len(clean_hdr))]
+        padded = [
+            str(row[i] if i < len(row) else "").replace("|", "/").replace("\n", " ").strip()
+            for i in range(len(clean_hdr))
+        ]
         lines.append("| " + " | ".join(padded) + " |")
     return "\n".join(lines)
 
@@ -394,9 +422,7 @@ def _parse_csv(
     text_body = _read_text_with_fallback(path)
     for row_num, row in enumerate(csv.reader(_io.StringIO(text_body, newline="")), start=1):
         if row_num > MAX_TABLE_ROWS:
-            raise ValueError(
-                f"CSV 文档 '{path.name}' 行数超过上限（{MAX_TABLE_ROWS}），已拒绝解析"
-            )
+            raise ValueError(f"CSV 文档 '{path.name}' 行数超过上限（{MAX_TABLE_ROWS}），已拒绝解析")
         bounded_row = [cell.strip()[:2000] for cell in row[:MAX_TABLE_COLS]]
         if any(bounded_row):
             rows.append(bounded_row)
@@ -621,7 +647,9 @@ def _safe_load_yaml_bounded(
             if self.check_event(yaml.AliasEvent):
                 self._alias_count += 1
                 if self._alias_count > max_aliases:
-                    raise ValueError(f"YAML 别名展开次数超过安全上限（{max_aliases}），疑似 Billion Laughs 攻击")
+                    raise ValueError(
+                        f"YAML 别名展开次数超过安全上限（{max_aliases}），疑似 Billion Laughs 攻击"
+                    )
             self._node_count += 1
             if self._node_count > max_nodes:
                 raise ValueError(f"YAML 文档节点数超过安全上限（{max_nodes}），已拒绝解析")
@@ -825,7 +853,9 @@ def _parse_pptx(
                     cells: list[str] = []
                     for tc in tr.findall("./a:tc", ns):
                         ctext = " ".join(
-                            (t.text or "").strip() for t in tc.findall(".//a:t", ns) if (t.text or "").strip()
+                            (t.text or "").strip()
+                            for t in tc.findall(".//a:t", ns)
+                            if (t.text or "").strip()
                         )
                         cells.append(ctext)
                     if any(cells):
@@ -943,7 +973,9 @@ def parse_file_to_chunks(
             from boardops.rag.cascading_parser import CascadingMultimodalParser
 
             with pymupdf.open(file_path) as doc:
-                preview_text = "\n".join(doc[i].get_text("text")[:600] for i in range(min(2, len(doc))))
+                preview_text = "\n".join(
+                    doc[i].get_text("text")[:600] for i in range(min(2, len(doc)))
+                )
             pdf_chips, pdf_subsys = infer_chips_and_subsystem(eff_name, preview_text)
             domain = infer_doc_domain(eff_name, preview_text)
             parser = CascadingMultimodalParser(
@@ -989,22 +1021,52 @@ def parse_file_to_chunks(
         chunks = _parse_csv(file_path, _validated=True, logical_source_file=eff_name)
         return 1, chunks
     if suffix == ".docx":
-        chunks = _parse_docx(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        chunks = _parse_docx(
+            file_path,
+            max_chunk_chars=max_chunk_chars,
+            _validated=True,
+            logical_source_file=eff_name,
+        )
         return len(chunks), chunks
     if suffix == ".pptx":
-        chunks = _parse_pptx(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        chunks = _parse_pptx(
+            file_path,
+            max_chunk_chars=max_chunk_chars,
+            _validated=True,
+            logical_source_file=eff_name,
+        )
         return max(1, len({c.page for c in chunks})), chunks
     if suffix == ".md":
-        chunks = _parse_markdown(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        chunks = _parse_markdown(
+            file_path,
+            max_chunk_chars=max_chunk_chars,
+            _validated=True,
+            logical_source_file=eff_name,
+        )
         return len(chunks), chunks
     if suffix == ".rst":
-        chunks = _parse_rst(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        chunks = _parse_rst(
+            file_path,
+            max_chunk_chars=max_chunk_chars,
+            _validated=True,
+            logical_source_file=eff_name,
+        )
         return len(chunks), chunks
     if suffix in (".yaml", ".yml", ".json"):
-        chunks = _parse_yaml_or_json(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        chunks = _parse_yaml_or_json(
+            file_path,
+            max_chunk_chars=max_chunk_chars,
+            _validated=True,
+            logical_source_file=eff_name,
+        )
         return len(chunks), chunks
     if suffix in (".txt", ".log"):
-        chunks = _parse_log_or_txt(file_path, max_chunk_chars=max_chunk_chars, _validated=True, logical_source_file=eff_name)
+        chunks = _parse_log_or_txt(
+            file_path,
+            max_chunk_chars=max_chunk_chars,
+            _validated=True,
+            logical_source_file=eff_name,
+        )
         return len(chunks), chunks
 
     raise ValueError(f"暂不支持的文件格式: {file_path.name}（支持: {SUPPORTED_EXTENSIONS}）")

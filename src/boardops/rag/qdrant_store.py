@@ -269,7 +269,9 @@ class QdrantRetrievalStore:
             must_conds.append(
                 Filter(
                     should=[
-                        FieldCondition(key="tenant_id", match=MatchAny(any=["default", "__shared__"])),
+                        FieldCondition(
+                            key="tenant_id", match=MatchAny(any=["default", "__shared__"])
+                        ),
                         IsEmptyCondition(is_empty=PayloadField(key="tenant_id")),
                     ]
                 )

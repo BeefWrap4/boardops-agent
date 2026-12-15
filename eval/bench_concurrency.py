@@ -69,6 +69,7 @@ def main() -> None:
 
         # 1. 确定性工具层并发压测（1 / 4 / 8 / 16 并发）
         print("[1/4] 压测确定性硬件工具层（告警风暴去噪 + 寄存器位域解码）...")
+
         def _det_task() -> None:
             aggregate_alarm_storm(s1_events)
             parse_register_hex("TI_LMK04828_PLL_STATUS", "0x5C")
@@ -78,7 +79,9 @@ def main() -> None:
             f"c{c}": bench_concurrent(_det_task, total_requests=max(40, c * 15), concurrency=c)
             for c in (1, 4, 8, 16)
         }
-        print(f"      16 并发吞吐: {det_results['c16']['qps']} QPS | P95: {det_results['c16']['p95_ms']} ms")
+        print(
+            f"      16 并发吞吐: {det_results['c16']['qps']} QPS | P95: {det_results['c16']['p95_ms']} ms"
+        )
 
         # 2. V2a 混合检索并发压测（先做 1 次预热排除 Ollama 首次冷加载 bge-m3 显存耗时）
         print("[2/4] 压测 V2a 混合检索层（Qdrant + 硬件 BM25 + RRF，含预热）...")
@@ -105,7 +108,9 @@ def main() -> None:
 
         sse_done: dict[str, Any] = {}
         t_cold = time.perf_counter()
-        for ev in rag.query_stream(sample_q, top_k=5, use_reranker=False, use_cache=True, provider="local"):
+        for ev in rag.query_stream(
+            sample_q, top_k=5, use_reranker=False, use_cache=True, provider="local"
+        ):
             if ev["event"] == "done":
                 sse_done = ev
         cold_total_ms = round((time.perf_counter() - t_cold) * 1000.0, 2)
@@ -145,12 +150,16 @@ def main() -> None:
         print("[4/4] 实测本机 Ollama 单卡 RTX 5090 D 并发 1 vs 4 推理排队拐点...")
         short_prompt = "用 20 字以内说明什么是锁相环 Holdover 模式。"
         c1_llm = bench_concurrent(
-            lambda: rag.llm.generate(short_prompt, provider="local", max_tokens=64, disable_thinking=True),
+            lambda: rag.llm.generate(
+                short_prompt, provider="local", max_tokens=64, disable_thinking=True
+            ),
             total_requests=2,
             concurrency=1,
         )
         c4_llm = bench_concurrent(
-            lambda: rag.llm.generate(short_prompt, provider="local", max_tokens=64, disable_thinking=True),
+            lambda: rag.llm.generate(
+                short_prompt, provider="local", max_tokens=64, disable_thinking=True
+            ),
             total_requests=4,
             concurrency=4,
         )

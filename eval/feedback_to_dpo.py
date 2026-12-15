@@ -53,7 +53,9 @@ def load_holdout_prompts() -> list[str]:
     if qa120.exists():
         data = json.loads(qa120.read_text(encoding="utf-8"))
         items = data if isinstance(data, list) else (data.get("questions") or [])
-        prompts.extend(str(c.get("question") or c.get("query") or "") for c in items if isinstance(c, dict))
+        prompts.extend(
+            str(c.get("question") or c.get("query") or "") for c in items if isinstance(c, dict)
+        )
     return [p for p in prompts if p.strip()]
 
 
@@ -126,7 +128,9 @@ def build_dpo_pairs_from_store(
 
         chosen = positive_by_prompt.get(raw_prompt.strip(), "")
         if not chosen and chosen_rewriter is not None:
-            chosen = str(chosen_rewriter(raw_prompt, raw_rejected, fb.get("reason") or "") or "").strip()
+            chosen = str(
+                chosen_rewriter(raw_prompt, raw_rejected, fb.get("reason") or "") or ""
+            ).strip()
         if not chosen:
             skipped_unpaired += 1
             continue
@@ -170,7 +174,9 @@ def build_dpo_pairs_from_store(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export online 👍/👎 feedback to zero-leakage DPO JSONL")
+    parser = argparse.ArgumentParser(
+        description="Export online 👍/👎 feedback to zero-leakage DPO JSONL"
+    )
     parser.add_argument("--out-jsonl", type=Path, default=DEFAULT_OUT_JSONL)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT_PATH)
     parser.add_argument("--tenant-id", default=None)

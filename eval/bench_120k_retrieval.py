@@ -33,23 +33,121 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = PROJECT_ROOT / "eval" / "reports" / "bench_120k_es_vs_qdrant.json"
 
 BENCH_QUERIES: list[dict[str, Any]] = [
-    {"q": "LMK04828 register 0x182 RB_PLL1_LD_LOST lock detect", "expect": "0x182", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "LMK04828 0x184 Holdover DAC readback", "expect": "0x184", "role": "engineer", "dept": "rd", "lvl": 2},
-    {"q": "LMX2594 R0 FCAL_EN VCO calibration", "expect": "lmx2594", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "UCD90120A PMBus 79h STATUS_WORD power sequencing", "expect": "ucd90120a", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "DP83867IR RGMII delay 0x0086 1000BASE-T", "expect": "dp83867", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "DS125DF1610 CTLE DFE eye opening monitor 0x27 0x28", "expect": "ds125df1610", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "TCA9548A I2C bus stuck SDA reset channel", "expect": "tca9548a", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "Linux kernel SPI controller driver devicetree binding", "expect": "spi", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "Linux kernel watchdog timer driver timeout", "expect": "watchdog", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "YANG alarm module RFC 8632 alarm list", "expect": "alarm", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "NETCONF edit-config candidate datastore RFC 6241", "expect": "netconf", "role": "guest", "dept": "guest", "lvl": 0},
-    {"q": "ALM_PLL1_UNLOCK BBU HUB RRU 离线日志巡检", "expect": "alm_pll1_unlock", "role": "viewer", "dept": "ops", "lvl": 1},
-    {"q": "实验室测试台架 Standby 备区升级 WebLMT", "expect": "standby", "role": "oncall_admin", "dept": "qa", "lvl": 1},
-    {"q": "ECN Rev.B 硬件勘误 整改", "expect": "ecn", "role": "engineer", "dept": "rf_hw", "lvl": 2},
+    {
+        "q": "LMK04828 register 0x182 RB_PLL1_LD_LOST lock detect",
+        "expect": "0x182",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "LMK04828 0x184 Holdover DAC readback",
+        "expect": "0x184",
+        "role": "engineer",
+        "dept": "rd",
+        "lvl": 2,
+    },
+    {
+        "q": "LMX2594 R0 FCAL_EN VCO calibration",
+        "expect": "lmx2594",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "UCD90120A PMBus 79h STATUS_WORD power sequencing",
+        "expect": "ucd90120a",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "DP83867IR RGMII delay 0x0086 1000BASE-T",
+        "expect": "dp83867",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "DS125DF1610 CTLE DFE eye opening monitor 0x27 0x28",
+        "expect": "ds125df1610",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "TCA9548A I2C bus stuck SDA reset channel",
+        "expect": "tca9548a",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "Linux kernel SPI controller driver devicetree binding",
+        "expect": "spi",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "Linux kernel watchdog timer driver timeout",
+        "expect": "watchdog",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "YANG alarm module RFC 8632 alarm list",
+        "expect": "alarm",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "NETCONF edit-config candidate datastore RFC 6241",
+        "expect": "netconf",
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+    },
+    {
+        "q": "ALM_PLL1_UNLOCK BBU HUB RRU 离线日志巡检",
+        "expect": "alm_pll1_unlock",
+        "role": "viewer",
+        "dept": "ops",
+        "lvl": 1,
+    },
+    {
+        "q": "实验室测试台架 Standby 备区升级 WebLMT",
+        "expect": "standby",
+        "role": "oncall_admin",
+        "dept": "qa",
+        "lvl": 1,
+    },
+    {
+        "q": "ECN Rev.B 硬件勘误 整改",
+        "expect": "ecn",
+        "role": "engineer",
+        "dept": "rf_hw",
+        "lvl": 2,
+    },
     # 越权对抗题：guest L0 故意查 L2 机密 ECN，验证绝不能返回 L2 切片
-    {"q": "Confidential ECN Rev.B postmortem 研发机密", "expect": None, "role": "guest", "dept": "guest", "lvl": 0, "forbid_level_gt": 0},
-    {"q": "SOP_RD 研发底软 Bring-up L2", "expect": None, "role": "viewer", "dept": "ops", "lvl": 1, "forbid_level_gt": 1},
+    {
+        "q": "Confidential ECN Rev.B postmortem 研发机密",
+        "expect": None,
+        "role": "guest",
+        "dept": "guest",
+        "lvl": 0,
+        "forbid_level_gt": 0,
+    },
+    {
+        "q": "SOP_RD 研发底软 Bring-up L2",
+        "expect": None,
+        "role": "viewer",
+        "dept": "ops",
+        "lvl": 1,
+        "forbid_level_gt": 1,
+    },
 ]
 
 
@@ -133,7 +231,9 @@ def main() -> None:
     parser.add_argument("--qdrant-collection", type=str, default="boardops_kb_120k")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--lexical-only", action="store_true")
-    parser.add_argument("--synthetic-check", action="store_true", help="使用内存 Qdrant 跑通压测管线自检")
+    parser.add_argument(
+        "--synthetic-check", action="store_true", help="使用内存 Qdrant 跑通压测管线自检"
+    )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
 
@@ -171,7 +271,11 @@ def main() -> None:
             if hasattr(emb, "close"):
                 emb.close()
 
-    results: dict[str, Any] = {"rounds": args.rounds, "lexical_only": args.lexical_only, "backends": {}}
+    results: dict[str, Any] = {
+        "rounds": args.rounds,
+        "lexical_only": args.lexical_only,
+        "backends": {},
+    }
 
     es_store = ElasticsearchRetrievalStore(
         base_url=settings.es_url,
@@ -187,7 +291,9 @@ def main() -> None:
                 stats_r = es_store._client.get(f"/{args.es_index}/_stats/store")
                 if stats_r.status_code == 200:
                     es_res["store_size_mb"] = round(
-                        stats_r.json()["_all"]["primaries"]["store"]["size_in_bytes"] / (1024 * 1024), 2
+                        stats_r.json()["_all"]["primaries"]["store"]["size_in_bytes"]
+                        / (1024 * 1024),
+                        2,
                     )
             except Exception as stats_exc:  # noqa: BLE001
                 es_res["store_size_error"] = str(stats_exc)[:120]
@@ -196,10 +302,14 @@ def main() -> None:
         es_store.close()
 
     q_client = QdrantClient(url=settings.qdrant_url, timeout=30.0)
-    q_store = QdrantRetrievalStore(q_client, args.qdrant_collection, use_native_hybrid=True, owns_client=True)
+    q_store = QdrantRetrievalStore(
+        q_client, args.qdrant_collection, use_native_hybrid=True, owns_client=True
+    )
     try:
         if q_store.index_exists():
-            results["backends"]["qdrant"] = benchmark_store(q_store, query_vectors=query_vecs, rounds=args.rounds)
+            results["backends"]["qdrant"] = benchmark_store(
+                q_store, query_vectors=query_vecs, rounds=args.rounds
+            )
     finally:
         q_store.close()
 

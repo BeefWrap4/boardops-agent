@@ -64,11 +64,17 @@ class SqliteChatRepoMixin:
                 ),
             )
             if cur.rowcount == 0:
-                raise PermissionError(f"Chat session '{session_id}' belongs to another user or tenant.")
-        return (
-            self.get_chat_session(session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role)
-            or {"session_id": session_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id, "title": title}
-        )
+                raise PermissionError(
+                    f"Chat session '{session_id}' belongs to another user or tenant."
+                )
+        return self.get_chat_session(
+            session_id, tenant_id=tenant_id, owner_user_id=owner_user_id, role=role
+        ) or {
+            "session_id": session_id,
+            "tenant_id": tenant_id,
+            "owner_user_id": owner_user_id,
+            "title": title,
+        }
 
     @staticmethod
     def _row_to_session(r: sqlite3.Row) -> dict[str, Any]:
@@ -85,7 +91,9 @@ class SqliteChatRepoMixin:
             "message_count": int(r["message_count"]),
             "tainted": bool(r["tainted"]) if "tainted" in r.keys() else False,  # noqa: SIM118
             "pinned": bool(r["pinned"]) if "pinned" in r.keys() else False,  # noqa: SIM118
-            "pending_approval_count": int(r["pending_approval_count"]) if "pending_approval_count" in r.keys() else 0,  # noqa: SIM118
+            "pending_approval_count": int(r["pending_approval_count"])
+            if "pending_approval_count" in r.keys()  # noqa: SIM118
+            else 0,
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
         }
@@ -124,7 +132,11 @@ class SqliteChatRepoMixin:
             return None
         if tenant_id is not None and r["tenant_id"] != tenant_id:
             return None
-        if owner_user_id is not None and role != "platform_admin" and r["owner_user_id"] != owner_user_id:
+        if (
+            owner_user_id is not None
+            and role != "platform_admin"
+            and r["owner_user_id"] != owner_user_id
+        ):
             return None
         return self._row_to_session(r)
 
@@ -158,7 +170,7 @@ class SqliteChatRepoMixin:
                              AND c.status = 'pending'
                        ) AS pending_approval_count
                 FROM chat_sessions s
-                {where.replace('tenant_id', 's.tenant_id').replace('owner_user_id', 's.owner_user_id')}
+                {where.replace("tenant_id", "s.tenant_id").replace("owner_user_id", "s.owner_user_id")}
                 ORDER BY COALESCE(s.pinned, 0) DESC, s.updated_at DESC
                 LIMIT ?
                 """,
@@ -297,7 +309,9 @@ class SqliteChatRepoMixin:
         if existing is None:
             return False
         with self._lock, self._conn:
-            cur = self._conn.execute("DELETE FROM chat_sessions WHERE session_id = ?", (session_id,))
+            cur = self._conn.execute(
+                "DELETE FROM chat_sessions WHERE session_id = ?", (session_id,)
+            )
             self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM conversation_turns WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
@@ -554,7 +568,14 @@ class SqliteChatRepoMixin:
                     INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
                     VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (new_sid, tenant_id, eff_owner, a_row["role"], str(a_row["content"])[:2000], a_row["created_at"] or now),
+                    (
+                        new_sid,
+                        tenant_id,
+                        eff_owner,
+                        a_row["role"],
+                        str(a_row["content"])[:2000],
+                        a_row["created_at"] or now,
+                    ),
                 )
             for m in src_msgs:
                 self._conn.execute(
@@ -579,7 +600,14 @@ class SqliteChatRepoMixin:
                         INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
                         VALUES (?, ?, ?, ?, ?, ?)
                         """,
-                        (new_sid, tenant_id, eff_owner, m["role"], str(m["content"])[:2000], m.get("created_at") or now),
+                        (
+                            new_sid,
+                            tenant_id,
+                            eff_owner,
+                            m["role"],
+                            str(m["content"])[:2000],
+                            m.get("created_at") or now,
+                        ),
                     )
             for ev in src_events:
                 self._conn.execute(
@@ -617,7 +645,9 @@ class SqliteChatRepoMixin:
                     now,
                 ),
             )
-        forked = self.get_chat_session(new_sid, tenant_id=tenant_id, owner_user_id=eff_owner, role=role) or {
+        forked = self.get_chat_session(
+            new_sid, tenant_id=tenant_id, owner_user_id=eff_owner, role=role
+        ) or {
             "session_id": new_sid,
             "title": title,
         }
@@ -656,11 +686,17 @@ class SqliteChatRepoMixin:
                 "revision": 0,
                 "updated_at": "",
             }
-        raw_enabled = json.loads(row["default_enabled_plugins_json"]) if row["default_enabled_plugins_json"] is not None else None
+        raw_enabled = (
+            json.loads(row["default_enabled_plugins_json"])
+            if row["default_enabled_plugins_json"] is not None
+            else None
+        )
         raw_disabled = json.loads(row["disabled_tools_json"] or "[]")
         raw_cfgs = json.loads(row["plugin_configs_json"] or "{}")
         return {
-            "default_enabled_plugins": [str(x) for x in raw_enabled] if isinstance(raw_enabled, list) else None,
+            "default_enabled_plugins": [str(x) for x in raw_enabled]
+            if isinstance(raw_enabled, list)
+            else None,
             "disabled_tools": normalize_disabled_tools(raw_disabled),
             "plugin_configs": normalize_plugin_configs(raw_cfgs),
             "revision": int(row["revision"] or 1),
@@ -706,15 +742,29 @@ class SqliteChatRepoMixin:
                 else None
             )
             cur_disabled = json.loads(row["disabled_tools_json"] or "[]") if row else []
-            cur_cfgs = normalize_plugin_configs(json.loads(row["plugin_configs_json"] or "{}") if row else None)
+            cur_cfgs = normalize_plugin_configs(
+                json.loads(row["plugin_configs_json"] or "{}") if row else None
+            )
 
             next_enabled = (
-                ([str(x) for x in default_enabled_plugins] if isinstance(default_enabled_plugins, list) else None)
+                (
+                    [str(x) for x in default_enabled_plugins]
+                    if isinstance(default_enabled_plugins, list)
+                    else None
+                )
                 if update_default_enabled
                 else cur_enabled
             )
-            next_disabled = normalize_disabled_tools(disabled_tools) if disabled_tools is not None else normalize_disabled_tools(cur_disabled)
-            next_cfgs = normalize_plugin_configs(plugin_configs, base=cur_cfgs) if plugin_configs is not None else cur_cfgs
+            next_disabled = (
+                normalize_disabled_tools(disabled_tools)
+                if disabled_tools is not None
+                else normalize_disabled_tools(cur_disabled)
+            )
+            next_cfgs = (
+                normalize_plugin_configs(plugin_configs, base=cur_cfgs)
+                if plugin_configs is not None
+                else cur_cfgs
+            )
             next_rev = cur_rev + 1
 
             self._conn.execute(
@@ -733,7 +783,9 @@ class SqliteChatRepoMixin:
                 (
                     tenant_id,
                     owner_user_id,
-                    json.dumps(next_enabled, ensure_ascii=False) if next_enabled is not None else None,
+                    json.dumps(next_enabled, ensure_ascii=False)
+                    if next_enabled is not None
+                    else None,
                     json.dumps(next_disabled, ensure_ascii=False),
                     json.dumps(next_cfgs, ensure_ascii=False),
                     next_rev,

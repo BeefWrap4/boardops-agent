@@ -22,7 +22,9 @@ _FUNC_SIG_RE = re.compile(
 _REG_ENTRY_RE = re.compile(
     r"\{\s*(0x[0-9A-Fa-f]{2,4})\s*,\s*(0x[0-9A-Fa-f]{1,4}|\d+)\s*(?:,\s*\"([^\"]+)\")?\s*\}"
 )
-_DEBUG_CMD_REG_RE = re.compile(r'REGISTER_DEBUG_CMD\(\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)')
+_DEBUG_CMD_REG_RE = re.compile(
+    r'REGISTER_DEBUG_CMD\(\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)'
+)
 _ALARM_MACRO_RE = re.compile(r"\bALM_[A-Z0-9_]+\b")
 _SAFE_CMD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,48}$")
 
@@ -127,7 +129,10 @@ def locate_c_code_by_log_or_symbol(
             and ".git" not in p.parts
             and _is_safe_repo_file(root, p)
         ),
-        key=lambda p: (0 if p.suffix.lower() in {".c", ".cc", ".cpp"} else 1, p.relative_to(root).as_posix()),
+        key=lambda p: (
+            0 if p.suffix.lower() in {".c", ".cc", ".cpp"} else 1,
+            p.relative_to(root).as_posix(),
+        ),
     )
     for fpath in source_files:
         files_scanned += 1
@@ -141,7 +146,9 @@ def locate_c_code_by_log_or_symbol(
             if q_low in line.lower():
                 start = max(0, idx - context_lines)
                 end = min(len(lines), idx + context_lines + 1)
-                snippet = "\n".join(f"{ln_no}: {lines[ln_no - 1]}" for ln_no in range(start + 1, end + 1))
+                snippet = "\n".join(
+                    f"{ln_no}: {lines[ln_no - 1]}" for ln_no in range(start + 1, end + 1)
+                )
                 matches.append(
                     {
                         "file": rel,
@@ -197,11 +204,21 @@ def trace_git_regression(
         cmd = ["git", "log", f"-n{limit}", "--date=short", f"--format={fmt}", "--", rel_posix]
         mode = "file_history"
     else:
-        cmd = ["git", "log", f"-n{limit}", "--date=short", f"--format={fmt}", "-G", re.escape(token)]
+        cmd = [
+            "git",
+            "log",
+            f"-n{limit}",
+            "--date=short",
+            f"--format={fmt}",
+            "-G",
+            re.escape(token),
+        ]
         mode = "symbol_diff_grep"
 
     deadline = time.monotonic() + 14.0
-    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, check=False, timeout=8)
+    proc = subprocess.run(
+        cmd, cwd=str(root), capture_output=True, text=True, check=False, timeout=8
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"git log 执行失败: {proc.stderr.strip()[:300]}")
 
@@ -273,7 +290,9 @@ def audit_register_init_table(
         addr_str, val_str, label = m.group(1), m.group(2), (m.group(3) or "")
         addr = int(addr_str, 16)
         val = int(val_str, 16) if val_str.lower().startswith("0x") else int(val_str)
-        entries.append({"line": line_no, "addr": f"0x{addr:03X}", "value": f"0x{val:02X}", "label": label})
+        entries.append(
+            {"line": line_no, "addr": f"0x{addr:03X}", "value": f"0x{val:02X}", "label": label}
+        )
 
         # 规则 1：严禁在初始化表中写入只读状态回读寄存器（如 LMK04828 0x182 / 0x183 / 0x184）
         if addr in _READ_ONLY_REGISTERS:
@@ -348,7 +367,9 @@ def generate_debug_cli_patch(
     """按既有 REGISTER_DEBUG_CMD 规范生成测试分支调试回显命令的 Unified Diff 补丁（绝不直接修改主干文件）。"""
     clean_cmd = (command_name or "").strip().lower()
     if not _SAFE_CMD_NAME_RE.match(clean_cmd):
-        raise ValueError(f"调试命令名不合法（仅允许小写字母/数字/下划线且以字母开头）: {command_name!r}")
+        raise ValueError(
+            f"调试命令名不合法（仅允许小写字母/数字/下划线且以字母开头）: {command_name!r}"
+        )
     root = resolve_safe_repo_root(repo_root)
     fpath = _resolve_safe_subpath(root, target_file)
     if not fpath.exists() or not fpath.is_file():
@@ -374,7 +395,8 @@ def generate_debug_cli_patch(
 
     fn_name = f"cmd_{clean_cmd}"
     print_lines = "\n".join(
-        f'    printf("[DEBUG][{clean_cmd}] {fld}=0x%02X\\n", (unsigned)0x00);' for fld in safe_fields
+        f'    printf("[DEBUG][{clean_cmd}] {fld}=0x%02X\\n", (unsigned)0x00);'
+        for fld in safe_fields
     )
     new_fn_block = (
         f"static int {fn_name}(int argc, const char **argv) {{\n"
@@ -431,7 +453,11 @@ def search_codebase_symbols(
 
     modules: list[dict[str, Any]] = []
     for fpath in sorted(root.rglob("*")):
-        if fpath.suffix.lower() not in _C_EXTENSIONS or ".git" in fpath.parts or not _is_safe_repo_file(root, fpath):
+        if (
+            fpath.suffix.lower() not in _C_EXTENSIONS
+            or ".git" in fpath.parts
+            or not _is_safe_repo_file(root, fpath)
+        ):
             continue
         rel = fpath.relative_to(root).as_posix()
         if flt and flt not in rel.lower():

@@ -73,7 +73,9 @@ def test_persistent_plugin_settings_api_revision_fence_and_isolation(
     import boardops.api.main as api_main
 
     store = TraceAndMemoryStore(tmp_path / "settings.db")
-    auth_svc = AuthService(store, Settings(seed_default_users=True, jwt_secret="v52-test-secret-key-32-chars-minimum"))
+    auth_svc = AuthService(
+        store, Settings(seed_default_users=True, jwt_secret="v52-test-secret-key-32-chars-minimum")
+    )
     monkeypatch.setattr(api_main, "get_trace_store", lambda: store)
     monkeypatch.setattr(api_main, "get_auth_service", lambda: auth_svc)
 
@@ -91,7 +93,9 @@ def test_persistent_plugin_settings_api_revision_fence_and_isolation(
     d0 = r0.json()
     assert d0["settings_revision"] == 0
     assert len(d0["builtin_configs"]) >= 1
-    assert any(p["name"] == "boardops-oam-ops" and len(p["tool_descriptors"]) > 0 for p in d0["plugins"])
+    assert any(
+        p["name"] == "boardops-oam-ops" and len(p["tool_descriptors"]) > 0 for p in d0["plugins"]
+    )
 
     # 2) 保存用户默认启用插件 + 禁用单个工具 + 越界参数自动钳制
     r1 = client.put(
@@ -204,11 +208,28 @@ def test_runtime_loop_enforces_disabled_tools_and_custom_spill_threshold(tmp_pat
             seen_tool_names.append([t["function"]["name"] for t in tools])
             turn_idx["n"] += 1
             if turn_idx["n"] == 1:
-                yield {"type": "tool_call", "call": ToolCallChunk(call_id="c1", name="p__keep_tool", arguments={})}
-                yield {"type": "usage", "input_tokens": 100, "output_tokens": 20, "cached_tokens": 0, "model": "gemini-4-hydrogen", "provider": "gemini"}
+                yield {
+                    "type": "tool_call",
+                    "call": ToolCallChunk(call_id="c1", name="p__keep_tool", arguments={}),
+                }
+                yield {
+                    "type": "usage",
+                    "input_tokens": 100,
+                    "output_tokens": 20,
+                    "cached_tokens": 0,
+                    "model": "gemini-4-hydrogen",
+                    "provider": "gemini",
+                }
                 return
             yield {"type": "token", "delta": "done"}
-            yield {"type": "usage", "input_tokens": 150, "output_tokens": 20, "cached_tokens": 50, "model": "gemini-4-hydrogen", "provider": "gemini"}
+            yield {
+                "type": "usage",
+                "input_tokens": 150,
+                "output_tokens": 20,
+                "cached_tokens": 50,
+                "model": "gemini-4-hydrogen",
+                "provider": "gemini",
+            }
 
     loop = UniversalAgentLoop(
         registry=reg,
@@ -220,12 +241,23 @@ def test_runtime_loop_enforces_disabled_tools_and_custom_spill_threshold(tmp_pat
     loop._filter_permitted_plugins = lambda principal, req: (["p"], {"p": "read-only"})  # type: ignore[method-assign]
     loop._resolve_workspace_root = lambda principal, sid: tmp_path / "ws"  # type: ignore[method-assign]
 
-    events = list(loop.stream_chat(session_id="sess_cfg", message="run", principal=p, enabled_plugins=["p"], provider="gemini", model="gemini-4-hydrogen"))
+    events = list(
+        loop.stream_chat(
+            session_id="sess_cfg",
+            message="run",
+            principal=p,
+            enabled_plugins=["p"],
+            provider="gemini",
+            model="gemini-4-hydrogen",
+        )
+    )
     assert "p__keep_tool" in seen_tool_names[0]
     assert "p__muted_tool" not in seen_tool_names[0]
 
     # 3500 字符超过自定义 2200 阈值 -> 应触发 Spill 落盘并写入事件账本
-    ledger = store.list_session_events("sess_cfg", tenant_id=p.tenant_id, owner_user_id=p.user_id, role=p.role)
+    ledger = store.list_session_events(
+        "sess_cfg", tenant_id=p.tenant_id, owner_user_id=p.user_id, role=p.role
+    )
     tool_res_ev = [e for e in ledger if e["event_type"] == "tool/result"][-1]
     assert tool_res_ev["payload"]["truncated"] is True
     assert tool_res_ev["payload"]["spill_locator"] is not None
@@ -252,4 +284,7 @@ def test_v52_frontend_contracts() -> None:
     assert "function savePluginSettings(" in idx_js
     assert "function openPluginDetail(" in idx_js
     assert "function getToolPresetPolicy(" in idx_js
-    assert normalize_plugin_configs({"harness": {"max_agent_steps": 1}})["harness"]["max_agent_steps"] == 2
+    assert (
+        normalize_plugin_configs({"harness": {"max_agent_steps": 1}})["harness"]["max_agent_steps"]
+        == 2
+    )

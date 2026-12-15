@@ -35,9 +35,18 @@ def test_fastapi_preprocess_endpoint() -> None:
     assert client.get("/sim/scenarios").status_code == 401
     assert client.get("/sim/scenarios/fpga_crc_bitstream_fail/preprocess").status_code == 401
     assert client.get("/tools/register-schemas").status_code == 401
-    assert client.post("/tools/parse-register", json={"schema_id": "TI_LMK04828_PLL_STATUS", "hex_value": "0x05"}).status_code == 401
+    assert (
+        client.post(
+            "/tools/parse-register",
+            json={"schema_id": "TI_LMK04828_PLL_STATUS", "hex_value": "0x05"},
+        ).status_code
+        == 401
+    )
 
-    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    seeded = AuthService(
+        api_main.get_trace_store(),
+        Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret),
+    )
     login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
     assert login is not None
     hdr = {"Authorization": f"Bearer {login[1]}"}

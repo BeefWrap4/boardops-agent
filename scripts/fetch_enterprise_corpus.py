@@ -185,12 +185,54 @@ def build_desensitized_telecom_sops(corpus_dir: Path) -> int:
 
     # 2. 生成三角色脱敏专题文档（覆盖 3GPP NR 指标、Lab Testbed 回归规范、Bring-up 核验清单、PPTX 评审）
     subsystems = [
-        ("clock_pll", "LMK04828", "0x182", "0x184", "ALM_PLL1_UNLOCK", "PLL1/PLL2 双环路锁定与 Holdover 门限"),
-        ("rf_synth", "LMX2594", "R0", "R59", "ALM_RF_VCO_CAL_FAIL", "15GHz 射频本振校准与小数杂散抑制"),
-        ("power_seq", "UCD90120A", "0x79", "0x7A", "ALM_PMBUS_OC_LATCH", "12 路电源轨上电时序与 PMBus 过流锁存"),
-        ("serdes_cpri", "DS125DF1610", "0x27", "0x28", "ALM_CPRI_CDR_LOSS", "CPRI/eCPRI 25G 光口均衡与眼图张开度监测"),
-        ("eth_mgmt", "DP83867IR", "0x0086", "0x0032", "ALM_RGMII_CRC_ERR", "RGMII 管理网口时延校准与丢包排障"),
-        ("i2c_thermal", "TCA9548A", "0x00", "0x01", "ALM_I2C_SDA_STUCK", "I2C 多路开关防死锁与 TMP117/INA226 遥测"),
+        (
+            "clock_pll",
+            "LMK04828",
+            "0x182",
+            "0x184",
+            "ALM_PLL1_UNLOCK",
+            "PLL1/PLL2 双环路锁定与 Holdover 门限",
+        ),
+        (
+            "rf_synth",
+            "LMX2594",
+            "R0",
+            "R59",
+            "ALM_RF_VCO_CAL_FAIL",
+            "15GHz 射频本振校准与小数杂散抑制",
+        ),
+        (
+            "power_seq",
+            "UCD90120A",
+            "0x79",
+            "0x7A",
+            "ALM_PMBUS_OC_LATCH",
+            "12 路电源轨上电时序与 PMBus 过流锁存",
+        ),
+        (
+            "serdes_cpri",
+            "DS125DF1610",
+            "0x27",
+            "0x28",
+            "ALM_CPRI_CDR_LOSS",
+            "CPRI/eCPRI 25G 光口均衡与眼图张开度监测",
+        ),
+        (
+            "eth_mgmt",
+            "DP83867IR",
+            "0x0086",
+            "0x0032",
+            "ALM_RGMII_CRC_ERR",
+            "RGMII 管理网口时延校准与丢包排障",
+        ),
+        (
+            "i2c_thermal",
+            "TCA9548A",
+            "0x00",
+            "0x01",
+            "ALM_I2C_SDA_STUCK",
+            "I2C 多路开关防死锁与 TMP117/INA226 遥测",
+        ),
     ]
     roles_spec = [
         ("rd", 2, "研发底软 Bring-up 与回归分析指南"),
@@ -243,7 +285,9 @@ def build_desensitized_telecom_sops(corpus_dir: Path) -> int:
         ],
     )
     count += 1
-    print(f"[sops] 合计生成/同步 {count} 份基站三角色工程文档（含 .pptx/.docx/.xlsx/.md/.yaml/.json）。")
+    print(
+        f"[sops] 合计生成/同步 {count} 份基站三角色工程文档（含 .pptx/.docx/.xlsx/.md/.yaml/.json）。"
+    )
     return count
 
 
@@ -275,7 +319,9 @@ def main() -> None:
     summary["elapsed_sec"] = round(time.perf_counter() - t0, 2)
     manifest_out = PROJECT_ROOT / "data" / "corpus_manifest.json"
     manifest_out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n[DONE] 语料准备完成：{summary['total_files']} 份文档，耗时 {summary['elapsed_sec']}s -> {manifest_out}")
+    print(
+        f"\n[DONE] 语料准备完成：{summary['total_files']} 份文档，耗时 {summary['elapsed_sec']}s -> {manifest_out}"
+    )
 
 
 if __name__ == "__main__":

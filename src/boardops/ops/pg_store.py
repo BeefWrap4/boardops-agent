@@ -399,7 +399,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                     """
                 )
             except Exception as pk_exc:  # noqa: BLE001
-                logger.debug("PG action_idempotency_keys composite PK migration skipped: %s", pk_exc)
+                logger.debug(
+                    "PG action_idempotency_keys composite PK migration skipped: %s", pk_exc
+                )
             # 拓宽日配额列为 BIGINT，防止 32 位 INTEGER 溢出
             for alter_sql in (
                 "ALTER TABLE tenants ALTER COLUMN quota_daily_tokens TYPE BIGINT",
@@ -567,8 +569,14 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                     role_info = conn.execute(
                         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
                     ).fetchone()
-                    if role_info is None or bool(role_info["rolsuper"]) or bool(role_info["rolbypassrls"]):
-                        raise RuntimeError("Current superuser/BYPASSRLS role cannot SET LOCAL ROLE boardops_app") from None
+                    if (
+                        role_info is None
+                        or bool(role_info["rolsuper"])
+                        or bool(role_info["rolbypassrls"])
+                    ):
+                        raise RuntimeError(
+                            "Current superuser/BYPASSRLS role cannot SET LOCAL ROLE boardops_app"
+                        ) from None
             self.rls_enabled = True
             self._can_set_role = can_set
         except Exception as exc:
@@ -584,7 +592,10 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                         """,
                         (list(all_rls_tables),),
                     ).fetchall()
-                    rls_map = {r["relname"]: (bool(r["relrowsecurity"]), bool(r["relforcerowsecurity"])) for r in rows}
+                    rls_map = {
+                        r["relname"]: (bool(r["relrowsecurity"]), bool(r["relforcerowsecurity"]))
+                        for r in rows
+                    }
                     pol_rows = conn.execute(
                         """
                         SELECT DISTINCT tablename
@@ -629,7 +640,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             self.rls_enabled = False
             logger.error("PostgreSQL RLS policy initialization failed: %s", exc)
             if self._require_rls:
-                raise RuntimeError(f"PostgreSQL RLS initialization failed (fail-closed): {exc}") from exc
+                raise RuntimeError(
+                    f"PostgreSQL RLS initialization failed (fail-closed): {exc}"
+                ) from exc
 
     @contextmanager
     def tenant_scoped_connection(
@@ -661,7 +674,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
 
     def get_kb_version(self) -> int:
         with self._pool.connection() as conn:
-            row = conn.execute("SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'").fetchone()
+            row = conn.execute(
+                "SELECT version FROM kb_metadata WHERE meta_key = 'global_kb_version'"
+            ).fetchone()
             return int(row["version"]) if row else 1
 
     def bump_kb_version(self) -> int:
@@ -733,7 +748,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             )
         return trace_id
 
-    def list_recent_traces(self, limit: int = 20, *, tenant_id: str | None = None) -> list[TraceRecord]:
+    def list_recent_traces(
+        self, limit: int = 20, *, tenant_id: str | None = None
+    ) -> list[TraceRecord]:
         ctx_cm = (
             self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
             if tenant_id is not None
@@ -854,8 +871,14 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                 (*params, max(1, max_recent_turns)),
             ).fetchall()
 
-        anchors = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in anchor_rows]
-        dialog = [MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"]) for r in reversed(recent_rows)]
+        anchors = [
+            MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"])
+            for r in anchor_rows
+        ]
+        dialog = [
+            MemoryTurn(role=r["role"], content=r["content"], created_at=r["created_at"])
+            for r in reversed(recent_rows)
+        ]
         if not anchors and not dialog:
             return []
         budget = max_chars - sum(len(a.content) for a in anchors)
@@ -955,7 +978,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             ).fetchone()
         return row is not None
 
-    def get_approval_ticket(self, thread_id: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
+    def get_approval_ticket(
+        self, thread_id: str, *, tenant_id: str | None = None
+    ) -> dict[str, Any] | None:
         if tenant_id is not None:
             with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 row = conn.execute(
@@ -972,7 +997,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             return None
         return self._decode_ticket_row(row)
 
-    def list_approval_tickets(self, limit: int = 30, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_approval_tickets(
+        self, limit: int = 30, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         if tenant_id is not None:
             with self.tenant_scoped_connection(tenant_id, "", "oncall_admin") as conn:
                 rows = conn.execute(
@@ -1048,7 +1075,17 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                   AND COALESCE(action_idempotency_keys.locked_until, 0) <= %s
                 RETURNING idempotency_key
                 """,
-                (idempotency_key, tenant_id, action_name, thread_id, target_device, placeholder, lease_until, now, now_ts),
+                (
+                    idempotency_key,
+                    tenant_id,
+                    action_name,
+                    thread_id,
+                    target_device,
+                    placeholder,
+                    lease_until,
+                    now,
+                    now_ts,
+                ),
             ).fetchone()
         return row is not None
 
@@ -1193,7 +1230,13 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                     now,
                 ),
             )
-        return {"job_id": job_id, "event_id": event_id, "tenant_id": tenant_id, "status": "QUEUED", "filename": filename}
+        return {
+            "job_id": job_id,
+            "event_id": event_id,
+            "tenant_id": tenant_id,
+            "status": "QUEUED",
+            "filename": filename,
+        }
 
     def claim_ingest_job(self, job_id: str, *, lease_sec: float = 180.0) -> bool:
         """原子认领入库任务（QUEUED/RETRYING 或 PROCESSING 租约过期 -> PROCESSING），防重复并发且支持崩溃自愈。"""
@@ -1377,7 +1420,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             )
             return bool(cur.rowcount and cur.rowcount > 0)
 
-    def list_incidents(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_incidents(
+        self, limit: int = 50, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         ctx_cm = (
             self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
             if tenant_id is not None
@@ -1414,7 +1459,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             )
         return out
 
-    def list_ingest_jobs(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_ingest_jobs(
+        self, limit: int = 50, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         ctx_cm = (
             self.tenant_scoped_connection(tenant_id, "", "oncall_admin")
             if tenant_id is not None
@@ -1453,7 +1500,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
         return out
 
 
-def create_trace_store(settings: Settings | None = None) -> TraceAndMemoryStore | PostgresTraceStore:
+def create_trace_store(
+    settings: Settings | None = None,
+) -> TraceAndMemoryStore | PostgresTraceStore:
     """根据配置自动返回 PostgreSQL 分布式存储或单机 SQLite 存储。"""
     cfg = settings or get_settings()
     if cfg.pg_dsn.strip():
@@ -1464,7 +1513,9 @@ def create_trace_store(settings: Settings | None = None) -> TraceAndMemoryStore 
     return TraceAndMemoryStore(cfg.trace_db_path)
 
 
-def create_langgraph_checkpointer(settings: Settings | None = None) -> tuple[Any | None, Any | None]:
+def create_langgraph_checkpointer(
+    settings: Settings | None = None,
+) -> tuple[Any | None, Any | None]:
     """初始化 LangGraph 持久化 Checkpointer（返回 (checkpointer, pool_handle)）。
 
     配置 pg_dsn 时使用官方 `PostgresSaver`；未配置时返回 (None, None) 保持单机轻量模式。

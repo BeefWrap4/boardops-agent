@@ -36,7 +36,9 @@ from boardops.tools.fault_tree import query_fault_tree
 from boardops.tools.register_tools import parse_register_hex
 from boardops.workers import ensure_kafka_topics
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [alarm-worker] %(levelname)s %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s [alarm-worker] %(levelname)s %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 
@@ -110,13 +112,20 @@ class AlarmStormWindowBuffer:
                 self._key_offsets[key] = kept
 
     def is_over_capacity(self) -> bool:
-        return len(self._buffers) >= self.max_active_boards or self._total_buffered >= self.max_total_buffered_events
+        return (
+            len(self._buffers) >= self.max_active_boards
+            or self._total_buffered >= self.max_total_buffered_events
+        )
 
-    def peek_raw_events(self, board_id: str | WindowKey, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def peek_raw_events(
+        self, board_id: str | WindowKey, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         key = self._resolve_key(board_id, tenant_id=tenant_id)
         return list(self._buffers.get(key) or [])
 
-    def record_flush_failure(self, board_id: str | WindowKey, *, tenant_id: str | None = None, now: float | None = None) -> int:
+    def record_flush_failure(
+        self, board_id: str | WindowKey, *, tenant_id: str | None = None, now: float | None = None
+    ) -> int:
         key = self._resolve_key(board_id, tenant_id=tenant_id)
         self._fail_counts[key] += 1
         fails = self._fail_counts[key]
@@ -155,7 +164,9 @@ class AlarmStormWindowBuffer:
         if tp is not None and offset is not None:
             self._key_offsets[key].append((tp, int(offset)))
         # 严格遵守失败退避期，防止高频告警风暴在数毫秒内绕过指数退避耗尽全部重试次数
-        return len(self._buffers[key]) >= self.max_events_per_board and ts >= self._next_retry_ts.get(key, 0.0)
+        return len(
+            self._buffers[key]
+        ) >= self.max_events_per_board and ts >= self._next_retry_ts.get(key, 0.0)
 
     def due_boards(
         self,
@@ -213,9 +224,18 @@ class AlarmStormWindowBuffer:
                 try:
                     events.append(AlarmEvent.model_validate(item))
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Skipping malformed alarm event on %s/%s: %s", eff_tenant, raw_board_id, exc)
+                    logger.debug(
+                        "Skipping malformed alarm event on %s/%s: %s", eff_tenant, raw_board_id, exc
+                    )
                     if malformed_out is not None:
-                        malformed_out.append({"tenant_id": eff_tenant, "board_id": raw_board_id, "error": str(exc), "item": item})
+                        malformed_out.append(
+                            {
+                                "tenant_id": eff_tenant,
+                                "board_id": raw_board_id,
+                                "error": str(exc),
+                                "item": item,
+                            }
+                        )
             if not events:
                 if remove_on_success:
                     self.discard_board(key)
@@ -255,10 +275,14 @@ class AlarmStormWindowBuffer:
                 try:
                     first_dt = first.first_seen
                     if isinstance(first_dt, datetime):
-                        event_ts = (first_dt if first_dt.tzinfo else first_dt.replace(tzinfo=UTC)).timestamp()
+                        event_ts = (
+                            first_dt if first_dt.tzinfo else first_dt.replace(tzinfo=UTC)
+                        ).timestamp()
                     else:
                         parsed_dt = datetime.fromisoformat(str(first_dt))
-                        event_ts = (parsed_dt if parsed_dt.tzinfo else parsed_dt.replace(tzinfo=UTC)).timestamp()
+                        event_ts = (
+                            parsed_dt if parsed_dt.tzinfo else parsed_dt.replace(tzinfo=UTC)
+                        ).timestamp()
                 except ValueError:
                     pass
             bucket = int(event_ts // max(1, self.dedup_bucket_sec))
@@ -410,7 +434,9 @@ async def run_alarm_worker() -> None:
                 await consumer.commit(to_commit)
                 partition_committed.update(to_commit)
             except Exception as commit_exc:  # noqa: BLE001
-                logger.warning("alarm-worker offset commit deferred (transient/rebalance): %s", commit_exc)
+                logger.warning(
+                    "alarm-worker offset commit deferred (transient/rebalance): %s", commit_exc
+                )
 
     pending_dedup_publish: set[str] = set()
 
@@ -440,7 +466,9 @@ async def run_alarm_worker() -> None:
                     },
                 )
                 if not dlq_ok:
-                    raise RuntimeError("Failed to persist malformed alarm events to board.alarms.dlq")
+                    raise RuntimeError(
+                        "Failed to persist malformed alarm events to board.alarms.dlq"
+                    )
             if inc is not None:
                 inc_id = str(inc["incident_id"])
                 if inc.get("created", True):
@@ -494,10 +522,19 @@ async def run_alarm_worker() -> None:
                     },
                 )
                 if dlq_ok:
-                    logger.error("Routed stalled alarm window %s/%s to board.alarms.dlq after %d failures", eff_tenant, raw_board_id, fails)
+                    logger.error(
+                        "Routed stalled alarm window %s/%s to board.alarms.dlq after %d failures",
+                        eff_tenant,
+                        raw_board_id,
+                        fails,
+                    )
                     window_buf.discard_board(window_key)
                 else:
-                    logger.error("DLQ publish failed for stalled window %s/%s; retaining buffer for retry", eff_tenant, raw_board_id)
+                    logger.error(
+                        "DLQ publish failed for stalled window %s/%s; retaining buffer for retry",
+                        eff_tenant,
+                        raw_board_id,
+                    )
             return False
 
     try:
@@ -518,13 +555,20 @@ async def run_alarm_worker() -> None:
                         if not isinstance(payload, dict):
                             raise TypeError(f"Expected JSON object, got {type(payload).__name__}")
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("Routing undecodable Kafka alarm record to DLQ (tp=%s off=%s): %s", tp, rec.offset, exc)
+                        logger.warning(
+                            "Routing undecodable Kafka alarm record to DLQ (tp=%s off=%s): %s",
+                            tp,
+                            rec.offset,
+                            exc,
+                        )
                         dlq_ok = await _send_alarm_dlq(
                             f"undecodable:{getattr(tp, 'partition', 0)}:{rec.offset}",
                             {
                                 "dlq_topic": "board.alarms.dlq",
                                 "reason": f"undecodable_json: {exc}",
-                                "raw_preview": (rec.value or b"")[:512].decode("utf-8", errors="replace"),
+                                "raw_preview": (rec.value or b"")[:512].decode(
+                                    "utf-8", errors="replace"
+                                ),
                                 "failed_at": datetime.now(UTC).isoformat(),
                             },
                         )

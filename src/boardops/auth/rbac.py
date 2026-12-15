@@ -107,7 +107,9 @@ def get_role_policy(role: RoleName) -> RolePolicy:
 
 
 def can_access_admin(principal: Principal) -> bool:
-    return get_role_policy(principal.role).allow_admin_observability and _has_scope(principal, "admin:read")
+    return get_role_policy(principal.role).allow_admin_observability and _has_scope(
+        principal, "admin:read"
+    )
 
 
 def can_manage_iam(principal: Principal) -> bool:
@@ -228,7 +230,9 @@ def attenuate_principal_for_subagent(
     non_admin_allowed = ("chat", "rag", "tools:read", "tools:write", "mcp:connect")
     if read_only:
         narrowed_role: RoleName = "viewer" if parent.role != "guest" else "guest"
-        narrowed_clearance = min(parent.security_clearance, get_role_policy(narrowed_role).max_clearance)
+        narrowed_clearance = min(
+            parent.security_clearance, get_role_policy(narrowed_role).max_clearance
+        )
         narrowed_dept = "general" if parent.dept.lower() == "admin" else parent.dept
         if "*" in parent.scopes:
             narrowed_scopes = list(ro_allowed)

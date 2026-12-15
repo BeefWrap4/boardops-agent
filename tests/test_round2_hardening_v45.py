@@ -169,9 +169,15 @@ def test_csrf_non_standard_port_origin_null_scheme_mismatch_and_missing_headers(
         assert r_del.status_code == 200
 
     # 验证 Nginx 配置保留原始端口 Host $http_host 并封锁 /metrics 及其大小写/尾斜杠变体
-    nginx_conf = (Path(__file__).resolve().parents[1] / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+    nginx_conf = (Path(__file__).resolve().parents[1] / "deploy" / "nginx.conf").read_text(
+        encoding="utf-8"
+    )
     assert "proxy_set_header Host $http_host;" in nginx_conf
-    assert "location ~* ^/metrics(/|$)" in nginx_conf and "deny all;" in nginx_conf and "return 403;" in nginx_conf
+    assert (
+        "location ~* ^/metrics(/|$)" in nginx_conf
+        and "deny all;" in nginx_conf
+        and "return 403;" in nginx_conf
+    )
     assert "server_tokens off;" in nginx_conf
 
 
@@ -279,9 +285,24 @@ def test_ingest_worker_per_partition_commit_seek_dlq_and_lease_reclaim(tmp_path:
             tenant_id="t1",
         )["job_id"]
 
-        m0 = _Msg(0, json.dumps({"job_id": j0, "file_path": str(tmp_path / "ok.md"), "filename": "ok.md"}).encode())
-        m1 = _Msg(1, json.dumps({"job_id": j1, "file_path": str(tmp_path / "boom.md"), "filename": "boom.md"}).encode())
-        m2 = _Msg(2, json.dumps({"job_id": j2, "file_path": str(tmp_path / "never.md"), "filename": "never.md"}).encode())
+        m0 = _Msg(
+            0,
+            json.dumps(
+                {"job_id": j0, "file_path": str(tmp_path / "ok.md"), "filename": "ok.md"}
+            ).encode(),
+        )
+        m1 = _Msg(
+            1,
+            json.dumps(
+                {"job_id": j1, "file_path": str(tmp_path / "boom.md"), "filename": "boom.md"}
+            ).encode(),
+        )
+        m2 = _Msg(
+            2,
+            json.dumps(
+                {"job_id": j2, "file_path": str(tmp_path / "never.md"), "filename": "never.md"}
+            ).encode(),
+        )
 
         class _FakeConsumer:
             def __init__(self) -> None:
@@ -289,7 +310,9 @@ def test_ingest_worker_per_partition_commit_seek_dlq_and_lease_reclaim(tmp_path:
                 self.seeks: list[tuple[Any, int]] = []
                 self.polled = 0
 
-            async def getmany(self, timeout_ms: int = 500, max_records: int = 4) -> dict[Any, list[Any]]:
+            async def getmany(
+                self, timeout_ms: int = 500, max_records: int = 4
+            ) -> dict[Any, list[Any]]:
                 self.polled += 1
                 if self.polled == 1:
                     return {tp0: [m0, m1, m2]}
@@ -317,7 +340,10 @@ def test_ingest_worker_per_partition_commit_seek_dlq_and_lease_reclaim(tmp_path:
                 self.seen_files.append(path.name)
                 if path.name == "boom.md":
                     raise RuntimeError("transient qdrant down")
-                return {"chunk_count": 2, "source_file": kwargs.get("logical_source_file") or path.name}
+                return {
+                    "chunk_count": 2,
+                    "source_file": kwargs.get("logical_source_file") or path.name,
+                }
 
         stop_ev = asyncio.Event()
         consumer = _FakeConsumer()
@@ -374,7 +400,12 @@ def test_ingest_worker_per_partition_commit_seek_dlq_and_lease_reclaim(tmp_path:
 
         res_dlq = asyncio.run(
             process_ingest_event(
-                {"job_id": j_dlq, "file_path": str(staged_fail), "filename": "dlq_keep.md", "tenant_id": "t1"},
+                {
+                    "job_id": j_dlq,
+                    "file_path": str(staged_fail),
+                    "filename": "dlq_keep.md",
+                    "tenant_id": "t1",
+                },
                 rag_engine=_AlwaysFailRag(),  # type: ignore[arg-type]
                 store=store,
                 publish_dlq=_capture_dlq,
@@ -400,7 +431,10 @@ def test_ingest_worker_per_partition_commit_seek_dlq_and_lease_reclaim(tmp_path:
         assert store.claim_ingest_job(j_lease, lease_sec=60.0) is False
         # 模拟租约过期后被新 worker 原子接管
         with store._lock, store._conn:
-            store._conn.execute("UPDATE ingest_jobs SET lease_until = ? WHERE job_id = ?", (time.time() - 5.0, j_lease))
+            store._conn.execute(
+                "UPDATE ingest_jobs SET lease_until = ? WHERE job_id = ?",
+                (time.time() - 5.0, j_lease),
+            )
         assert store.claim_ingest_job(j_lease, lease_sec=60.0) is True
 
         # 4) Outbox 重试耗尽自动将 ingest_job 标记为 DLQ_FAILED
@@ -456,8 +490,12 @@ def test_alarm_worker_tenant_window_isolation_and_watermark(tmp_path: Path) -> N
             message="Tenant B lock",
         ).model_dump(mode="json")
 
-        buf.add_event("board-shared", ev_a, tenant_id="tenant_a", tp=("board.alarms.raw", 0), offset=10)
-        buf.add_event("board-shared", ev_b, tenant_id="tenant_b", tp=("board.alarms.raw", 0), offset=11)
+        buf.add_event(
+            "board-shared", ev_a, tenant_id="tenant_a", tp=("board.alarms.raw", 0), offset=10
+        )
+        buf.add_event(
+            "board-shared", ev_b, tenant_id="tenant_b", tp=("board.alarms.raw", 0), offset=11
+        )
 
         # 分区未提交最低水位应为 10
         assert buf.get_min_uncommitted_offsets() == {("board.alarms.raw", 0): 10}
@@ -507,7 +545,9 @@ def test_net_guard_blocks_nat64_6to4_teredo_and_metadata() -> None:
         "http://[2002:a9fe:a9fe::1]/latest/meta-data",
     ):
         ok_priv, _, _ = validate_and_resolve_url(meta_url, allow_private=True)
-        assert ok_priv is False, f"Expected metadata block even with allow_private=True for {meta_url}"
+        assert ok_priv is False, (
+            f"Expected metadata block even with allow_private=True for {meta_url}"
+        )
 
 
 def test_sandbox_blocks_match_class_userdict_underscore_and_fail_closed_in_prod() -> None:
@@ -605,7 +645,9 @@ def test_loop_parallel_taint_recheck_subagent_taint_and_interrupt_billing(tmp_pa
                 if self.calls == 1:
                     yield {
                         "type": "tool_call",
-                        "call": ToolCallChunk(call_id="c1", name="ext-web__fetch_doc", arguments={}),
+                        "call": ToolCallChunk(
+                            call_id="c1", name="ext-web__fetch_doc", arguments={}
+                        ),
                     }
                     yield {
                         "type": "tool_call",
@@ -686,7 +728,9 @@ def test_loop_parallel_taint_recheck_subagent_taint_and_interrupt_billing(tmp_pa
             def generate_agent_turn_stream(self, messages: list[dict[str, Any]], **kwargs: Any):
                 yield {
                     "type": "tool_call",
-                    "call": ToolCallChunk(call_id="cw1", name="hw__reset_board", arguments={"board": "b1"}),
+                    "call": ToolCallChunk(
+                        call_id="cw1", name="hw__reset_board", arguments={"board": "b1"}
+                    ),
                 }
                 yield {
                     "type": "usage",
@@ -743,9 +787,9 @@ def test_loop_parallel_taint_recheck_subagent_taint_and_interrupt_billing(tmp_pa
         assert ckpt_after is not None and ckpt_after["status"] == "failed"
 
         # 3) 确认 orchestrator.py 所有流式 done 帧均携带 message_id（支撑刷新后反馈点赞状态水合）
-        orch_src = (Path(__file__).resolve().parents[1] / "src" / "boardops" / "harness" / "orchestrator.py").read_text(
-            encoding="utf-8"
-        )
+        orch_src = (
+            Path(__file__).resolve().parents[1] / "src" / "boardops" / "harness" / "orchestrator.py"
+        ).read_text(encoding="utf-8")
         assert orch_src.count('"message_id":') >= 7
     finally:
         store.close()
@@ -758,7 +802,9 @@ def test_system_operator_metrics_gate_quota_stream_and_oidc_replay(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    with _fresh_api_client(monkeypatch, tmp_path, extra_env={"PUBLIC_METRICS_ENABLED": "false"}) as client:
+    with _fresh_api_client(
+        monkeypatch, tmp_path, extra_env={"PUBLIC_METRICS_ENABLED": "false"}
+    ) as client:
         # 1) 创建非默认租户的 platform_admin（租户级管理员），确认其无法越权操作全局 /rag/v2/sync 与 /metrics
         store = api_main.get_trace_store()
         auth_svc = api_main.get_auth_service()
@@ -789,7 +835,10 @@ def test_system_operator_metrics_gate_quota_stream_and_oidc_replay(
 
         # PUBLIC_METRICS_ENABLED=false 时：未登录仍 401，即便系统管理员访问公网 /metrics 亦返回 403
         assert client.get("/metrics").status_code == 401
-        assert client.get("/metrics", headers={"Authorization": f"Bearer {tok_sys}"}).status_code == 403
+        assert (
+            client.get("/metrics", headers={"Authorization": f"Bearer {tok_sys}"}).status_code
+            == 403
+        )
 
         # 2) /chat/stream 必须强制执行租户 RPM 配额（tenant_ext quota_rpm=0 -> 429）
         r_stream = client.post(
@@ -996,9 +1045,9 @@ def test_rag_public_acl_bm25_atomic_staging_semantic_cache_and_grafana(tmp_path:
         {"tenant_id": "__shared__", "security_level": 0, "allowed_depts": ["public"]},
         acl,
     )
-    hybrid_src = (Path(__file__).resolve().parents[1] / "src" / "boardops" / "rag" / "hybrid_v2.py").read_text(
-        encoding="utf-8"
-    )
+    hybrid_src = (
+        Path(__file__).resolve().parents[1] / "src" / "boardops" / "rag" / "hybrid_v2.py"
+    ).read_text(encoding="utf-8")
     assert 'sorted({acl_context.user_dept.lower(), "public"})' in hybrid_src
 
     # 2) HardwareBM25Index 增量暂存（finalize_incremental 前保持 _docs 与 _bm25 一致）与租户级删除隔离
@@ -1042,9 +1091,15 @@ def test_rag_public_acl_bm25_atomic_staging_semantic_cache_and_grafana(tmp_path:
         doc_type="markdown",
         subsystem="sensor",
     )
-    bm25.upsert_source_chunks("shared.md", [c_shared], allowed_depts=["public"], security_level=0, tenant_id="__shared__")
-    bm25.upsert_source_chunks("shared.md", [c_priv], allowed_depts=["rf_hw"], security_level=2, tenant_id="tenant_a")
-    bm25.upsert_source_chunks("other.md", [c_other], allowed_depts=["public"], security_level=0, tenant_id="__shared__")
+    bm25.upsert_source_chunks(
+        "shared.md", [c_shared], allowed_depts=["public"], security_level=0, tenant_id="__shared__"
+    )
+    bm25.upsert_source_chunks(
+        "shared.md", [c_priv], allowed_depts=["rf_hw"], security_level=2, tenant_id="tenant_a"
+    )
+    bm25.upsert_source_chunks(
+        "other.md", [c_other], allowed_depts=["public"], security_level=0, tenant_id="__shared__"
+    )
     bm25.finalize_incremental()
     assert len(bm25._docs) == 3
 
@@ -1056,7 +1111,9 @@ def test_rag_public_acl_bm25_atomic_staging_semantic_cache_and_grafana(tmp_path:
             bm25.search(
                 "tenant_a secret",
                 top_n=5,
-                acl_context=ACLContext(tenant_id="tenant_a", user_dept="rf_hw", security_clearance=2),
+                acl_context=ACLContext(
+                    tenant_id="tenant_a", user_dept="rf_hw", security_clearance=2
+                ),
             )
         )
         >= 1
@@ -1069,7 +1126,9 @@ def test_rag_public_acl_bm25_atomic_staging_semantic_cache_and_grafana(tmp_path:
 
     # 3) SemanticCache 隔离 top_k 且 prune_stale 精准淘汰旧 kb_version
     qclient = QdrantClient(":memory:")
-    scache = HardwareSemanticCache(qclient, collection_name="sem_r2_test", similarity_threshold=0.90, ttl_seconds=3600)
+    scache = HardwareSemanticCache(
+        qclient, collection_name="sem_r2_test", similarity_threshold=0.90, ttl_seconds=3600
+    )
     vec = [1.0, 0.0, 0.0, 0.0]
     scache.store(
         "LMK04828 0x182 位域说明",
@@ -1169,19 +1228,32 @@ def test_rag_public_acl_bm25_atomic_staging_semantic_cache_and_grafana(tmp_path:
         store.close()
 
     # 6) Grafana Panel 10 PromQL 标签名与 telemetry.py 100% 匹配
-    dash_path = Path(__file__).resolve().parents[1] / "deploy" / "grafana" / "dashboards" / "boardops_overview.json"
+    dash_path = (
+        Path(__file__).resolve().parents[1]
+        / "deploy"
+        / "grafana"
+        / "dashboards"
+        / "boardops_overview.json"
+    )
     dash = json.loads(dash_path.read_text(encoding="utf-8"))
     p10 = next(p for p in dash["panels"] if p.get("id") == 10)
     exprs = [t["expr"] for t in p10["targets"]]
-    assert any("sum by (source)" in e and "boardops_prompt_injection_warnings_total" in e for e in exprs)
-    assert any("sum by (plugin, tool, status)" in e and "boardops_tool_executions_total" in e for e in exprs)
+    assert any(
+        "sum by (source)" in e and "boardops_prompt_injection_warnings_total" in e for e in exprs
+    )
+    assert any(
+        "sum by (plugin, tool, status)" in e and "boardops_tool_executions_total" in e
+        for e in exprs
+    )
     assert not any("vector_type" in e or "risk_level" in e for e in exprs)
 
 
 # ==================== 7. P2/P3: JWT nbf、hmacctr2 长度前缀 AAD 与 AuditSink 有界驱逐 ====================
 
 
-def test_jwt_nbf_hmacctr2_framing_and_audit_sink_bounded_eviction(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_jwt_nbf_hmacctr2_framing_and_audit_sink_bounded_eviction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     secret = "CryptoTestSecret_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     # 未来生效 nbf 必须被 decode_jwt 拒绝
     tok_future = encode_jwt({"sub": "u1", "nbf": int(time.time()) + 3600}, secret)
@@ -1204,5 +1276,10 @@ def test_jwt_nbf_hmacctr2_framing_and_audit_sink_bounded_eviction(monkeypatch: p
     )
     now = 1000.0
     for i in range(4200):
-        sink.emit("rbac_denied", {"tenant_id": "t1", "actor": f"spray_u_{i}"}, severity="medium", now_ts=now)
+        sink.emit(
+            "rbac_denied",
+            {"tenant_id": "t1", "actor": f"spray_u_{i}"},
+            severity="medium",
+            now_ts=now,
+        )
     assert len(sink._burst_tracker) <= 4096

@@ -132,11 +132,17 @@ def test_p1_1_scoped_api_key_blocked_on_fastpath_and_agent_routes(
         assert key_res.status_code == 200, key_res.text
         chat_key_hdr = {"Authorization": f"Bearer {key_res.json()['plaintext_key']}"}
 
-        r1 = client.post("/agent/diagnose", headers=chat_key_hdr, json={"scenario_id": "spi_bus_lockout"})
+        r1 = client.post(
+            "/agent/diagnose", headers=chat_key_hdr, json={"scenario_id": "spi_bus_lockout"}
+        )
         assert r1.status_code == 403
-        r2 = client.post("/agent/diagnose/stream", headers=chat_key_hdr, json={"scenario_id": "spi_bus_lockout"})
+        r2 = client.post(
+            "/agent/diagnose/stream", headers=chat_key_hdr, json={"scenario_id": "spi_bus_lockout"}
+        )
         assert r2.status_code == 403
-        r3 = client.post("/agent/followup", headers=chat_key_hdr, json={"session_id": "s1", "question": "why?"})
+        r3 = client.post(
+            "/agent/followup", headers=chat_key_hdr, json={"session_id": "s1", "question": "why?"}
+        )
         assert r3.status_code == 403
 
         guest_hdr = _login_bearer(client, "guest_user", "BoardOps#Guest2026")
@@ -178,7 +184,9 @@ def test_p1_2_agent_followup_accepts_role_kwarg() -> None:
         "sess_1",
         "追问详情",
         _FakeMem(),
-        acl_context=ACLContext(tenant_id="default", user_dept="oncall", security_clearance=3, role="oncall_admin"),
+        acl_context=ACLContext(
+            tenant_id="default", user_dept="oncall", security_clearance=3, role="oncall_admin"
+        ),
         owner_user_id="u_admin",
         role="platform_admin",
     )
@@ -410,8 +418,12 @@ def test_p1_6_p1_10_resume_checkpoint_runs_post_tool_use_and_fails_closed(tmp_pa
 
 def test_p1_7_kafka_workers_reject_non_dict_json_poison_pills() -> None:
     """[P1-7] alarm_worker 与 ingest_worker 对合法非字典 JSON 毒丸做类型校验并安全转入 DLQ。"""
-    alarm_src = (PROJECT_ROOT / "src" / "boardops" / "workers" / "alarm_worker.py").read_text(encoding="utf-8")
-    ingest_src = (PROJECT_ROOT / "src" / "boardops" / "workers" / "ingest_worker.py").read_text(encoding="utf-8")
+    alarm_src = (PROJECT_ROOT / "src" / "boardops" / "workers" / "alarm_worker.py").read_text(
+        encoding="utf-8"
+    )
+    ingest_src = (PROJECT_ROOT / "src" / "boardops" / "workers" / "ingest_worker.py").read_text(
+        encoding="utf-8"
+    )
     assert "if not isinstance(payload, dict):" in alarm_src
     assert "if not isinstance(event, dict):" in ingest_src
 
@@ -542,7 +554,11 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
         )
     ]
     assert "mcp-demo__valid_tool" in vis_admin
-    assert all(re.match(r"^[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$", n) for n in vis_admin if n.startswith("mcp-demo__"))
+    assert all(
+        re.match(r"^[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$", n)
+        for n in vis_admin
+        if n.startswith("mcp-demo__")
+    )
 
     # P3-8: find_hook_owner 精确匹配 + 高风险优先级高于通配符
     from boardops.harness.registry import HookSpec
@@ -550,7 +566,14 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
     p_rag = registry._plugins["boardops-rag"]
     orig_hooks = list(p_rag.hooks)
     p_rag.hooks.append(
-        HookSpec(plugin="boardops-rag", event="PreToolUse", id="wild-allow", handler="noop", mode="allow", matcher="*")
+        HookSpec(
+            plugin="boardops-rag",
+            event="PreToolUse",
+            id="wild-allow",
+            handler="noop",
+            mode="allow",
+            matcher="*",
+        )
     )
     try:
         hook_match = registry.find_hook_owner(
@@ -563,7 +586,9 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
 
 def test_p1_9_orchestrator_ignores_assistant_history_for_scenario() -> None:
     """[P1-9] 快路径场景提取不得读取染污会话的 assistant 历史内容以防间接提示词注入诱导。"""
-    orch_src = (PROJECT_ROOT / "src" / "boardops" / "harness" / "orchestrator.py").read_text(encoding="utf-8")
+    orch_src = (PROJECT_ROOT / "src" / "boardops" / "harness" / "orchestrator.py").read_text(
+        encoding="utf-8"
+    )
     assert 'if (not session_tainted or t.role == "user")' in orch_src
     orch = UnifiedChatOrchestrator.__new__(UnifiedChatOrchestrator)
     orch.scenarios = {"spi_bus_lockout": object()}
@@ -587,7 +612,9 @@ def test_p2_1_workspace_files_hardening_and_session_cleanup(
 
     with _fresh_api_client(monkeypatch, tmp_path) as client:
         guest_hdr = _login_bearer(client, "guest_user", "BoardOps#Guest2026")
-        assert client.get("/workspace/files?session_id=s_test", headers=guest_hdr).status_code == 403
+        assert (
+            client.get("/workspace/files?session_id=s_test", headers=guest_hdr).status_code == 403
+        )
 
         eng_hdr = _login_bearer(client, "rf_eng", "BoardOps#Eng2026")
         ws_base = tmp_path / "ws"
@@ -597,7 +624,9 @@ def test_p2_1_workspace_files_hardening_and_session_cleanup(
         assert not (ws_base.exists() and any(ws_base.rglob("*")))
 
         # 路径穿越返回 403 而非 500
-        r_trav = client.get("/workspace/files/a/%2e%2e/%2e%2e/etc/passwd?session_id=s1", headers=eng_hdr)
+        r_trav = client.get(
+            "/workspace/files/a/%2e%2e/%2e%2e/etc/passwd?session_id=s1", headers=eng_hdr
+        )
         assert r_trav.status_code in (400, 403, 404)
         assert r_trav.status_code != 500
 
@@ -616,7 +645,10 @@ def test_p2_1_workspace_files_hardening_and_session_cleanup(
             ws_base, tenant_id=me["tenant_id"], user_id=me["user_id"], session_id=sid, create=True
         )
         (s_dir / "report.txt").write_text("ok", encoding="utf-8")
-        assert len(client.get(f"/workspace/files?session_id={sid}", headers=eng_hdr).json()["files"]) == 1
+        assert (
+            len(client.get(f"/workspace/files?session_id={sid}", headers=eng_hdr).json()["files"])
+            == 1
+        )
         r_del = client.delete(f"/chat/sessions/{sid}", headers=eng_hdr)
         assert r_del.status_code == 200
         assert not s_dir.exists()
@@ -663,7 +695,9 @@ def test_p2_4_p2_5_quota_empty_models_inflight_and_sse_owner_ttl_refresh(tmp_pat
     assert new_exp > time.time() + 200.0
 
 
-def test_p2_7_p2_8_p3_6_rag_manifest_backfill_yaml_oom_xlsx_dtd_and_cache_sig(tmp_path: Path) -> None:
+def test_p2_7_p2_8_p3_6_rag_manifest_backfill_yaml_oom_xlsx_dtd_and_cache_sig(
+    tmp_path: Path,
+) -> None:
     """[P2-7/P2-8/P3-6] 离线稀疏索引恢复后自动补建稠密向量；YAML 别名膨胀拦截；XLSX DTD 拦截；缓存实体区分引脚与电压。"""
     f = tmp_path / "manual.md"
     f.write_text("# LMK04828\ncontent", encoding="utf-8")
@@ -683,7 +717,9 @@ def test_p2_7_p2_8_p3_6_rag_manifest_backfill_yaml_oom_xlsx_dtd_and_cache_sig(tm
     # YAML 标量别名放大 OOM 拦截
     bomb_yaml = "a: &a " + ("X" * 50000) + "\nb: [" + ",".join(["*a"] * 200) + "]\n"
     with pytest.raises(ValueError):
-        _safe_load_yaml_bounded(bomb_yaml, max_aliases=500, max_nodes=10000, max_expanded_chars=1_000_000)
+        _safe_load_yaml_bounded(
+            bomb_yaml, max_aliases=500, max_nodes=10000, max_expanded_chars=1_000_000
+        )
 
     # XLSX 内嵌 <!DOCTYPE / <!ENTITY 拦截
     bad_xlsx = tmp_path / "dtd.xlsx"
@@ -703,7 +739,9 @@ def test_p2_7_p2_8_p3_6_rag_manifest_backfill_yaml_oom_xlsx_dtd_and_cache_sig(tm
 
 def test_p2_13_p3_3_net_guard_ipv6_metadata_and_multimodal_residency() -> None:
     """[P2-13/P3-3] 拦截 Teredo/SIIT/NAT64 云元数据形态；本地驻留策略拒绝显式 gemini 图像外发。"""
-    assert is_metadata_or_link_local("2001:0:53aa:64c:0:0:5601:5601") is True  # Teredo XOR ~169.254.169.254
+    assert (
+        is_metadata_or_link_local("2001:0:53aa:64c:0:0:5601:5601") is True
+    )  # Teredo XOR ~169.254.169.254
     assert is_metadata_or_link_local("::ffff:0:169.254.169.254") is True  # SIIT
     assert is_metadata_or_link_local("64:ff9b:1::169.254.169.254") is True  # RFC 8215 NAT64
 

@@ -133,7 +133,12 @@ def test_three_role_rbac_and_autonomous_plugin_routing() -> None:
 
     # 研发可使用并审批个人工作区 debug patch；运维无论角色如何均严禁启用 boardops-rd-assist
     assert can_use_plugin(rd_user, "boardops-rd-assist", "read-write-guarded") is True
-    assert can_approve_tool(rd_user, "write", "boardops-rd-assist", tool_name="generate_debug_cli_patch") is True
+    assert (
+        can_approve_tool(
+            rd_user, "write", "boardops-rd-assist", tool_name="generate_debug_cli_patch"
+        )
+        is True
+    )
     assert can_use_plugin(ops_user, "boardops-rd-assist", "read-write-guarded") is False
     assert can_use_plugin(ops_escalated_dept, "boardops-rd-assist", "read-write-guarded") is False
 
@@ -141,12 +146,24 @@ def test_three_role_rbac_and_autonomous_plugin_routing() -> None:
     reg = PluginRegistry(PROJECT_ROOT / "plugins")
     all_plugins = reg.default_enabled_plugins()
     assert "boardops-rd-assist" in all_plugins
-    pinned_nl, cmd_nl, rest_nl = reg.match_slash_command("请帮我查一下 LMK04828 0x182 失锁怎么回事", all_plugins)
+    pinned_nl, cmd_nl, rest_nl = reg.match_slash_command(
+        "请帮我查一下 LMK04828 0x182 失锁怎么回事", all_plugins
+    )
     assert pinned_nl is None and cmd_nl is None and "0x182" in rest_nl
 
     # 显式 /code 或 /bringup 命令精准锁定 boardops-rd-assist
-    pinned_code, cmd_code, rest_code = reg.match_slash_command("/code ALM_CPRI_FRAME_LOSS", all_plugins)
-    assert pinned_code == "boardops-rd-assist" and cmd_code == "/code" and rest_code == "ALM_CPRI_FRAME_LOSS"
+    pinned_code, cmd_code, rest_code = reg.match_slash_command(
+        "/code ALM_CPRI_FRAME_LOSS", all_plugins
+    )
+    assert (
+        pinned_code == "boardops-rd-assist"
+        and cmd_code == "/code"
+        and rest_code == "ALM_CPRI_FRAME_LOSS"
+    )
 
-    pinned_bu, cmd_bu, rest_bu = reg.match_slash_command("/bringup drivers/clock/lmk04828_init.c", all_plugins)
-    assert pinned_bu == "boardops-rd-assist" and cmd_bu == "/bringup" and "lmk04828_init.c" in rest_bu
+    pinned_bu, cmd_bu, rest_bu = reg.match_slash_command(
+        "/bringup drivers/clock/lmk04828_init.c", all_plugins
+    )
+    assert (
+        pinned_bu == "boardops-rd-assist" and cmd_bu == "/bringup" and "lmk04828_init.c" in rest_bu
+    )

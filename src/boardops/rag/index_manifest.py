@@ -64,8 +64,7 @@ class IndexManifestStore:
             return
         raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         self._records = {
-            k: IndexedFileRecord.model_validate(v)
-            for k, v in (raw.get("files") or {}).items()
+            k: IndexedFileRecord.model_validate(v) for k, v in (raw.get("files") or {}).items()
         }
 
     def save(self) -> None:

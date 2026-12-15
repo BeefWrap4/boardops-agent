@@ -79,8 +79,12 @@ def collect_issue_triage_evidence(
             "hint": "请指定 ticket_id（如 ISS-2026-0109 / ISS-2025-0814）或提供自定义 symptom + target_module + log_bundle_id。",
         }
 
-    eff_module = str(target_module or (ticket["target_module"] if ticket else "RRU-01")).strip().upper()
-    eff_upstream = str(ticket["upstream_module"]) if ticket and ticket.get("upstream_module") else None
+    eff_module = (
+        str(target_module or (ticket["target_module"] if ticket else "RRU-01")).strip().upper()
+    )
+    eff_upstream = (
+        str(ticket["upstream_module"]) if ticket and ticket.get("upstream_module") else None
+    )
     eff_bundle = str(log_bundle_id or (ticket["log_bundle_id"] if ticket else "")).strip()
     eff_symptom = str(symptom or (ticket["symptom"] if ticket else "")).strip()
 
@@ -89,8 +93,12 @@ def collect_issue_triage_evidence(
 
     # 2. 站级 OAM 只读查询（目标模块 + 上联汇聚模块的主备版本、光口与调试回显）
     banks_target = gw.inspect_module_banks(eff_module, owner="issue_triage_agent")
-    optlink_res = gw.query_station_oam("DSP OPTLINK", module_id=eff_upstream or eff_module, owner="issue_triage_agent")
-    dbginfo_res = gw.query_station_oam("DSP DBGINFO", module_id=eff_upstream or eff_module, owner="issue_triage_agent")
+    optlink_res = gw.query_station_oam(
+        "DSP OPTLINK", module_id=eff_upstream or eff_module, owner="issue_triage_agent"
+    )
+    dbginfo_res = gw.query_station_oam(
+        "DSP DBGINFO", module_id=eff_upstream or eff_module, owner="issue_triage_agent"
+    )
     banks_upstream = (
         gw.inspect_module_banks(eff_upstream, owner="issue_triage_agent")
         if eff_upstream and eff_upstream != eff_module
@@ -99,7 +107,7 @@ def collect_issue_triage_evidence(
 
     # 3. 如有寄存器解码异常，自动联动故障树
     fault_tree_hints: list[dict[str, Any]] = []
-    for reg in (log_report.get("decoded_registers") or []):
+    for reg in log_report.get("decoded_registers") or []:
         anomalies = [str(a) for a in (reg.get("anomalies") or [])]
         ft = query_fault_tree("PLL_LMK04828", "PLL_UNLOCKED", anomalies)
         fault_tree_hints.append(ft.model_dump(mode="json") if hasattr(ft, "model_dump") else ft)

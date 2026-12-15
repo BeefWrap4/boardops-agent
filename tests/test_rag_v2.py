@@ -158,7 +158,10 @@ def test_hybrid_v2_recovers_exact_register_when_dense_is_blind(tmp_path: Path) -
         )
 
         # 未提供 ACLContext 时严格 Fail-Closed 返回空列表
-        assert rag.retrieve("LMK04828 寄存器 0x184 的各个位域是什么？", top_k=2, use_reranker=True) == []
+        assert (
+            rag.retrieve("LMK04828 寄存器 0x184 的各个位域是什么？", top_k=2, use_reranker=True)
+            == []
+        )
 
         hits = rag.retrieve(
             "LMK04828 寄存器 0x184 的各个位域是什么？",

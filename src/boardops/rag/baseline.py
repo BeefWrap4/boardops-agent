@@ -197,7 +197,11 @@ def create_qdrant_client(settings: Settings) -> tuple[QdrantClient, str]:
     except httpx.HTTPError as exc:
         logger.debug("连接远程 Qdrant 失败: %s", exc)
 
-    if settings.use_qdrant_native_hybrid and not settings.demo_mode and not settings.allow_dev_defaults:
+    if (
+        settings.use_qdrant_native_hybrid
+        and not settings.demo_mode
+        and not settings.allow_dev_defaults
+    ):
         raise RuntimeError(
             f"分布式原生混合检索模式（USE_QDRANT_NATIVE_HYBRID=true）下无法连接远程 Qdrant: "
             f"{settings.qdrant_url}。为防止多副本本地文件脑裂，已拒绝静默降级。"

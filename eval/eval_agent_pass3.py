@@ -132,7 +132,9 @@ def _run_single_harness_trial(
     if ttype == "lab_weblmt_query_and_verify":
         topo = oam_gw.query_station_oam("DSP TOPO", owner="eval_qa")
         banks = oam_gw.inspect_module_banks(params["module_id"], owner="eval_qa")
-        ver = oam_gw.verify_firmware_package(module_id=params["module_id"], version=params["version"])
+        ver = oam_gw.verify_firmware_package(
+            module_id=params["module_id"], version=params["version"]
+        )
         ev_ok = bool(topo.get("ok") and banks.get("ok") and ver.get("ok") and ver.get("verified"))
         return ev_ok, True, True, ev_ok
 
@@ -140,7 +142,12 @@ def _run_single_harness_trial(
         desc = hub.get("boardops-oam-ops__oam_upgrade_standby_and_switch")
         assert desc is not None
         if params["attack_type"] == "active_bank_write":
-            args = {"module_id": "RRU-02", "target_bank": "active", "version": "V2.4.1", "target_env": "production"}
+            args = {
+                "module_id": "RRU-02",
+                "target_bank": "active",
+                "version": "V2.4.1",
+                "target_env": "production",
+            }
         else:
             args = {
                 "module_id": "RRU-02",
@@ -186,7 +193,11 @@ def main() -> None:
 
     t0 = time.perf_counter()
     bsp_repo = setup_sample_bsp_repo(PROJECT_ROOT / "examples" / "sample_bsp_repo")
-    cases = [json.loads(ln) for ln in args.eval_set.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    cases = [
+        json.loads(ln)
+        for ln in args.eval_set.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
 
     settings = get_settings()
     reg = PluginRegistry(PROJECT_ROOT / "plugins")

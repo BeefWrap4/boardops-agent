@@ -172,7 +172,11 @@ class SqliteHarnessRepoMixin:
             return None
         if tenant_id is not None and r["tenant_id"] != tenant_id:
             return None
-        if owner_user_id is not None and role not in {"platform_admin", "oncall_admin"} and r["owner_user_id"] != owner_user_id:
+        if (
+            owner_user_id is not None
+            and role not in {"platform_admin", "oncall_admin"}
+            and r["owner_user_id"] != owner_user_id
+        ):
             return None
         return self._row_to_checkpoint(r)
 
@@ -258,7 +262,9 @@ class SqliteHarnessRepoMixin:
             self._conn.commit()
         return self.get_tool_checkpoint(checkpoint_id, tenant_id=tenant_id)
 
-    def list_tool_checkpoints(self, limit: int = 50, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_tool_checkpoints(
+        self, limit: int = 50, *, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if tenant_id is not None:
                 rows = self._conn.execute(
@@ -326,8 +332,12 @@ class SqliteHarnessRepoMixin:
                 ),
             )
             if cur.rowcount == 0:
-                raise PermissionError(f"Runtime MCP server '{server_id}' belongs to another owner or tenant.")
-        row = self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
+                raise PermissionError(
+                    f"Runtime MCP server '{server_id}' belongs to another owner or tenant."
+                )
+        row = (
+            self.get_runtime_mcp_server(server_id, tenant_id=tenant_id, user_id=owner_user_id) or {}
+        )
         row.pop("encrypted_headers", None)
         return row
 
@@ -489,7 +499,9 @@ class SqliteHarnessRepoMixin:
             "satisfaction_pct": round(pos / tot * 100.0, 1) if tot else 100.0,
         }
 
-    def list_message_feedback(self, *, limit: int = 200, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_message_feedback(
+        self, *, limit: int = 200, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._lock:
             if tenant_id is not None:
                 rows = self._conn.execute(
@@ -591,14 +603,18 @@ class SqliteHarnessRepoMixin:
             "cache_hits": cache_hits,
             "cache_hit_rate_pct": round(cache_hits / total_req * 100.0, 1) if total_req else 0.0,
             "verified_total": ver_total,
-            "verifier_pass_rate_pct": round(ver_pass / ver_total * 100.0, 1) if ver_total else 100.0,
+            "verifier_pass_rate_pct": round(ver_pass / ver_total * 100.0, 1)
+            if ver_total
+            else 100.0,
             "avg_latency_ms": avg_ms,
             "p95_latency_ms": p95_ms,
             "total_tokens": tok_sum,
             "approvals_by_status": appr_map,
             "incidents_count": int(incidents["cnt"] or 0) if incidents else 0,
             "incidents_raw_events": int(incidents["raw_sum"] or 0) if incidents else 0,
-            "incidents_avg_noise_reduction_pct": round(float(incidents["avg_nr"] or 0.0), 2) if incidents else 0.0,
+            "incidents_avg_noise_reduction_pct": round(float(incidents["avg_nr"] or 0.0), 2)
+            if incidents
+            else 0.0,
             "ingest_jobs_by_status": {r["status"]: int(r["cnt"]) for r in ingests},
             "active_sessions": int(sess_cnt["cnt"] or 0) if sess_cnt else 0,
             "active_users": int(users_cnt["cnt"] or 0) if users_cnt else 0,

@@ -169,7 +169,10 @@ def llm_ping(req: LLMPingRequest, request: Request) -> LLMResponse:
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     gateway = _api.get_llm_gateway()
-    with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, max(64, len(guard.redacted_text) // 3 + 128)):
+    with (
+        _api._acquire_llm_slot(),
+        _api._reserve_llm_inflight(principal, max(64, len(guard.redacted_text) // 3 + 128)),
+    ):
         try:
             resp = gateway.generate(guard.redacted_text, provider=eff_provider, model=eff_model)
             _api.get_quota_manager().record_usage(
@@ -182,4 +185,6 @@ def llm_ping(req: LLMPingRequest, request: Request) -> LLMResponse:
             return resp
         except Exception as exc:
             logger.exception("LLM ping failed")
-            raise HTTPException(status_code=502, detail="模型网关探测失败，请检查后端日志。") from exc
+            raise HTTPException(
+                status_code=502, detail="模型网关探测失败，请检查后端日志。"
+            ) from exc

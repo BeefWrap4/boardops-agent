@@ -23,7 +23,9 @@ QWEN3_DEFAULT_QUERY_INSTRUCTION = (
 
 def mrl_truncate_and_normalize(vec: list[float], target_dim: int | None = None) -> list[float]:
     """Matryoshka (MRL) 嵌套降维 + L2 单位球面归一化（保证余弦相似度与 Qdrant/ES 维度严格对齐）。"""
-    clipped = vec[:target_dim] if (target_dim and target_dim > 0 and len(vec) > target_dim) else list(vec)
+    clipped = (
+        vec[:target_dim] if (target_dim and target_dim > 0 and len(vec) > target_dim) else list(vec)
+    )
     norm = math.sqrt(sum(x * x for x in clipped))
     if norm <= 1e-12:
         return [float(x) for x in clipped]
@@ -70,7 +72,9 @@ class OpenAICompatEmbedder:
             headers = {"Content-Type": "application/json"}
             if api_key.strip():
                 headers["Authorization"] = f"Bearer {api_key.strip()}"
-            self._client = httpx.Client(base_url=self.base_url, headers=headers, timeout=timeout_sec)
+            self._client = httpx.Client(
+                base_url=self.base_url, headers=headers, timeout=timeout_sec
+            )
 
     def close(self) -> None:
         if self._owns_client:
@@ -86,8 +90,7 @@ class OpenAICompatEmbedder:
         if not texts:
             return []
         prepared = [
-            format_qwen3_query(t) if (is_query and self.use_qwen3_instruction) else t
-            for t in texts
+            format_qwen3_query(t) if (is_query and self.use_qwen3_instruction) else t for t in texts
         ]
         all_vecs: list[list[float]] = []
         step = max(1, int(batch_size))

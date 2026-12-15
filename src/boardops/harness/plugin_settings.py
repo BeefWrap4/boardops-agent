@@ -145,7 +145,9 @@ def _schema_index() -> dict[str, dict[str, dict[str, Any]]]:
     return idx
 
 
-def normalize_plugin_configs(raw: dict[str, Any] | None, *, base: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+def normalize_plugin_configs(
+    raw: dict[str, Any] | None, *, base: dict[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
     """按声明式 Schema 合并并严格钳制参数范围，丢弃未知键以防止配置污染。"""
     result = deepcopy(base) if isinstance(base, dict) else get_default_plugin_configs()
     defaults = get_default_plugin_configs()

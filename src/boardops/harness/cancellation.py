@@ -14,7 +14,9 @@ logger = logging.getLogger(__name__)
 class CancellationToken:
     """单次运行的取消令牌：支持本进程即时中断 + 节流式 Redis 跨副本感知。"""
 
-    def __init__(self, run_id: str, redis_layer: Any | None = None, *, poll_interval_sec: float = 0.2) -> None:
+    def __init__(
+        self, run_id: str, redis_layer: Any | None = None, *, poll_interval_sec: float = 0.2
+    ) -> None:
         self.run_id = run_id
         self._event = threading.Event()
         self._redis = redis_layer
@@ -61,7 +63,9 @@ class CancellationRegistry:
     def __init__(self, redis_layer: Any | None = None) -> None:
         self._redis = redis_layer
         self._lock = threading.Lock()
-        self._tokens: dict[str, tuple[str, str, CancellationToken]] = {}  # run_id -> (tenant_id, user_id, token)
+        self._tokens: dict[
+            str, tuple[str, str, CancellationToken]
+        ] = {}  # run_id -> (tenant_id, user_id, token)
 
     def create(self, run_id: str, *, tenant_id: str, user_id: str) -> CancellationToken:
         tok = CancellationToken(run_id, self._redis)
@@ -105,7 +109,9 @@ class CancellationRegistry:
                 if not raw_owner:
                     return False
                 owner = json.loads(raw_owner)
-                if owner.get("tenant_id") != tenant_id or (not is_admin and owner.get("user_id") != user_id):
+                if owner.get("tenant_id") != tenant_id or (
+                    not is_admin and owner.get("user_id") != user_id
+                ):
                     raise PermissionError("Cannot cancel another user's active run")
                 if hasattr(self._redis, "mark_run_cancelled"):
                     self._redis.mark_run_cancelled(run_id, ttl_sec=300)

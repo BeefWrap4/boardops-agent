@@ -65,19 +65,25 @@ def _guard_forbid_unverified_prod_firmware(
 
 def register_oam_monotonic_guards(hook_engine: PolicyHookEngine) -> None:
     """将 OAM 主备区与未签名生产固件红线注册到通用 PolicyHookEngine 单调守卫槽位。"""
-    hook_engine.register_monotonic_guard("monotonic_forbid_active_bank_write", _guard_forbid_active_bank_write)
+    hook_engine.register_monotonic_guard(
+        "monotonic_forbid_active_bank_write", _guard_forbid_active_bank_write
+    )
     hook_engine.register_monotonic_guard(
         "monotonic_forbid_unverified_prod_firmware",
         _guard_forbid_unverified_prod_firmware,
     )
 
 
-def _project_oam_upgrade_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
+def _project_oam_upgrade_card(
+    raw_res: dict[str, Any], spill_locator: str | None = None
+) -> dict[str, Any] | None:
     """将主备区巡检/升级结果纯投影为前端结构化卡片（兼容远程 MCP hardware_audit 嵌套结构）。"""
     _ = spill_locator
     audit = raw_res.get("hardware_audit") if isinstance(raw_res.get("hardware_audit"), dict) else {}
     src = {**audit, **raw_res}
-    if not (src.get("module_id") or src.get("banks") or src.get("target_device") or audit.get("banks")):
+    if not (
+        src.get("module_id") or src.get("banks") or src.get("target_device") or audit.get("banks")
+    ):
         return None
     banks = audit.get("banks") if isinstance(audit.get("banks"), dict) else {}
     if not banks and isinstance(raw_res.get("banks"), dict):
@@ -104,15 +110,24 @@ def _project_oam_upgrade_card(raw_res: dict[str, Any], spill_locator: str | None
     return {
         "type": "domain_card",
         "card_kind": "oam_upgrade",
-        "module_id": str(audit.get("module_id") or src.get("module_id") or src.get("target_device") or "--"),
-        "active_bank": str(audit.get("active_bank") or src.get("active_bank") or src.get("active_bank_after") or "--"),
+        "module_id": str(
+            audit.get("module_id") or src.get("module_id") or src.get("target_device") or "--"
+        ),
+        "active_bank": str(
+            audit.get("active_bank")
+            or src.get("active_bank")
+            or src.get("active_bank_after")
+            or "--"
+        ),
         "status": status_val,
         "rolled_back": rolled_back,
         "source_type": str(src.get("source_type") or audit.get("origin") or ""),
         "target_env": str(audit.get("target_env") or src.get("target_env") or ""),
         "approver": str(src.get("approver") or ""),
         "banks": bank_rows,
-        "summary": str(src.get("summary") or src.get("message") or audit.get("post_check") or "")[:220],
+        "summary": str(src.get("summary") or src.get("message") or audit.get("post_check") or "")[
+            :220
+        ],
     }
 
 
@@ -122,7 +137,9 @@ def _collect_oam_site_telemetry() -> list[str] | None:
     pool = gw.get_session_pool_status()
     topo = gw.query_station_oam("DSP TOPO", owner="context_snapshot")
     nodes = (topo.get("data") or {}).get("topology") or []
-    degraded = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "DEGRADED"]
+    degraded = [
+        str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "DEGRADED"
+    ]
     warning = [str(n["module_id"]) for n in nodes if str(n.get("status", "")).upper() == "WARNING"]
     site_id = str((topo.get("data") or {}).get("site_id") or "SITE-CD-LAB-01")
     pool_active = int(pool.get("active_count") or 0)
@@ -150,7 +167,11 @@ def register_oam_ops_plugin(
     tool_hub.register_context_provider("boardops-oam-ops", _collect_oam_site_telemetry)
 
     def _workspace_base() -> Path:
-        base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else Path(cfg.workspace_sandbox_dir)
+        base = (
+            Path(tempfile.gettempdir()) / "boardops_workspaces"
+            if cfg.demo_mode
+            else Path(cfg.workspace_sandbox_dir)
+        )
         base.mkdir(parents=True, exist_ok=True)
         return base
 
@@ -238,7 +259,11 @@ def register_oam_ops_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "module_id": {"type": "string", "minLength": 1, "description": "目标模块 ID，如 RRU-02 / HUB-01 / BBU-01"},
+                    "module_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "目标模块 ID，如 RRU-02 / HUB-01 / BBU-01",
+                    },
                 },
                 "required": ["module_id"],
             },
@@ -287,17 +312,33 @@ def register_oam_ops_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "module_id": {"type": "string", "minLength": 1, "description": "目标模块 ID，如 RRU-02 / HUB-01"},
+                    "module_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "目标模块 ID，如 RRU-02 / HUB-01",
+                    },
                     "source_type": {
                         "type": "string",
                         "enum": ["artifact_portal", "developer_bundle"],
                         "description": "版本包来源：artifact_portal（内网制品库）或 developer_bundle（开发者自打包）",
                     },
-                    "package_id": {"type": "string", "description": "可选制品库包 ID，如 pkg_rru_v2_4_1 / pkg_rru_v2_4_2_faulty"},
-                    "portal_url": {"type": "string", "description": "可选内网制品页完整 URL（须在白名单域名内）"},
-                    "version": {"type": "string", "description": "目标版本号，如 V2.4.1 / V2.4.2-rc1-faulty"},
+                    "package_id": {
+                        "type": "string",
+                        "description": "可选制品库包 ID，如 pkg_rru_v2_4_1 / pkg_rru_v2_4_2_faulty",
+                    },
+                    "portal_url": {
+                        "type": "string",
+                        "description": "可选内网制品页完整 URL（须在白名单域名内）",
+                    },
+                    "version": {
+                        "type": "string",
+                        "description": "目标版本号，如 V2.4.1 / V2.4.2-rc1-faulty",
+                    },
                     "sha256": {"type": "string", "description": "64 位 SHA-256 哈希校验值"},
-                    "filename": {"type": "string", "description": "开发者自打包文件名，如 rru_fw_V2.4.1-dev1.bin"},
+                    "filename": {
+                        "type": "string",
+                        "description": "开发者自打包文件名，如 rru_fw_V2.4.1-dev1.bin",
+                    },
                 },
                 "required": ["module_id"],
             },
@@ -330,7 +371,9 @@ def register_oam_ops_plugin(
             "target_device": target_device,
             "thread_id": tid,
             "idempotency_key": idem,
-            "role": "oncall_admin" if approver_role in ("oncall_admin", "platform_admin") else "viewer",
+            "role": "oncall_admin"
+            if approver_role in ("oncall_admin", "platform_admin")
+            else "viewer",
             "approval_token": tok,
             "tenant_id": principal.tenant_id,
             "target_bank": str(args.get("target_bank") or "standby"),
@@ -344,8 +387,14 @@ def register_oam_ops_plugin(
         }
         if mcp_client is not None:
             res_mcp = dict(mcp_client.call_tool("oam_upgrade_standby_and_switch", payload))
-            p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
-            oam_cfg = p_cfgs.get("boardops-oam-ops") if isinstance(p_cfgs.get("boardops-oam-ops"), dict) else {}
+            p_cfgs = (
+                ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
+            )
+            oam_cfg = (
+                p_cfgs.get("boardops-oam-ops")
+                if isinstance(p_cfgs.get("boardops-oam-ops"), dict)
+                else {}
+            )
             if bool(oam_cfg.get("auto_verify_after_upgrade", True)) and res_mcp.get("ok"):
                 res_mcp["post_upgrade_verify"] = get_station_oam_gateway().inspect_module_banks(
                     module_id=target_device, owner=approved_by
@@ -406,7 +455,11 @@ def register_oam_ops_plugin(
             approver=approver_or_err,
         )
         p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
-        oam_cfg = p_cfgs.get("boardops-oam-ops") if isinstance(p_cfgs.get("boardops-oam-ops"), dict) else {}
+        oam_cfg = (
+            p_cfgs.get("boardops-oam-ops")
+            if isinstance(p_cfgs.get("boardops-oam-ops"), dict)
+            else {}
+        )
         if bool(oam_cfg.get("auto_verify_after_upgrade", True)) and res_local.get("ok"):
             res_local["post_upgrade_verify"] = get_station_oam_gateway().inspect_module_banks(
                 module_id=target_device, owner=approver_or_err
@@ -425,7 +478,11 @@ def register_oam_ops_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "target_device": {"type": "string", "minLength": 1, "description": "目标模块 ID，如 RRU-02 / HUB-01"},
+                    "target_device": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "目标模块 ID，如 RRU-02 / HUB-01",
+                    },
                     "target_bank": {
                         "type": "string",
                         "description": "目标写入分区（安全红线仅允许 standby，严禁传入 active）",
@@ -435,8 +492,14 @@ def register_oam_ops_plugin(
                         "enum": ["lab", "staging", "production"],
                         "description": "目标环境（未签名自打包仅允许 lab/staging，禁止 production）",
                     },
-                    "source_type": {"type": "string", "enum": ["artifact_portal", "developer_bundle"]},
-                    "package_id": {"type": "string", "description": "内网制品包 ID，如 pkg_rru_v2_4_1 / pkg_rru_v2_4_2_faulty"},
+                    "source_type": {
+                        "type": "string",
+                        "enum": ["artifact_portal", "developer_bundle"],
+                    },
+                    "package_id": {
+                        "type": "string",
+                        "description": "内网制品包 ID，如 pkg_rru_v2_4_1 / pkg_rru_v2_4_2_faulty",
+                    },
                     "portal_url": {"type": "string", "description": "可选白名单内网制品 URL"},
                     "version": {"type": "string", "description": "目标版本号，如 V2.4.1"},
                     "sha256": {"type": "string", "description": "固件 SHA-256 哈希"},
@@ -480,7 +543,12 @@ def register_oam_ops_plugin(
                 p = Path(dirpath) / fname
                 if p.is_symlink() or not p.is_file():
                     continue
-                files.append({"path": str(p.relative_to(root)).replace("\\", "/"), "size_bytes": p.stat().st_size})
+                files.append(
+                    {
+                        "path": str(p.relative_to(root)).replace("\\", "/"),
+                        "size_bytes": p.stat().st_size,
+                    }
+                )
             if visited > 500 or len(files) >= 100:
                 break
         return {"ok": True, "workspace_files": files}
@@ -508,7 +576,11 @@ def register_oam_ops_plugin(
         end_line = args.get("end_line")
         grep_pat = str(args.get("grep_pattern") or "").strip()
         # Spill 文件允许按行切片或关键词检索（读取上限放大至 512 KiB 以支持长日志回查，输出仍封顶 8000 字）
-        max_read = 512 * 1024 if (start_line is not None or end_line is not None or grep_pat) else _MAX_WORKSPACE_READ_BYTES
+        max_read = (
+            512 * 1024
+            if (start_line is not None or end_line is not None or grep_pat)
+            else _MAX_WORKSPACE_READ_BYTES
+        )
         with target.open("rb") as fh:
             raw = fh.read(max_read)
         full_text = raw.decode("utf-8", errors="replace")
@@ -567,10 +639,19 @@ def register_oam_ops_plugin(
             input_schema={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "工作区相对路径，如 patrol_report.md 或 spill/inspect_device_logs_xxx.txt"},
+                    "path": {
+                        "type": "string",
+                        "description": "工作区相对路径，如 patrol_report.md 或 spill/inspect_device_logs_xxx.txt",
+                    },
                     "start_line": {"type": "integer", "description": "可选起始行号（1-based）"},
-                    "end_line": {"type": "integer", "description": "可选结束行号（含，单次最多 250 行）"},
-                    "grep_pattern": {"type": "string", "description": "可选关键词或正则过滤（返回匹配行号与内容）"},
+                    "end_line": {
+                        "type": "integer",
+                        "description": "可选结束行号（含，单次最多 250 行）",
+                    },
+                    "grep_pattern": {
+                        "type": "string",
+                        "description": "可选关键词或正则过滤（返回匹配行号与内容）",
+                    },
                 },
                 "required": ["path"],
             },
@@ -588,14 +669,20 @@ def register_oam_ops_plugin(
         content = str(args.get("content") or "")
         raw_bytes = content.encode("utf-8")
         if len(raw_bytes) > _MAX_WORKSPACE_FILE_BYTES:
-            return {"ok": False, "error": f"单文件超出工作区安全上限（{_MAX_WORKSPACE_FILE_BYTES // 1024} KiB）"}
+            return {
+                "ok": False,
+                "error": f"单文件超出工作区安全上限（{_MAX_WORKSPACE_FILE_BYTES // 1024} KiB）",
+            }
         target = resolve_jailed_path(root, rel)
         existing_files = [p for p in root.rglob("*") if not p.is_symlink() and p.is_file()]
         if not target.exists() and len(existing_files) >= _MAX_WORKSPACE_FILE_COUNT:
             return {"ok": False, "error": f"工作区文件数已达上限（{_MAX_WORKSPACE_FILE_COUNT}）"}
         cur_total = sum(p.stat().st_size for p in existing_files if p != target)
         if cur_total + len(raw_bytes) > _MAX_WORKSPACE_TOTAL_BYTES:
-            return {"ok": False, "error": f"工作区总容量超出上限（{_MAX_WORKSPACE_TOTAL_BYTES // (1024 * 1024)} MiB）"}
+            return {
+                "ok": False,
+                "error": f"工作区总容量超出上限（{_MAX_WORKSPACE_TOTAL_BYTES // (1024 * 1024)} MiB）",
+            }
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw_bytes)
         return {

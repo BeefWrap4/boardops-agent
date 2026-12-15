@@ -146,7 +146,10 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
             description="inspect with secret redaction",
             risk_level="read",
         ),
-        lambda args, ctx: {"result": "ok", "leaked_token": "Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload.sig"},
+        lambda args, ctx: {
+            "result": "ok",
+            "leaked_token": "Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload.sig",
+        },
     )
     hub.register(
         ToolDescriptor(
@@ -212,10 +215,24 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
                         arguments={"path": "report.md", "content": "# 巡检报告"},
                     ),
                 }
-                yield {"type": "usage", "input_tokens": 200, "output_tokens": 40, "cached_tokens": 100, "model": "gemini-4-hydrogen", "provider": "gemini"}
+                yield {
+                    "type": "usage",
+                    "input_tokens": 200,
+                    "output_tokens": 40,
+                    "cached_tokens": 100,
+                    "model": "gemini-4-hydrogen",
+                    "provider": "gemini",
+                }
                 return
             yield {"type": "token", "delta": "1. 第一项\n   - 子项 A\n2. 第二项"}
-            yield {"type": "usage", "input_tokens": 260, "output_tokens": 50, "cached_tokens": 150, "model": "gemini-4-hydrogen", "provider": "gemini"}
+            yield {
+                "type": "usage",
+                "input_tokens": 260,
+                "output_tokens": 50,
+                "cached_tokens": 150,
+                "model": "gemini-4-hydrogen",
+                "provider": "gemini",
+            }
 
     loop = UniversalAgentLoop(
         registry=reg,
@@ -254,7 +271,9 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
 def test_v53_frontend_css_and_manifest_contracts() -> None:
     """校验 v5.3 全量前端契约（零原生输入框 select、CSP 零内联 style、窄轨、审批接管与轨迹账本）。"""
     for pname in ("boardops-diagnostics", "boardops-oam-ops", "boardops-rag"):
-        manifest = json.loads((PROJECT_ROOT / "plugins" / pname / "plugin.json").read_text(encoding="utf-8"))
+        manifest = json.loads(
+            (PROJECT_ROOT / "plugins" / pname / "plugin.json").read_text(encoding="utf-8")
+        )
         assert manifest["version"] == "5.3.0"
 
     from tests._ui_helpers import read_frontend_index_js

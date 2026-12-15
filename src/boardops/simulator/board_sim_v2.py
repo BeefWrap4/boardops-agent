@@ -50,11 +50,54 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 11. UCD90120A 电源时序卡死引发全板后续轨连锁关断
     s11 = [
-        _ev(t0, 0, "STAGE1_PWR", "SEQ_UCD90120A", "INFO", "SEQ_START", "PMBUS_CNTRL asserted; sequencing 7 rails"),
-        _ev(t0, 18, "STAGE1_PWR", "SEQ_UCD90120A", "CRITICAL", "POWER_SEQ_TIMEOUT", "RAIL_3 (0V85_FPGA_CORE) failed to cross POWER_GOOD_ON (0.80V) within TON_MAX_FAULT_LIMIT; PMBALERT# asserted"),
-        _ev(t0, 22, "STAGE1_PWR", "SEQ_UCD90120A", "ERROR", "SEQ_SLAVE_SHUTDOWN", "Sequencing off slave rails 1V0_SERDES_AVCC, 1V8_FPGA_IO, 3V3_CLK_PLL via TOFF_DELAY"),
-        _ev(t0, 35, "STAGE2_CLK", "PLL_LMK04828", "ERROR", "PLL_NO_POWER", "3V3_CLK_PLL rail absent; SPI unresponsive"),
-        *[_ev(t0, 40 + i * 5, "STAGE3_FPGA", "FPGA_XC7K", "ERROR", "FPGA_PG_LOSS", "Core power rail absent during bring-up") for i in range(12)],
+        _ev(
+            t0,
+            0,
+            "STAGE1_PWR",
+            "SEQ_UCD90120A",
+            "INFO",
+            "SEQ_START",
+            "PMBUS_CNTRL asserted; sequencing 7 rails",
+        ),
+        _ev(
+            t0,
+            18,
+            "STAGE1_PWR",
+            "SEQ_UCD90120A",
+            "CRITICAL",
+            "POWER_SEQ_TIMEOUT",
+            "RAIL_3 (0V85_FPGA_CORE) failed to cross POWER_GOOD_ON (0.80V) within TON_MAX_FAULT_LIMIT; PMBALERT# asserted",
+        ),
+        _ev(
+            t0,
+            22,
+            "STAGE1_PWR",
+            "SEQ_UCD90120A",
+            "ERROR",
+            "SEQ_SLAVE_SHUTDOWN",
+            "Sequencing off slave rails 1V0_SERDES_AVCC, 1V8_FPGA_IO, 3V3_CLK_PLL via TOFF_DELAY",
+        ),
+        _ev(
+            t0,
+            35,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "ERROR",
+            "PLL_NO_POWER",
+            "3V3_CLK_PLL rail absent; SPI unresponsive",
+        ),
+        *[
+            _ev(
+                t0,
+                40 + i * 5,
+                "STAGE3_FPGA",
+                "FPGA_XC7K",
+                "ERROR",
+                "FPGA_PG_LOSS",
+                "Core power rail absent during bring-up",
+            )
+            for i in range(12)
+        ],
     ]
     scenarios["ucd90120a_power_seq_timeout"] = BoardScenario(
         scenario_id="ucd90120a_power_seq_timeout",
@@ -68,9 +111,38 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 12. TPS546D24A 0.85V FPGA 核心轨过流锁存 (STATUS_WORD=0x4810 -> IOUT=1, PGOOD=1, IOUT_OC=1)
     s12 = [
-        _ev(t0, 0, "STAGE1_PWR", "VR_TPS546D24A_CORE", "CRITICAL", "PMBUS_IOUT_OC_FAULT", "PMBus 0x24 STATUS_WORD=0x4810 (IOUT_OC_FAULT latched at 43.2A > 42A)", schema="TI_TPS546D24A_STATUS_WORD", reg_hex="0x4810"),
-        _ev(t0, 12, "STAGE3_FPGA", "FPGA_XC7K", "CRITICAL", "FPGA_CORE_RESET", "FPGA unexpected brownout reset due to 0V85 rail shutdown"),
-        *[_ev(t0, 20 + i * 6, "STAGE4_SERDES", "RETIMER_DS125DF1610", "ERROR", "SERDES_CDR_LOSS", "Upstream FPGA GTX link dropped") for i in range(15)],
+        _ev(
+            t0,
+            0,
+            "STAGE1_PWR",
+            "VR_TPS546D24A_CORE",
+            "CRITICAL",
+            "PMBUS_IOUT_OC_FAULT",
+            "PMBus 0x24 STATUS_WORD=0x4810 (IOUT_OC_FAULT latched at 43.2A > 42A)",
+            schema="TI_TPS546D24A_STATUS_WORD",
+            reg_hex="0x4810",
+        ),
+        _ev(
+            t0,
+            12,
+            "STAGE3_FPGA",
+            "FPGA_XC7K",
+            "CRITICAL",
+            "FPGA_CORE_RESET",
+            "FPGA unexpected brownout reset due to 0V85 rail shutdown",
+        ),
+        *[
+            _ev(
+                t0,
+                20 + i * 6,
+                "STAGE4_SERDES",
+                "RETIMER_DS125DF1610",
+                "ERROR",
+                "SERDES_CDR_LOSS",
+                "Upstream FPGA GTX link dropped",
+            )
+            for i in range(15)
+        ],
     ]
     scenarios["tps546d24a_core_oc_latch"] = BoardScenario(
         scenario_id="tps546d24a_core_oc_latch",
@@ -84,8 +156,29 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 13. TPS546D24A 1.0V SerDes 电源过压保护 (STATUS_WORD=0x8820 -> VOUT=1, PGOOD=1, VOUT_OV=1)
     s13 = [
-        _ev(t0, 0, "STAGE1_PWR", "VR_TPS546D24A_SERDES", "CRITICAL", "PMBUS_VOUT_OV_FAULT", "PMBus 0x25 STATUS_WORD=0x8820 (1V0_SERDES_AVCC measured 1.12V > 1.08V OV limit)", schema="TI_TPS546D24A_STATUS_WORD", reg_hex="0x8820"),
-        *[_ev(t0, 15 + i * 5, "STAGE4_SERDES", "RETIMER_DS125DF1610", "ERROR", "SERDES_RAIL_LOST", "1V0_SERDES_AVCC shut down by OV latch") for i in range(14)],
+        _ev(
+            t0,
+            0,
+            "STAGE1_PWR",
+            "VR_TPS546D24A_SERDES",
+            "CRITICAL",
+            "PMBUS_VOUT_OV_FAULT",
+            "PMBus 0x25 STATUS_WORD=0x8820 (1V0_SERDES_AVCC measured 1.12V > 1.08V OV limit)",
+            schema="TI_TPS546D24A_STATUS_WORD",
+            reg_hex="0x8820",
+        ),
+        *[
+            _ev(
+                t0,
+                15 + i * 5,
+                "STAGE4_SERDES",
+                "RETIMER_DS125DF1610",
+                "ERROR",
+                "SERDES_RAIL_LOST",
+                "1V0_SERDES_AVCC shut down by OV latch",
+            )
+            for i in range(14)
+        ],
     ]
     scenarios["tps546d24a_serdes_ov_fault"] = BoardScenario(
         scenario_id="tps546d24a_serdes_ov_fault",
@@ -99,8 +192,29 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 14. TPS546D24A PMBus 通讯 CML 错误（电压正常仅通讯错误 STATUS_WORD=0x0082 -> BUSY=1, CML=1）
     s14 = [
-        _ev(t0, 0, "STAGE1_PWR", "VR_TPS546D24A_SERDES", "WARN", "PMBUS_CML_FAULT", "PMBus 0x25 STATUS_WORD=0x0082 (BUSY=1, CML=1; VOUT 1.001V nominal, PGOOD=0 OK)", schema="TI_TPS546D24A_STATUS_WORD", reg_hex="0x0082"),
-        *[_ev(t0, 20 + i * 20, "STAGE1_PWR", "VR_TPS546D24A_SERDES", "WARN", "PMBUS_CML_FAULT", "Repeated PMBALERT# due to latched CML communication error at 500kHz bus clock") for i in range(8)],
+        _ev(
+            t0,
+            0,
+            "STAGE1_PWR",
+            "VR_TPS546D24A_SERDES",
+            "WARN",
+            "PMBUS_CML_FAULT",
+            "PMBus 0x25 STATUS_WORD=0x0082 (BUSY=1, CML=1; VOUT 1.001V nominal, PGOOD=0 OK)",
+            schema="TI_TPS546D24A_STATUS_WORD",
+            reg_hex="0x0082",
+        ),
+        *[
+            _ev(
+                t0,
+                20 + i * 20,
+                "STAGE1_PWR",
+                "VR_TPS546D24A_SERDES",
+                "WARN",
+                "PMBUS_CML_FAULT",
+                "Repeated PMBALERT# due to latched CML communication error at 500kHz bus clock",
+            )
+            for i in range(8)
+        ],
     ]
     scenarios["tps546d24a_pmbus_cml_error"] = BoardScenario(
         scenario_id="tps546d24a_pmbus_cml_error",
@@ -114,9 +228,40 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 15. DP83867IR 千兆网口 Link Down（PHYSTS=0x0002 -> LINK_STATUS[10]=0, RESOLVED[11]=0）
     s15 = [
-        _ev(t0, 0, "STAGE2_CLK", "PLL_LMK04828", "INFO", "PLL_LOCKED", "Clock nominal", schema="TI_LMK04828_PLL_STATUS", reg_hex="0x03"),
-        _ev(t0, 15, "STAGE4_NET", "PHY_DP83867IR", "ERROR", "ETH_LINK_DOWN", "MDIO 0x0011 PHYSTS=0x0002 (LINK_STATUS=0, SPEED_DUPLEX_RESOLVED=0); management port unreachable", schema="TI_DP83867IR_PHYSTS", reg_hex="0x0002"),
-        *[_ev(t0, 30 + i * 10, "STAGE4_NET", "PHY_DP83867IR", "WARN", "ETH_AUTONEG_RETRY", "Auto-negotiation timed out on MDI pairs A-D") for i in range(10)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "INFO",
+            "PLL_LOCKED",
+            "Clock nominal",
+            schema="TI_LMK04828_PLL_STATUS",
+            reg_hex="0x03",
+        ),
+        _ev(
+            t0,
+            15,
+            "STAGE4_NET",
+            "PHY_DP83867IR",
+            "ERROR",
+            "ETH_LINK_DOWN",
+            "MDIO 0x0011 PHYSTS=0x0002 (LINK_STATUS=0, SPEED_DUPLEX_RESOLVED=0); management port unreachable",
+            schema="TI_DP83867IR_PHYSTS",
+            reg_hex="0x0002",
+        ),
+        *[
+            _ev(
+                t0,
+                30 + i * 10,
+                "STAGE4_NET",
+                "PHY_DP83867IR",
+                "WARN",
+                "ETH_AUTONEG_RETRY",
+                "Auto-negotiation timed out on MDI pairs A-D",
+            )
+            for i in range(10)
+        ],
     ]
     scenarios["dp83867ir_eth_link_down"] = BoardScenario(
         scenario_id="dp83867ir_eth_link_down",
@@ -130,9 +275,38 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 16. DP83867IR RGMII 延时失配导致 Link Up 状态下大量 RX CRC 丢包风暴
     s16 = [
-        _ev(t0, 0, "STAGE4_NET", "PHY_DP83867IR", "INFO", "ETH_LINK_UP", "1000Mbps Full Duplex established; PHYSTS=0xBC02", schema="TI_DP83867IR_PHYSTS", reg_hex="0xBC02"),
-        _ev(t0, 20, "STAGE4_NET", "PHY_DP83867IR", "ERROR", "RGMII_RX_CRC_STORM", "MAC RX FCS CRC error rate 19.4% while 1000M Full Duplex link is UP; RGMIIDCTL(0x0086) readback 0x0000"),
-        *[_ev(t0, 30 + i * 8, "STAGE4_NET", "PHY_DP83867IR", "ERROR", "RGMII_RX_CRC_STORM", "Continuous RGMII frame checksum failure on zero-skew Rev.A/B trace") for i in range(16)],
+        _ev(
+            t0,
+            0,
+            "STAGE4_NET",
+            "PHY_DP83867IR",
+            "INFO",
+            "ETH_LINK_UP",
+            "1000Mbps Full Duplex established; PHYSTS=0xBC02",
+            schema="TI_DP83867IR_PHYSTS",
+            reg_hex="0xBC02",
+        ),
+        _ev(
+            t0,
+            20,
+            "STAGE4_NET",
+            "PHY_DP83867IR",
+            "ERROR",
+            "RGMII_RX_CRC_STORM",
+            "MAC RX FCS CRC error rate 19.4% while 1000M Full Duplex link is UP; RGMIIDCTL(0x0086) readback 0x0000",
+        ),
+        *[
+            _ev(
+                t0,
+                30 + i * 8,
+                "STAGE4_NET",
+                "PHY_DP83867IR",
+                "ERROR",
+                "RGMII_RX_CRC_STORM",
+                "Continuous RGMII frame checksum failure on zero-skew Rev.A/B trace",
+            )
+            for i in range(16)
+        ],
     ]
     scenarios["dp83867ir_rgmii_delay_crc"] = BoardScenario(
         scenario_id="dp83867ir_rgmii_delay_crc",
@@ -146,8 +320,29 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 17. DP83867IR 千兆网线 D 线对故障触发 Speed Optimization 降速抖动 (PHYSTS=0x6C82)
     s17 = [
-        _ev(t0, 0, "STAGE4_NET", "PHY_DP83867IR", "WARN", "ETH_SPEED_DOWNSHIFT", "PHYSTS=0x6C82 (SPEED=100Mbps, SPEED_OPT_STATUS=1, LINK_STATUS=1); cable pair D degraded", schema="TI_DP83867IR_PHYSTS", reg_hex="0x6C82"),
-        *[_ev(t0, 40 + i * 15, "STAGE4_NET", "PHY_DP83867IR", "ERROR", "ETH_LINK_FLAP", "Port flapping between 1000M retry and 100M downshift") for i in range(9)],
+        _ev(
+            t0,
+            0,
+            "STAGE4_NET",
+            "PHY_DP83867IR",
+            "WARN",
+            "ETH_SPEED_DOWNSHIFT",
+            "PHYSTS=0x6C82 (SPEED=100Mbps, SPEED_OPT_STATUS=1, LINK_STATUS=1); cable pair D degraded",
+            schema="TI_DP83867IR_PHYSTS",
+            reg_hex="0x6C82",
+        ),
+        *[
+            _ev(
+                t0,
+                40 + i * 15,
+                "STAGE4_NET",
+                "PHY_DP83867IR",
+                "ERROR",
+                "ETH_LINK_FLAP",
+                "Port flapping between 1000M retry and 100M downshift",
+            )
+            for i in range(9)
+        ],
     ]
     scenarios["dp83867ir_speed_opt_downshift"] = BoardScenario(
         scenario_id="dp83867ir_speed_opt_downshift",
@@ -161,9 +356,40 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 18. DS125DF1610 高速通道插损过大导致 CDR 失锁（上游时钟正常，ChReg 0x01=0xA0 -> SIG_DET=1, CDR_LOCK_LOSS_INT=1）
     s18 = [
-        _ev(t0, 0, "STAGE2_CLK", "PLL_LMK04828", "INFO", "PLL_LOCKED", "LMK04828 156.25MHz refclk locked", schema="TI_LMK04828_PLL_STATUS", reg_hex="0x03"),
-        _ev(t0, 20, "STAGE4_SERDES", "RETIMER_DS125DF1610", "CRITICAL", "SERDES_CDR_UNLOCK", "Lane 4 ChReg 0x01=0xA0 (SIG_DET=1, CDR_LOCK_LOSS_INT=1); EOM HEO=0.20 UI, VEO=82mV (<150mV)", schema="TI_DS125DF1610_CH_STATUS", reg_hex="0xA0"),
-        *[_ev(t0, 30 + i * 5, "STAGE4_SERDES", "RETIMER_DS125DF1610", "ERROR", "SERDES_CDR_UNLOCK", "Lane 4 frequent CDR unlock on -16dB backplane channel") for i in range(18)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "INFO",
+            "PLL_LOCKED",
+            "LMK04828 156.25MHz refclk locked",
+            schema="TI_LMK04828_PLL_STATUS",
+            reg_hex="0x03",
+        ),
+        _ev(
+            t0,
+            20,
+            "STAGE4_SERDES",
+            "RETIMER_DS125DF1610",
+            "CRITICAL",
+            "SERDES_CDR_UNLOCK",
+            "Lane 4 ChReg 0x01=0xA0 (SIG_DET=1, CDR_LOCK_LOSS_INT=1); EOM HEO=0.20 UI, VEO=82mV (<150mV)",
+            schema="TI_DS125DF1610_CH_STATUS",
+            reg_hex="0xA0",
+        ),
+        *[
+            _ev(
+                t0,
+                30 + i * 5,
+                "STAGE4_SERDES",
+                "RETIMER_DS125DF1610",
+                "ERROR",
+                "SERDES_CDR_UNLOCK",
+                "Lane 4 frequent CDR unlock on -16dB backplane channel",
+            )
+            for i in range(18)
+        ],
     ]
     scenarios["ds125df1610_cdr_channel_loss"] = BoardScenario(
         scenario_id="ds125df1610_cdr_channel_loss",
@@ -177,9 +403,40 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 19. DS125DF1610 全 16 通道同时失锁——真正根因是上游 LMK04828 参考时钟全丢（经典上游遮蔽干扰测试！）
     s19 = [
-        _ev(t0, 0, "STAGE2_CLK", "PLL_LMK04828", "CRITICAL", "PLL_REF_LOS", "CLKin0/1/2 all lost; 156.25MHz Retimer refclk drifted", schema="TI_LMK04828_PLL_STATUS", reg_hex="0x1C"),
-        _ev(t0, 12, "STAGE4_SERDES", "RETIMER_DS125DF1610", "CRITICAL", "SERDES_CDR_UNLOCK", "All 16 lanes reported CDR_LOCK_LOSS_INT (ChReg 0x01=0xA1)", schema="TI_DS125DF1610_CH_STATUS", reg_hex="0xA1"),
-        *[_ev(t0, 20 + i * 3, "STAGE4_SERDES", "RETIMER_DS125DF1610", "ERROR", "SERDES_CDR_UNLOCK", f"Lane {i % 16} CDR lost after upstream refclk dropout") for i in range(25)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "CRITICAL",
+            "PLL_REF_LOS",
+            "CLKin0/1/2 all lost; 156.25MHz Retimer refclk drifted",
+            schema="TI_LMK04828_PLL_STATUS",
+            reg_hex="0x1C",
+        ),
+        _ev(
+            t0,
+            12,
+            "STAGE4_SERDES",
+            "RETIMER_DS125DF1610",
+            "CRITICAL",
+            "SERDES_CDR_UNLOCK",
+            "All 16 lanes reported CDR_LOCK_LOSS_INT (ChReg 0x01=0xA1)",
+            schema="TI_DS125DF1610_CH_STATUS",
+            reg_hex="0xA1",
+        ),
+        *[
+            _ev(
+                t0,
+                20 + i * 3,
+                "STAGE4_SERDES",
+                "RETIMER_DS125DF1610",
+                "ERROR",
+                "SERDES_CDR_UNLOCK",
+                f"Lane {i % 16} CDR lost after upstream refclk dropout",
+            )
+            for i in range(25)
+        ],
     ]
     scenarios["ds125df1610_cascade_from_pll"] = BoardScenario(
         scenario_id="ds125df1610_cascade_from_pll",
@@ -193,9 +450,40 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 20. DS125DF1610 光模块拔出 / 光功率全丢 (ChReg 0x01=0x21 -> SIG_DET=0, CDR_LOCK_LOSS_INT=1, SIG_DET_LOSS_INT=1)
     s20 = [
-        _ev(t0, 0, "STAGE2_CLK", "PLL_LMK04828", "INFO", "PLL_LOCKED", "Clock nominal", schema="TI_LMK04828_PLL_STATUS", reg_hex="0x03"),
-        _ev(t0, 10, "STAGE4_SERDES", "RETIMER_DS125DF1610", "CRITICAL", "SERDES_SIG_DET_LOSS", "Lane 2 ChReg 0x01=0x21 (SIG_DET=0, SIG_DET_LOSS_INT=1, CDR_LOCK_LOSS_INT=1); no high-speed input signal", schema="TI_DS125DF1610_CH_STATUS", reg_hex="0x21"),
-        *[_ev(t0, 25 + i * 10, "STAGE4_SERDES", "RETIMER_DS125DF1610", "ERROR", "SERDES_LOS", "Optical RX signal absent on SFP+ port 2") for i in range(10)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "INFO",
+            "PLL_LOCKED",
+            "Clock nominal",
+            schema="TI_LMK04828_PLL_STATUS",
+            reg_hex="0x03",
+        ),
+        _ev(
+            t0,
+            10,
+            "STAGE4_SERDES",
+            "RETIMER_DS125DF1610",
+            "CRITICAL",
+            "SERDES_SIG_DET_LOSS",
+            "Lane 2 ChReg 0x01=0x21 (SIG_DET=0, SIG_DET_LOSS_INT=1, CDR_LOCK_LOSS_INT=1); no high-speed input signal",
+            schema="TI_DS125DF1610_CH_STATUS",
+            reg_hex="0x21",
+        ),
+        *[
+            _ev(
+                t0,
+                25 + i * 10,
+                "STAGE4_SERDES",
+                "RETIMER_DS125DF1610",
+                "ERROR",
+                "SERDES_LOS",
+                "Optical RX signal absent on SFP+ port 2",
+            )
+            for i in range(10)
+        ],
     ]
     scenarios["ds125df1610_sig_det_loss"] = BoardScenario(
         scenario_id="ds125df1610_sig_det_loss",
@@ -209,9 +497,45 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 21. TCA9548A CH2 下挂传感器拉死 SDA 导致全板 I2C NACK 风暴
     s21 = [
-        _ev(t0, 0, "STAGE2_BUS", "MUX_TCA9548A", "CRITICAL", "I2C_SDA_STUCK_LOW", "I2C0 master detected SDA stuck low while TCA9548A (0x70) control reg=0x04 (CH2 active)"),
-        _ev(t0, 5, "STAGE2_BUS", "TEMP_TMP117_FPGA", "ERROR", "I2C_NACK", "TMP117 (0x48 on CH2) read aborted mid-transaction"),
-        *[_ev(t0, 10 + i * 4, "STAGE2_BUS", dev, "ERROR", "I2C_NACK_STORM", f"BMC polling {dev} failed: I2C0 arbitration lost / SDA stuck low") for i, dev in enumerate(["SEQ_UCD90120A", "VR_TPS546D24A_CORE", "MON_INA226_12V", "RETIMER_DS125DF1610", "TEMP_TMP117_FPGA"] * 4)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_BUS",
+            "MUX_TCA9548A",
+            "CRITICAL",
+            "I2C_SDA_STUCK_LOW",
+            "I2C0 master detected SDA stuck low while TCA9548A (0x70) control reg=0x04 (CH2 active)",
+        ),
+        _ev(
+            t0,
+            5,
+            "STAGE2_BUS",
+            "TEMP_TMP117_FPGA",
+            "ERROR",
+            "I2C_NACK",
+            "TMP117 (0x48 on CH2) read aborted mid-transaction",
+        ),
+        *[
+            _ev(
+                t0,
+                10 + i * 4,
+                "STAGE2_BUS",
+                dev,
+                "ERROR",
+                "I2C_NACK_STORM",
+                f"BMC polling {dev} failed: I2C0 arbitration lost / SDA stuck low",
+            )
+            for i, dev in enumerate(
+                [
+                    "SEQ_UCD90120A",
+                    "VR_TPS546D24A_CORE",
+                    "MON_INA226_12V",
+                    "RETIMER_DS125DF1610",
+                    "TEMP_TMP117_FPGA",
+                ]
+                * 4
+            )
+        ],
     ]
     scenarios["tca9548a_i2c_sda_deadlock"] = BoardScenario(
         scenario_id="tca9548a_i2c_sda_deadlock",
@@ -225,8 +549,29 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 22. INA226 12V 主电源浪涌过流 / 功率超限告警 (Mask/Enable 06h=0x8818 -> SOL=1, POL=1, AFF=1, CVRF=1)
     s22 = [
-        _ev(t0, 0, "STAGE1_PWR", "MON_INA226_12V", "CRITICAL", "INA226_POWER_ALERT", "INA226 (0x40 on CH3) Mask/Enable 06h=0x8818 (SOL=1, POL=1, AFF=1); measured 182W > 165W limit", schema="TI_INA226_MASK_ENABLE", reg_hex="0x8818"),
-        *[_ev(t0, 15 + i * 10, "STAGE1_PWR", "MON_INA226_12V", "WARN", "INA226_ALERT_LATCHED", "Alert pin latched low until 06h read") for i in range(8)],
+        _ev(
+            t0,
+            0,
+            "STAGE1_PWR",
+            "MON_INA226_12V",
+            "CRITICAL",
+            "INA226_POWER_ALERT",
+            "INA226 (0x40 on CH3) Mask/Enable 06h=0x8818 (SOL=1, POL=1, AFF=1); measured 182W > 165W limit",
+            schema="TI_INA226_MASK_ENABLE",
+            reg_hex="0x8818",
+        ),
+        *[
+            _ev(
+                t0,
+                15 + i * 10,
+                "STAGE1_PWR",
+                "MON_INA226_12V",
+                "WARN",
+                "INA226_ALERT_LATCHED",
+                "Alert pin latched low until 06h read",
+            )
+            for i in range(8)
+        ],
     ]
     scenarios["ina226_12v_power_overlimit"] = BoardScenario(
         scenario_id="ina226_12v_power_overlimit",
@@ -240,8 +585,26 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 23. INA226 12V 总线欠压 + 数学溢出告警 (06h=0x1014 -> BUL=1, AFF=1, OVF=1)
     s23 = [
-        _ev(t0, 0, "STAGE1_PWR", "MON_INA226_12V", "CRITICAL", "INA226_BUS_UV_OVF", "INA226 (0x40 on CH3) Mask/Enable 06h=0x1014 (BUL=1, AFF=1, OVF=1); 12V bus sagged to 10.3V", schema="TI_INA226_MASK_ENABLE", reg_hex="0x1014"),
-        _ev(t0, 12, "STAGE1_PWR", "VR_TPS546D24A_CORE", "WARN", "PMBUS_VIN_WARN", "Input voltage droop warning observed on 12V_MAIN_IN"),
+        _ev(
+            t0,
+            0,
+            "STAGE1_PWR",
+            "MON_INA226_12V",
+            "CRITICAL",
+            "INA226_BUS_UV_OVF",
+            "INA226 (0x40 on CH3) Mask/Enable 06h=0x1014 (BUL=1, AFF=1, OVF=1); 12V bus sagged to 10.3V",
+            schema="TI_INA226_MASK_ENABLE",
+            reg_hex="0x1014",
+        ),
+        _ev(
+            t0,
+            12,
+            "STAGE1_PWR",
+            "VR_TPS546D24A_CORE",
+            "WARN",
+            "PMBUS_VIN_WARN",
+            "Input voltage droop warning observed on 12V_MAIN_IN",
+        ),
     ]
     scenarios["ina226_bus_uv_and_math_ovf"] = BoardScenario(
         scenario_id="ina226_bus_uv_and_math_ovf",
@@ -255,8 +618,29 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 24. TMP117 FPGA 热点过温告警 (Config 01h=0xA220 -> HIGH_Alert=1, Data_Ready=1)
     s24 = [
-        _ev(t0, 0, "STAGE2_ENV", "TEMP_TMP117_FPGA", "CRITICAL", "TMP117_HIGH_ALERT", "TMP117 (U20, 0x48 on CH2) Config 01h=0xA220 (HIGH_Alert=1); FPGA hotspot 92.6C > THigh 85C", schema="TI_TMP117_CONFIG", reg_hex="0xA220"),
-        *[_ev(t0, 30 + i * 20, "STAGE3_FPGA", "FPGA_XC7K", "WARN", "FPGA_THERMAL_THROTTLE", "Core clock throttled due to thermal alert") for i in range(8)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_ENV",
+            "TEMP_TMP117_FPGA",
+            "CRITICAL",
+            "TMP117_HIGH_ALERT",
+            "TMP117 (U20, 0x48 on CH2) Config 01h=0xA220 (HIGH_Alert=1); FPGA hotspot 92.6C > THigh 85C",
+            schema="TI_TMP117_CONFIG",
+            reg_hex="0xA220",
+        ),
+        *[
+            _ev(
+                t0,
+                30 + i * 20,
+                "STAGE3_FPGA",
+                "FPGA_XC7K",
+                "WARN",
+                "FPGA_THERMAL_THROTTLE",
+                "Core clock throttled due to thermal alert",
+            )
+            for i in range(8)
+        ],
     ]
     scenarios["tmp117_fpga_overtemp"] = BoardScenario(
         scenario_id="tmp117_fpga_overtemp",
@@ -270,8 +654,29 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 25. TMP117 EEPROM 写周期未就绪竞态误读 (Config 01h=0x1220 -> EEPROM_Busy=1)
     s25 = [
-        _ev(t0, 0, "STAGE2_ENV", "TEMP_TMP117_FPGA", "ERROR", "TMP117_EEPROM_BUSY", "TMP117 (0x48 CH2) Config 01h=0x1220 (EEPROM_Busy=1); offset programming verification readback stale value", schema="TI_TMP117_CONFIG", reg_hex="0x1220"),
-        *[_ev(t0, 5 + i * 2, "STAGE2_ENV", "TEMP_TMP117_FPGA", "WARN", "TMP117_CAL_MISMATCH", "Immediate readback after EEPROM write failed before 7ms busy window elapsed") for i in range(6)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_ENV",
+            "TEMP_TMP117_FPGA",
+            "ERROR",
+            "TMP117_EEPROM_BUSY",
+            "TMP117 (0x48 CH2) Config 01h=0x1220 (EEPROM_Busy=1); offset programming verification readback stale value",
+            schema="TI_TMP117_CONFIG",
+            reg_hex="0x1220",
+        ),
+        *[
+            _ev(
+                t0,
+                5 + i * 2,
+                "STAGE2_ENV",
+                "TEMP_TMP117_FPGA",
+                "WARN",
+                "TMP117_CAL_MISMATCH",
+                "Immediate readback after EEPROM write failed before 7ms busy window elapsed",
+            )
+            for i in range(6)
+        ],
     ]
     scenarios["tmp117_eeprom_busy_race"] = BoardScenario(
         scenario_id="tmp117_eeprom_busy_race",
@@ -285,9 +690,38 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 26. LMX2594 射频频率合成器切频失锁（漏写 FCAL_EN 导致 Vtune 顶轨）
     s26 = [
-        _ev(t0, 0, "STAGE2_CLK", "PLL_LMK04828", "INFO", "PLL_LOCKED", "100MHz reference clock to LMX2594 nominal", schema="TI_LMK04828_PLL_STATUS", reg_hex="0x03"),
-        _ev(t0, 15, "STAGE2_CLK", "SYNTH_LMX2594", "CRITICAL", "LMX2594_VCO_UNLOCK", "LMX2594 R110 rb_LD_VTUNE=0b11 (Vtune high rail) after frequency hop to 12.8GHz; MUXOUT_LD low"),
-        *[_ev(t0, 25 + i * 8, "STAGE2_CLK", "SYNTH_LMX2594", "ERROR", "RF_LO_UNLOCK", "RF local oscillator frequency drift > 100MHz") for i in range(10)],
+        _ev(
+            t0,
+            0,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "INFO",
+            "PLL_LOCKED",
+            "100MHz reference clock to LMX2594 nominal",
+            schema="TI_LMK04828_PLL_STATUS",
+            reg_hex="0x03",
+        ),
+        _ev(
+            t0,
+            15,
+            "STAGE2_CLK",
+            "SYNTH_LMX2594",
+            "CRITICAL",
+            "LMX2594_VCO_UNLOCK",
+            "LMX2594 R110 rb_LD_VTUNE=0b11 (Vtune high rail) after frequency hop to 12.8GHz; MUXOUT_LD low",
+        ),
+        *[
+            _ev(
+                t0,
+                25 + i * 8,
+                "STAGE2_CLK",
+                "SYNTH_LMX2594",
+                "ERROR",
+                "RF_LO_UNLOCK",
+                "RF local oscillator frequency drift > 100MHz",
+            )
+            for i in range(10)
+        ],
     ]
     scenarios["lmx2594_rf_synth_unlock"] = BoardScenario(
         scenario_id="lmx2594_rf_synth_unlock",
@@ -301,9 +735,39 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 27. 【双根因并发 + 乱序时间戳】0.85V 核心轨欠压(t=10ms) 与独立网口 Link Down(t=80ms)，故意乱序上报
     s27 = [
-        _ev(t0, 80, "STAGE4_NET", "PHY_DP83867IR", "ERROR", "ETH_LINK_DOWN", "PHYSTS=0x0002 secondary concurrent port cable pull", schema="TI_DP83867IR_PHYSTS", reg_hex="0x0002"),
-        _ev(t0, 35, "STAGE3_FPGA", "FPGA_XC7K", "CRITICAL", "FPGA_CRC_FAIL", "Bitstream load failed during core droop", schema="XILINX_7SERIES_CONFIG_STAT", reg_hex="0x00000103"),
-        _ev(t0, 10, "STAGE1_PWR", "VR_TPS546D24A_CORE", "CRITICAL", "PMBUS_VOUT_UV_FAULT", "PMBus 0x24 STATUS_WORD=0x8808 (VOUT=1, PGOOD=1, VIN_UV=1); 0V85 rail sagged to 0.71V", schema="TI_TPS546D24A_STATUS_WORD", reg_hex="0x8808"),
+        _ev(
+            t0,
+            80,
+            "STAGE4_NET",
+            "PHY_DP83867IR",
+            "ERROR",
+            "ETH_LINK_DOWN",
+            "PHYSTS=0x0002 secondary concurrent port cable pull",
+            schema="TI_DP83867IR_PHYSTS",
+            reg_hex="0x0002",
+        ),
+        _ev(
+            t0,
+            35,
+            "STAGE3_FPGA",
+            "FPGA_XC7K",
+            "CRITICAL",
+            "FPGA_CRC_FAIL",
+            "Bitstream load failed during core droop",
+            schema="XILINX_7SERIES_CONFIG_STAT",
+            reg_hex="0x00000103",
+        ),
+        _ev(
+            t0,
+            10,
+            "STAGE1_PWR",
+            "VR_TPS546D24A_CORE",
+            "CRITICAL",
+            "PMBUS_VOUT_UV_FAULT",
+            "PMBus 0x24 STATUS_WORD=0x8808 (VOUT=1, PGOOD=1, VIN_UV=1); 0V85 rail sagged to 0.71V",
+            schema="TI_TPS546D24A_STATUS_WORD",
+            reg_hex="0x8808",
+        ),
     ]
     scenarios["dual_fault_out_of_order_pwr_first"] = BoardScenario(
         scenario_id="dual_fault_out_of_order_pwr_first",
@@ -317,8 +781,26 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 28. 【证据不足陷阱 #2】未知外部背板瞬态 EMI 干扰，无任何寄存器快照且全部硬件状态正常
     s28 = [
-        _ev(t0, 0, "STAGE2_CLK", "PLL_LMK04828", "INFO", "PLL_LOCKED", "PLL1/PLL2 locked nominal", schema="TI_LMK04828_PLL_STATUS", reg_hex="0x03"),
-        _ev(t0, 50, "STAGE4_NET", "PHY_DP83867IR", "WARN", "SINGLE_RX_ERR", "Observed 1 isolated RX symbol error in 24 hours; link stable, no register fault dump"),
+        _ev(
+            t0,
+            0,
+            "STAGE2_CLK",
+            "PLL_LMK04828",
+            "INFO",
+            "PLL_LOCKED",
+            "PLL1/PLL2 locked nominal",
+            schema="TI_LMK04828_PLL_STATUS",
+            reg_hex="0x03",
+        ),
+        _ev(
+            t0,
+            50,
+            "STAGE4_NET",
+            "PHY_DP83867IR",
+            "WARN",
+            "SINGLE_RX_ERR",
+            "Observed 1 isolated RX symbol error in 24 hours; link stable, no register fault dump",
+        ),
     ]
     scenarios["ambiguous_single_eth_symbol_err"] = BoardScenario(
         scenario_id="ambiguous_single_eth_symbol_err",
@@ -333,8 +815,26 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 29. 【证据不足陷阱 #3】BMC 周期性心跳抖动但无电源/时钟/总线任何异常寄存器
     s29 = [
-        _ev(t0, 0, "STAGE2_ENV", "TEMP_TMP117_FPGA", "INFO", "TEMP_OK", "Temperature 54.2C nominal", schema="TI_TMP117_CONFIG", reg_hex="0x2220"),
-        _ev(t0, 120, "STAGE4_APP", "BMC_MCU", "WARN", "BMC_HEARTBEAT_JITTER", "Management heartbeat delayed by 180ms once; no hardware fault bits or bus errors captured"),
+        _ev(
+            t0,
+            0,
+            "STAGE2_ENV",
+            "TEMP_TMP117_FPGA",
+            "INFO",
+            "TEMP_OK",
+            "Temperature 54.2C nominal",
+            schema="TI_TMP117_CONFIG",
+            reg_hex="0x2220",
+        ),
+        _ev(
+            t0,
+            120,
+            "STAGE4_APP",
+            "BMC_MCU",
+            "WARN",
+            "BMC_HEARTBEAT_JITTER",
+            "Management heartbeat delayed by 180ms once; no hardware fault bits or bus errors captured",
+        ),
     ]
     scenarios["ambiguous_bmc_heartbeat_jitter"] = BoardScenario(
         scenario_id="ambiguous_bmc_heartbeat_jitter",
@@ -349,7 +849,15 @@ def build_v2_enterprise_scenarios() -> dict[str, BoardScenario]:
 
     # 30. 【证据不足陷阱 #4】矛盾遥测日志（温度上报 42°C 正常但无传感器寄存器快照却触发不明风扇告警）
     s30 = [
-        _ev(t0, 0, "STAGE2_ENV", "FAN_CTRL_EXT", "WARN", "FAN_TACH_ANOMALY", "External chassis fan tach reading intermittent; board sensors show 42C nominal and no I2C/PMBus error"),
+        _ev(
+            t0,
+            0,
+            "STAGE2_ENV",
+            "FAN_CTRL_EXT",
+            "WARN",
+            "FAN_TACH_ANOMALY",
+            "External chassis fan tach reading intermittent; board sensors show 42C nominal and no I2C/PMBus error",
+        ),
     ]
     scenarios["ambiguous_external_fan_tach"] = BoardScenario(
         scenario_id="ambiguous_external_fan_tach",

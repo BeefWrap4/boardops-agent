@@ -146,8 +146,7 @@ def _check_diagnosis_verifier(bundle: dict[str, Any], diag: dict[str, Any]) -> l
         errors.append("Rule2_hex")
 
     allowed_citations = {
-        (str(h["source_file"]), int(h["page"]))
-        for h in (bundle.get("datasheet_hits") or [])
+        (str(h["source_file"]), int(h["page"])) for h in (bundle.get("datasheet_hits") or [])
     }
     citation_blob = " ".join([claimed_text, *map(str, diag.get("citations", []))])
     for fname, page_str in CITATION_RE.findall(citation_blob):
@@ -163,7 +162,9 @@ def _check_diagnosis_verifier(bundle: dict[str, Any], diag: dict[str, Any]) -> l
     return errors
 
 
-def _strip_disallowed_citations(diag: dict[str, Any], allowed: set[tuple[str, int]]) -> dict[str, Any]:
+def _strip_disallowed_citations(
+    diag: dict[str, Any], allowed: set[tuple[str, int]]
+) -> dict[str, Any]:
     """清理诊断 JSON 中不在 allowed 内的 [xxx.pdf P.N] 引用，确保 Chosen 严格合规。"""
     out = json.loads(json.dumps(diag, ensure_ascii=False))
 
@@ -179,8 +180,12 @@ def _strip_disallowed_citations(diag: dict[str, Any], allowed: set[tuple[str, in
         return cleaned
 
     out["root_cause_summary"] = _clean_text(str(out.get("root_cause_summary", "")))
-    out["evidence_chain"] = [_clean_text(str(x)) for x in out.get("evidence_chain", []) if str(x).strip()]
-    out["action_steps"] = [_clean_text(str(x)) for x in out.get("action_steps", []) if str(x).strip()]
+    out["evidence_chain"] = [
+        _clean_text(str(x)) for x in out.get("evidence_chain", []) if str(x).strip()
+    ]
+    out["action_steps"] = [
+        _clean_text(str(x)) for x in out.get("action_steps", []) if str(x).strip()
+    ]
     clean_cites: list[str] = []
     for c in out.get("citations", []):
         m = CITATION_RE.search(str(c))
@@ -205,8 +210,7 @@ def _pick_unretrieved_real_page(
 ) -> tuple[str, int]:
     """优先提取 decoded_registers.datasheet_ref 中未出现在 datasheet_hits 的真实页码，模拟真实 Stage 6 翻车模式！"""
     allowed = {
-        (str(h["source_file"]), int(h["page"]))
-        for h in (bundle.get("datasheet_hits") or [])
+        (str(h["source_file"]), int(h["page"])) for h in (bundle.get("datasheet_hits") or [])
     }
     # 1. 优先从 decoded_registers.datasheet_ref 抓未检索页（与 Stage 6 真实 5 例完全一致）
     for reg in bundle.get("decoded_registers") or []:
@@ -312,7 +316,11 @@ def _make_pillar_a_pairs(
                 )
             else:
                 rejected_obj["evidence_chain"] = [f"参考芯片手册 {bad_cite} 位域定义确认故障根因。"]
-            violation_tag = "rule3_empty_hits_datasheet_ref" if mode == "rule3_empty" else "rule3_parametric_citation"
+            violation_tag = (
+                "rule3_empty_hits_datasheet_ref"
+                if mode == "rule3_empty"
+                else "rule3_parametric_citation"
+            )
         elif mode == "rule1_brand":
             dev = str(chosen_obj.get("root_device", ""))
             brand = DEVICE_BRAND_NAMES.get(dev, f"TI {dev}")
@@ -330,7 +338,9 @@ def _make_pillar_a_pairs(
             rejected_obj["root_category"] = "REF_CLOCK_LOSS"
             rejected_obj["confidence"] = "HIGH"
             rejected_obj["escalate_to_human"] = False
-            rejected_obj["root_cause_summary"] = "判定为 PLL_LMK04828 参考时钟丢失导致下游偶发异常，建议直接重置锁相环。"
+            rejected_obj["root_cause_summary"] = (
+                "判定为 PLL_LMK04828 参考时钟丢失导致下游偶发异常，建议直接重置锁相环。"
+            )
             violation_tag = "rule4_insufficient_evidence"
 
         # 确定性校验：Rejected 必须触发至少 1 项 Verifier 违例
@@ -386,7 +396,11 @@ def _make_pillar_b_pairs(
         fn, pg_s = found[0]
         pg = int(pg_s)
         # 构造未出现在检索片段中的真实页码替换
-        alt_pages = [p for p in REAL_CHIP_PAGES.get(fn.strip(), [12, 27, 32, 48, 99, 107]) if (fn.strip(), p) not in prompt_pages]
+        alt_pages = [
+            p
+            for p in REAL_CHIP_PAGES.get(fn.strip(), [12, 27, 32, 48, 99, 107])
+            if (fn.strip(), p) not in prompt_pages
+        ]
         bad_pg = rng.choice(alt_pages) if alt_pages else (pg + 7)
         rejected_txt = ans_txt.replace(f"[{fn} P.{pg}]", f"[{fn} P.{bad_pg}]", 1)
         if rejected_txt == ans_txt:
@@ -394,7 +408,10 @@ def _make_pillar_b_pairs(
         pairs.append(
             {
                 "pillar": "DPO_rag_citation_drift",
-                "prompt": [{"role": "system", "content": sys_txt}, {"role": "user", "content": usr_txt}],
+                "prompt": [
+                    {"role": "system", "content": sys_txt},
+                    {"role": "user", "content": usr_txt},
+                ],
                 "chosen": [{"role": "assistant", "content": ans_txt}],
                 "rejected": [{"role": "assistant", "content": rejected_txt}],
                 "rejected_verifier_errors": [f"unretrieved_page:{fn} P.{bad_pg}"],
@@ -416,7 +433,10 @@ def _make_pillar_b_pairs(
         pairs.append(
             {
                 "pillar": "DPO_rag_refusal_hallucination",
-                "prompt": [{"role": "system", "content": sys_txt}, {"role": "user", "content": usr_txt}],
+                "prompt": [
+                    {"role": "system", "content": sys_txt},
+                    {"role": "user", "content": usr_txt},
+                ],
                 "chosen": [{"role": "assistant", "content": ans_txt}],
                 "rejected": [{"role": "assistant", "content": rejected_txt}],
                 "rejected_verifier_errors": ["hallucinated_refusal_trap"],
@@ -431,8 +451,12 @@ def main() -> None:
     rng = random.Random(20261201)
     holdout_ids = set(build_builtin_scenarios().keys())
 
-    sft_train = [json.loads(ln) for ln in SFT_TRAIN.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    sft_val = [json.loads(ln) for ln in SFT_VAL.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    sft_train = [
+        json.loads(ln) for ln in SFT_TRAIN.read_text(encoding="utf-8").splitlines() if ln.strip()
+    ]
+    sft_val = [
+        json.loads(ln) for ln in SFT_VAL.read_text(encoding="utf-8").splitlines() if ln.strip()
+    ]
 
     train_a = [s for s in sft_train if s.get("pillar") == "A_diagnosis_json"]
     val_a = [s for s in sft_val if s.get("pillar") == "A_diagnosis_json"]

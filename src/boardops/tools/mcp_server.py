@@ -286,7 +286,10 @@ def _execute_privileged_write(
         def _validate_cached_match(cached_obj: dict[str, Any]) -> dict[str, Any] | None:
             if (
                 (cached_obj.get("action_name") and cached_obj.get("action_name") != action_name)
-                or (cached_obj.get("target_device") and cached_obj.get("target_device") != target_device)
+                or (
+                    cached_obj.get("target_device")
+                    and cached_obj.get("target_device") != target_device
+                )
                 or (cached_obj.get("thread_id") and cached_obj.get("thread_id") != thread_id)
                 or (cached_obj.get("tenant_id") and cached_obj.get("tenant_id") != tenant_id)
             ):
@@ -331,7 +334,9 @@ def _execute_privileged_write(
                     )
                 if not claimed:
                     try:
-                        cached_after = store.get_idempotency_result(idempotency_key, tenant_id=tenant_id)
+                        cached_after = store.get_idempotency_result(
+                            idempotency_key, tenant_id=tenant_id
+                        )
                     except TypeError:
                         cached_after = store.get_idempotency_result(idempotency_key)
                     if cached_after is not None:
@@ -361,7 +366,9 @@ def _execute_privileged_write(
             if not valid_once:
                 if hasattr(store, "release_idempotency_key"):
                     try:
-                        store.release_idempotency_key(idempotency_key=idempotency_key, tenant_id=tenant_id)
+                        store.release_idempotency_key(
+                            idempotency_key=idempotency_key, tenant_id=tenant_id
+                        )
                     except TypeError:
                         store.release_idempotency_key(idempotency_key=idempotency_key)
                 return {
@@ -549,7 +556,9 @@ def triage_issue_ticket(
     log_bundle_id: str = "",
 ) -> dict[str, Any]:
     """针对测试/现网反馈问题单执行多源取证（四类日志 + OAM 只读回显 + 主备版本 + 位域解码）。"""
-    with trace_span("mcp.tool.triage_issue_ticket", {"ticket_id": ticket_id, "target_module": target_module}):
+    with trace_span(
+        "mcp.tool.triage_issue_ticket", {"ticket_id": ticket_id, "target_module": target_module}
+    ):
         return collect_issue_triage_evidence(
             ticket_id=ticket_id or None,
             symptom=symptom or None,
@@ -565,7 +574,9 @@ def oam_query_station_topology(
     owner: str = "oam_agent",
 ) -> dict[str, Any]:
     """通过受控站级 OAM / WebLMT 维护网关执行白名单只读命令（自动申请与释放并发会话租约）。"""
-    with trace_span("mcp.tool.oam_query_station_topology", {"command": command, "module_id": module_id}):
+    with trace_span(
+        "mcp.tool.oam_query_station_topology", {"command": command, "module_id": module_id}
+    ):
         return get_station_oam_gateway().query_station_oam(
             command=command,
             module_id=module_id or None,
@@ -591,7 +602,9 @@ def oam_verify_firmware_package(
     filename: str = "",
 ) -> dict[str, Any]:
     """校验待更换固件版本包（支持白名单内网制品库拉取与开发者本地自打包双来源校验）。"""
-    with trace_span("mcp.tool.oam_verify_firmware_package", {"module_id": module_id, "source_type": source_type}):
+    with trace_span(
+        "mcp.tool.oam_verify_firmware_package", {"module_id": module_id, "source_type": source_type}
+    ):
         return get_station_oam_gateway().verify_firmware_package(
             module_id=module_id,
             source_type=source_type,
@@ -690,7 +703,9 @@ class _MCPBearerAuthMiddleware(BaseHTTPMiddleware):
             if cfg.allow_dev_defaults and not expected:
                 return await call_next(request)
             return JSONResponse(
-                {"error": "Service misconfigured: MCP_AUTH_TOKEN (>=32 chars) is required (Fail-Closed)"},
+                {
+                    "error": "Service misconfigured: MCP_AUTH_TOKEN (>=32 chars) is required (Fail-Closed)"
+                },
                 status_code=503,
             )
         provided = (request.headers.get("authorization") or "").strip()
@@ -711,7 +726,9 @@ def build_mcp_http_app():
         json_response=True,
         stateless_http=True,
         host="0.0.0.0",
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=enable_rebinding_guard),
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=enable_rebinding_guard
+        ),
     )
     app.add_middleware(_MCPBearerAuthMiddleware)
     init_telemetry(app, service_name="boardops-mcp-hw-tools")

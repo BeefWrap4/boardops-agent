@@ -47,14 +47,18 @@ class FinOpsQuotaManager:
     def _prune_stale_local_buckets(self, current_day: str) -> None:
         suffix = f":{current_day}"
         if len(self._inflight_usage) > 256:
-            self._inflight_usage = {k: v for k, v in self._inflight_usage.items() if k.endswith(suffix) and v > 0}
+            self._inflight_usage = {
+                k: v for k, v in self._inflight_usage.items() if k.endswith(suffix) and v > 0
+            }
         if len(self._local_usage) > 1024:
             self._local_usage = {k: v for k, v in self._local_usage.items() if k.endswith(suffix)}
             while len(self._local_usage) > 1024:
                 # 优先淘汰非租户级且用量最小的用户键，防止活跃租户级计数被 FIFO 误逐出
                 user_keys = [k for k in self._local_usage if ":tenant:" not in k]
-                victim = min(user_keys, key=lambda k: self._local_usage[k]) if user_keys else min(
-                    self._local_usage, key=lambda k: self._local_usage[k]
+                victim = (
+                    min(user_keys, key=lambda k: self._local_usage[k])
+                    if user_keys
+                    else min(self._local_usage, key=lambda k: self._local_usage[k])
                 )
                 self._local_usage.pop(victim, None)
 
@@ -77,13 +81,19 @@ class FinOpsQuotaManager:
     def _get_inflight_count(self, key: str) -> int:
         redis_val: int | None = None
         inf_key = key.replace("boardops:quota:", "boardops:quota:inflight:", 1)
-        if self.redis is not None and getattr(self.redis, "enabled", False) and hasattr(self.redis, "get_int"):
+        if (
+            self.redis is not None
+            and getattr(self.redis, "enabled", False)
+            and hasattr(self.redis, "get_int")
+        ):
             redis_val = self.redis.get_int(inf_key)
         with self._lock:
             local_val = int(self._inflight_usage.get(key, 0))
         return max(redis_val if redis_val is not None else 0, local_val)
 
-    def reserve_inflight(self, principal: Principal, est_tokens: int, *, day: str | None = None) -> str:
+    def reserve_inflight(
+        self, principal: Principal, est_tokens: int, *, day: str | None = None
+    ) -> str:
         """请求入站并发预占位，返回预占时的 UTC 日期桶以防跨零点释放错桶。"""
         eff_day = day or self._day_bucket()
         if est_tokens <= 0:
@@ -94,12 +104,26 @@ class FinOpsQuotaManager:
             self._prune_stale_local_buckets(eff_day)
             self._inflight_usage[t_key] = self._inflight_usage.get(t_key, 0) + est_tokens
             self._inflight_usage[u_key] = self._inflight_usage.get(u_key, 0) + est_tokens
-        if self.redis is not None and getattr(self.redis, "enabled", False) and hasattr(self.redis, "incr_with_ttl"):
-            self.redis.incr_with_ttl(t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1), est_tokens, ttl_sec=300)
-            self.redis.incr_with_ttl(u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1), est_tokens, ttl_sec=300)
+        if (
+            self.redis is not None
+            and getattr(self.redis, "enabled", False)
+            and hasattr(self.redis, "incr_with_ttl")
+        ):
+            self.redis.incr_with_ttl(
+                t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1),
+                est_tokens,
+                ttl_sec=300,
+            )
+            self.redis.incr_with_ttl(
+                u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1),
+                est_tokens,
+                ttl_sec=300,
+            )
         return eff_day
 
-    def release_inflight(self, principal: Principal, est_tokens: int, *, day: str | None = None) -> None:
+    def release_inflight(
+        self, principal: Principal, est_tokens: int, *, day: str | None = None
+    ) -> None:
         if est_tokens <= 0:
             return
         eff_day = day or self._day_bucket()
@@ -112,9 +136,21 @@ class FinOpsQuotaManager:
                     self._inflight_usage.pop(k, None)
                 else:
                     self._inflight_usage[k] = rem
-        if self.redis is not None and getattr(self.redis, "enabled", False) and hasattr(self.redis, "decr_floor_zero"):
-            self.redis.decr_floor_zero(t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1), est_tokens, ttl_sec=300)
-            self.redis.decr_floor_zero(u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1), est_tokens, ttl_sec=300)
+        if (
+            self.redis is not None
+            and getattr(self.redis, "enabled", False)
+            and hasattr(self.redis, "decr_floor_zero")
+        ):
+            self.redis.decr_floor_zero(
+                t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1),
+                est_tokens,
+                ttl_sec=300,
+            )
+            self.redis.decr_floor_zero(
+                u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1),
+                est_tokens,
+                ttl_sec=300,
+            )
 
     def check_and_reserve_inflight(self, principal: Principal, est_tokens: int) -> tuple[str, int]:
         """原子预检当日 Token 预算并立刻在途预占（单锁无 TOCTOU），返回 `(day, reserved_tokens)`。"""
@@ -126,9 +162,19 @@ class FinOpsQuotaManager:
         u_used = self._get_count(u_key)
         t_redis_inf = 0
         u_redis_inf = 0
-        if self.redis is not None and getattr(self.redis, "enabled", False) and hasattr(self.redis, "get_int"):
-            t_redis_inf = self.redis.get_int(t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1)) or 0
-            u_redis_inf = self.redis.get_int(u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1)) or 0
+        if (
+            self.redis is not None
+            and getattr(self.redis, "enabled", False)
+            and hasattr(self.redis, "get_int")
+        ):
+            t_redis_inf = (
+                self.redis.get_int(t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1))
+                or 0
+            )
+            u_redis_inf = (
+                self.redis.get_int(u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1))
+                or 0
+            )
         reserved = max(0, int(est_tokens))
         with self._lock:
             self._prune_stale_local_buckets(day)
@@ -139,25 +185,54 @@ class FinOpsQuotaManager:
 
                 get_audit_sink().emit(
                     "quota_exceeded",
-                    {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "tenant", "used": t_used, "limit": tenant_limit},
+                    {
+                        "tenant_id": principal.tenant_id,
+                        "actor": principal.username,
+                        "scope": "tenant",
+                        "used": t_used,
+                        "limit": tenant_limit,
+                    },
                     severity="high",
                 )
-                raise QuotaExceededError(f"tenant:{principal.tenant_id}", t_used + t_inflight, tenant_limit)
+                raise QuotaExceededError(
+                    f"tenant:{principal.tenant_id}", t_used + t_inflight, tenant_limit
+                )
             if u_used + u_inflight >= user_limit:
                 from boardops.ops.audit_sink import get_audit_sink
 
                 get_audit_sink().emit(
                     "quota_exceeded",
-                    {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "user", "used": u_used, "limit": user_limit},
+                    {
+                        "tenant_id": principal.tenant_id,
+                        "actor": principal.username,
+                        "scope": "user",
+                        "used": u_used,
+                        "limit": user_limit,
+                    },
                     severity="high",
                 )
-                raise QuotaExceededError(f"user:{principal.username}", u_used + u_inflight, user_limit)
+                raise QuotaExceededError(
+                    f"user:{principal.username}", u_used + u_inflight, user_limit
+                )
             if reserved > 0:
                 self._inflight_usage[t_key] = self._inflight_usage.get(t_key, 0) + reserved
                 self._inflight_usage[u_key] = self._inflight_usage.get(u_key, 0) + reserved
-        if reserved > 0 and self.redis is not None and getattr(self.redis, "enabled", False) and hasattr(self.redis, "incr_with_ttl"):
-            self.redis.incr_with_ttl(t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1), reserved, ttl_sec=300)
-            self.redis.incr_with_ttl(u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1), reserved, ttl_sec=300)
+        if (
+            reserved > 0
+            and self.redis is not None
+            and getattr(self.redis, "enabled", False)
+            and hasattr(self.redis, "incr_with_ttl")
+        ):
+            self.redis.incr_with_ttl(
+                t_key.replace("boardops:quota:", "boardops:quota:inflight:", 1),
+                reserved,
+                ttl_sec=300,
+            )
+            self.redis.incr_with_ttl(
+                u_key.replace("boardops:quota:", "boardops:quota:inflight:", 1),
+                reserved,
+                ttl_sec=300,
+            )
         return day, reserved
 
     def _incr_count(self, key: str, delta: int) -> int:
@@ -259,16 +334,30 @@ class FinOpsQuotaManager:
 
             get_audit_sink().emit(
                 "quota_exceeded",
-                {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "tenant", "used": t_used, "limit": tenant_limit},
+                {
+                    "tenant_id": principal.tenant_id,
+                    "actor": principal.username,
+                    "scope": "tenant",
+                    "used": t_used,
+                    "limit": tenant_limit,
+                },
                 severity="high",
             )
-            raise QuotaExceededError(f"tenant:{principal.tenant_id}", t_used + t_inflight, tenant_limit)
+            raise QuotaExceededError(
+                f"tenant:{principal.tenant_id}", t_used + t_inflight, tenant_limit
+            )
         if u_used + u_inflight >= user_limit:
             from boardops.ops.audit_sink import get_audit_sink
 
             get_audit_sink().emit(
                 "quota_exceeded",
-                {"tenant_id": principal.tenant_id, "actor": principal.username, "scope": "user", "used": u_used, "limit": user_limit},
+                {
+                    "tenant_id": principal.tenant_id,
+                    "actor": principal.username,
+                    "scope": "user",
+                    "used": u_used,
+                    "limit": user_limit,
+                },
                 severity="high",
             )
             raise QuotaExceededError(f"user:{principal.username}", u_used + u_inflight, user_limit)

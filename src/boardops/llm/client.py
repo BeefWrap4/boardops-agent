@@ -164,7 +164,7 @@ class DecisionScore(BaseModel):
 
     question_key: str
     probability_yes: float = Field(ge=0.0, le=1.0)  # 模型判定为“是”的校准概率
-    confidence: float = Field(ge=0.0, le=1.0)       # 判定置信度
+    confidence: float = Field(ge=0.0, le=1.0)  # 判定置信度
 
 
 class ToolCallChunk(BaseModel):
@@ -228,7 +228,9 @@ class _ThinkTagStreamFilter:
 
     def flush(self) -> str:
         if self._in_think:
-            logger.warning("LLM stream terminated inside an unclosed <think> block; suppressed partial reasoning.")
+            logger.warning(
+                "LLM stream terminated inside an unclosed <think> block; suppressed partial reasoning."
+            )
             self._pending = ""
             return ""
         rem = self._pending
@@ -284,7 +286,9 @@ class LLMGateway:
         if provider == "minimax":
             return bool(self.settings.minimax_api_key.strip())
         if provider == "openai_compat":
-            return bool(self.settings.cloud_llm_api_key.strip() and self.settings.cloud_llm_base_url.strip())
+            return bool(
+                self.settings.cloud_llm_api_key.strip() and self.settings.cloud_llm_base_url.strip()
+            )
         return True
 
     def route_for_security_level(
@@ -296,7 +300,9 @@ class LLMGateway:
     ) -> tuple[ProviderName, str, bool]:
         """数据主权硬路由：L2 涉密内容且禁出云时，强制拦截云端模型并切换本地私有小模型（如 boardops-qwen3-8b:v2-dpo）。"""
         eff_provider: ProviderName = requested_provider or self.settings.default_llm_provider
-        eff_model = (requested_model or "").strip() or self.settings.resolve_default_model(eff_provider)
+        eff_model = (requested_model or "").strip() or self.settings.resolve_default_model(
+            eff_provider
+        )
         if (
             security_level >= 2
             and is_cloud_provider(eff_provider)
@@ -361,7 +367,10 @@ class LLMGateway:
 
     def _get_cloud_openai_client(self) -> OpenAI:
         """获取通用云端 OpenAI 兼容客户端（DeepSeek / 百炼 Qwen / SiliconFlow 等）。"""
-        if not self.settings.cloud_llm_api_key.strip() or not self.settings.cloud_llm_base_url.strip():
+        if (
+            not self.settings.cloud_llm_api_key.strip()
+            or not self.settings.cloud_llm_base_url.strip()
+        ):
             raise ValueError("未配置 CLOUD_LLM_BASE_URL / CLOUD_LLM_API_KEY。")
         if self._cloud_openai_client is None:
             with self._client_lock:
@@ -423,9 +432,8 @@ class LLMGateway:
         """构建无环去重的有序容灾候选列表（强制遵守数据主权防出云红线与租户模型白名单）。"""
         candidates: list[tuple[ProviderName, str]] = [(primary_provider, primary_model)]
         forbid_cloud = (
-            (primary_provider == "local" or security_level >= 2)
-            and not self.settings.allow_cloud_fallback_for_confidential
-        )
+            primary_provider == "local" or security_level >= 2
+        ) and not self.settings.allow_cloud_fallback_for_confidential
         same_prov: list[tuple[ProviderName, str]] = []
         cross_prov: list[tuple[ProviderName, str]] = []
         if primary_provider == "local" and self.settings.local_fallback_model:
@@ -509,7 +517,9 @@ class LLMGateway:
                     msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
                 if self._is_ollama_backend():
                     req_kwargs["extra_body"] = {"think": False}
-            resp = self._get_openai_compat_client(active_provider).chat.completions.create(**req_kwargs)
+            resp = self._get_openai_compat_client(active_provider).chat.completions.create(
+                **req_kwargs
+            )
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
             prompt_toks = getattr(usage, "prompt_tokens", 0) or 0
@@ -517,7 +527,9 @@ class LLMGateway:
             cached_toks = int(getattr(details, "cached_tokens", 0) or 0) if details else 0
             observe_kv_cache_tokens(prompt_toks, cached_toks)
             raw_text = (resp.choices[0].message.content or "").strip()
-            text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+            text = re.sub(
+                r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE
+            ).strip()
             return LLMResponse(
                 text=text,
                 provider=active_provider,
@@ -535,7 +547,9 @@ class LLMGateway:
         safe_prompt, redacted_tags = redact_sensitive_info(prompt)
         gen_cfg: dict[str, Any] = {
             "temperature": temperature,
-            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+            "max_output_tokens": max(max_tokens, 4096)
+            if active_model.startswith("gemini-4")
+            else max_tokens,
         }
         if disable_thinking and active_model.startswith("gemini-4"):
             gen_cfg["thinking_level"] = "low"
@@ -546,7 +560,9 @@ class LLMGateway:
             "generation_config": gen_cfg,
         }
         if json_mode:
-            kwargs["input"] = f"{safe_prompt}\n\n请仅输出单个严格合法的 JSON 对象，不要附加额外解释。"
+            kwargs["input"] = (
+                f"{safe_prompt}\n\n请仅输出单个严格合法的 JSON 对象，不要附加额外解释。"
+            )
         if system_instruction:
             safe_sys, sys_tags = redact_sensitive_info(system_instruction)
             kwargs["system_instruction"] = safe_sys
@@ -567,15 +583,24 @@ class LLMGateway:
                 if getattr(exc, "status_code", 0) in (429, 500, 502, 503, 504) and attempt < 2:
                     last_exc = exc
                     wait_s = 3.0 * (attempt + 1)
-                    logger.warning("Gemini API 瞬时限流/过载 (%s)，%.1fs 后重试...", exc.status_code, wait_s)
+                    logger.warning(
+                        "Gemini API 瞬时限流/过载 (%s)，%.1fs 后重试...", exc.status_code, wait_s
+                    )
                     time.sleep(wait_s)
                     continue
                 raise
-            except (httpx.TimeoutException, httpx.ConnectError, TimeoutError, ConnectionError) as exc:
+            except (
+                httpx.TimeoutException,
+                httpx.ConnectError,
+                TimeoutError,
+                ConnectionError,
+            ) as exc:
                 if attempt < 2:
                     last_exc = exc
                     wait_s = 2.0 * (attempt + 1)
-                    logger.warning("Gemini API 网络超时/连接异常 (%s)，%.1fs 后重试...", exc, wait_s)
+                    logger.warning(
+                        "Gemini API 网络超时/连接异常 (%s)，%.1fs 后重试...", exc, wait_s
+                    )
                     time.sleep(wait_s)
                     continue
                 raise
@@ -681,7 +706,11 @@ class LLMGateway:
             emitted_any = False
             try:
                 if active_provider in ("local", "minimax", "openai_compat"):
-                    eff_prompt = redact_sensitive_info(prompt)[0] if is_cloud_provider(active_provider) else prompt
+                    eff_prompt = (
+                        redact_sensitive_info(prompt)[0]
+                        if is_cloud_provider(active_provider)
+                        else prompt
+                    )
                     eff_sys = (
                         redact_sensitive_info(system_instruction)[0]
                         if (system_instruction and is_cloud_provider(active_provider))
@@ -692,7 +721,11 @@ class LLMGateway:
                         messages.append({"role": "system", "content": eff_sys})
                     user_text = (
                         f"/no_think\n{eff_prompt}"
-                        if (active_provider == "local" and disable_thinking and "qwen3" in active_model.lower())
+                        if (
+                            active_provider == "local"
+                            and disable_thinking
+                            and "qwen3" in active_model.lower()
+                        )
                         else eff_prompt
                     )
                     messages.append({"role": "user", "content": user_text})
@@ -705,9 +738,15 @@ class LLMGateway:
                         "stream": True,
                         "timeout": self.settings.llm_timeout_sec,
                     }
-                    if active_provider == "local" and disable_thinking and self._is_ollama_backend():
+                    if (
+                        active_provider == "local"
+                        and disable_thinking
+                        and self._is_ollama_backend()
+                    ):
                         stream_kwargs["extra_body"] = {"think": False}
-                    stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
+                    stream = self._get_openai_compat_client(
+                        active_provider
+                    ).chat.completions.create(**stream_kwargs)
                     think_filter = _ThinkTagStreamFilter()
                     try:
                         for chunk in stream:
@@ -732,7 +771,9 @@ class LLMGateway:
                 safe_prompt, _ = redact_sensitive_info(prompt)
                 stream_gen_cfg: dict[str, Any] = {
                     "temperature": temperature,
-                    "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+                    "max_output_tokens": max(max_tokens, 4096)
+                    if active_model.startswith("gemini-4")
+                    else max_tokens,
                 }
                 if disable_thinking and active_model.startswith("gemini-4"):
                     stream_gen_cfg["thinking_level"] = "low"
@@ -806,7 +847,9 @@ class LLMGateway:
             try:
                 if active_provider in ("local", "minimax", "openai_compat"):
                     prepared = [
-                        _redact_message_for_cloud(m) if is_cloud_provider(active_provider) else dict(m)
+                        _redact_message_for_cloud(m)
+                        if is_cloud_provider(active_provider)
+                        else dict(m)
                         for m in messages
                     ]
                     if (
@@ -828,9 +871,15 @@ class LLMGateway:
                         "stream_options": {"include_usage": True},
                         "timeout": self.settings.llm_timeout_sec,
                     }
-                    if active_provider == "local" and disable_thinking and self._is_ollama_backend():
+                    if (
+                        active_provider == "local"
+                        and disable_thinking
+                        and self._is_ollama_backend()
+                    ):
                         stream_kwargs["extra_body"] = {"think": False}
-                    stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
+                    stream = self._get_openai_compat_client(
+                        active_provider
+                    ).chat.completions.create(**stream_kwargs)
                     think_filter = _ThinkTagStreamFilter()
                     in_toks = 0
                     out_toks = 0
@@ -893,7 +942,9 @@ class LLMGateway:
                 merged_input = "\n\n".join(conv_lines)
                 stream_gen_cfg = {
                     "temperature": temperature,
-                    "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+                    "max_output_tokens": max(max_tokens, 4096)
+                    if active_model.startswith("gemini-4")
+                    else max_tokens,
                 }
                 if disable_thinking and active_model.startswith("gemini-4"):
                     stream_gen_cfg["thinking_level"] = "low"
@@ -927,7 +978,10 @@ class LLMGateway:
                             if usage is not None:
                                 in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
                                 thought_toks = int(getattr(usage, "total_thought_tokens", 0) or 0)
-                                out_toks = int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
+                                out_toks = (
+                                    int(getattr(usage, "total_output_tokens", 0) or 0)
+                                    + thought_toks
+                                )
                                 cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
                         elif ev_type == "error":
                             err_obj = getattr(event, "error", None)
@@ -1038,7 +1092,9 @@ class LLMGateway:
                 if emitted_any or _is_non_retryable_client_error(exc) or idx + 1 >= len(candidates):
                     raise
                 next_provider, next_model = candidates[idx + 1]
-                record_llm_fallback(f"{cand_provider}:{cand_model}", f"{next_provider}:{next_model}")
+                record_llm_fallback(
+                    f"{cand_provider}:{cand_model}", f"{next_provider}:{next_model}"
+                )
                 logger.warning(
                     "Primary LLM %s:%s failed (%s), falling back to %s:%s",
                     cand_provider,
@@ -1072,7 +1128,11 @@ class LLMGateway:
             _redact_message_for_cloud(m) if is_cloud_provider(provider) else dict(m)
             for m in messages
         ]
-        eff_tools = _redact_tools_for_cloud(sorted_tools) if (sorted_tools and is_cloud_provider(provider)) else sorted_tools
+        eff_tools = (
+            _redact_tools_for_cloud(sorted_tools)
+            if (sorted_tools and is_cloud_provider(provider))
+            else sorted_tools
+        )
         if (
             provider == "local"
             and disable_thinking
@@ -1127,18 +1187,30 @@ class LLMGateway:
                     tcd_id = str(getattr(tcd, "id", "") or "")
                     if raw_idx is None:
                         if tcd_id:
-                            existing = next((k for k, v in tc_acc.items() if v["id"] == tcd_id), None)
-                            idx = existing if existing is not None else (max(tc_acc) + 1 if tc_acc else 0)
+                            existing = next(
+                                (k for k, v in tc_acc.items() if v["id"] == tcd_id), None
+                            )
+                            idx = (
+                                existing
+                                if existing is not None
+                                else (max(tc_acc) + 1 if tc_acc else 0)
+                            )
                         else:
                             idx = max(tc_acc) if tc_acc else 0
                     else:
                         cand_idx = int(raw_idx)
                         # 兼容 OpenAI/Ollama 并行工具调用重复上报 index=0 的场景：通过 raw_idx_to_slot 路由后续 id=None 分片
                         if tcd_id:
-                            existing = next((k for k, v in tc_acc.items() if v["id"] == tcd_id), None)
+                            existing = next(
+                                (k for k, v in tc_acc.items() if v["id"] == tcd_id), None
+                            )
                             if existing is not None:
                                 idx = existing
-                            elif cand_idx in tc_acc and tc_acc[cand_idx]["id"] and tc_acc[cand_idx]["id"] != tcd_id:
+                            elif (
+                                cand_idx in tc_acc
+                                and tc_acc[cand_idx]["id"]
+                                and tc_acc[cand_idx]["id"] != tcd_id
+                            ):
                                 idx = max(tc_acc) + 1
                             else:
                                 idx = cand_idx
@@ -1225,25 +1297,37 @@ class LLMGateway:
             if role == "tool":
                 tname = re.sub(r"[^A-Za-z0-9_.-]", "_", str(m.get("name") or "tool"))[:64] or "tool"
                 safe_res, _ = redact_sensitive_info(str(m.get("content", "")))
-                safe_res = re.sub(r"</\s*turn\s*>", "</turn_escaped>", safe_res, flags=re.IGNORECASE)
+                safe_res = re.sub(
+                    r"</\s*turn\s*>", "</turn_escaped>", safe_res, flags=re.IGNORECASE
+                )
                 conv_lines.append(f'<turn role="tool" name="{tname}">\n{safe_res}\n</turn>')
             elif role == "assistant" and m.get("tool_calls"):
                 if m.get("content"):
                     safe_ac, _ = redact_sensitive_info(str(m.get("content", "")))
-                    safe_ac = re.sub(r"</\s*turn\s*>", "</turn_escaped>", safe_ac, flags=re.IGNORECASE)
+                    safe_ac = re.sub(
+                        r"</\s*turn\s*>", "</turn_escaped>", safe_ac, flags=re.IGNORECASE
+                    )
                     conv_lines.append(f'<turn role="assistant">\n{safe_ac}\n</turn>')
-                calls_desc, _ = redact_sensitive_info(json.dumps(m.get("tool_calls"), ensure_ascii=False))
-                calls_desc = re.sub(r"</\s*turn\s*>", "</turn_escaped>", calls_desc, flags=re.IGNORECASE)
+                calls_desc, _ = redact_sensitive_info(
+                    json.dumps(m.get("tool_calls"), ensure_ascii=False)
+                )
+                calls_desc = re.sub(
+                    r"</\s*turn\s*>", "</turn_escaped>", calls_desc, flags=re.IGNORECASE
+                )
                 conv_lines.append(f'<turn role="assistant_tool_calls">\n{calls_desc}\n</turn>')
             else:
                 safe_txt, _ = redact_sensitive_info(str(m.get("content", "")))
-                safe_txt = re.sub(r"</\s*turn\s*>", "</turn_escaped>", safe_txt, flags=re.IGNORECASE)
+                safe_txt = re.sub(
+                    r"</\s*turn\s*>", "</turn_escaped>", safe_txt, flags=re.IGNORECASE
+                )
                 conv_lines.append(f'<turn role="{role}">\n{safe_txt}\n</turn>')
 
         merged_input = "\n\n".join(conv_lines)
         gen_cfg: dict[str, Any] = {
             "temperature": temperature,
-            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+            "max_output_tokens": max(max_tokens, 4096)
+            if active_model.startswith("gemini-4")
+            else max_tokens,
         }
         if disable_thinking and active_model.startswith("gemini-4"):
             gen_cfg["thinking_level"] = "low"
@@ -1325,7 +1409,11 @@ class LLMGateway:
                     step_obj = getattr(event, "step", None)
                     if step_obj is not None and getattr(step_obj, "type", "") == "function_call":
                         raw_idx = getattr(event, "index", None)
-                        idx = int(raw_idx) if raw_idx is not None else (max(pending_calls) + 1 if pending_calls else 0)
+                        idx = (
+                            int(raw_idx)
+                            if raw_idx is not None
+                            else (max(pending_calls) + 1 if pending_calls else 0)
+                        )
                         cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
                         init_args = getattr(step_obj, "arguments", None)
                         pending_calls[idx] = {
@@ -1343,7 +1431,11 @@ class LLMGateway:
                             yield {"type": "token", "delta": txt}
                     elif d_type == "arguments_delta":
                         raw_idx = getattr(event, "index", None)
-                        idx = int(raw_idx) if raw_idx is not None else (max(pending_calls) if pending_calls else 0)
+                        idx = (
+                            int(raw_idx)
+                            if raw_idx is not None
+                            else (max(pending_calls) if pending_calls else 0)
+                        )
                         chunk = getattr(delta_obj, "arguments", None)
                         if idx in pending_calls and chunk is not None:
                             if isinstance(chunk, str):
@@ -1385,15 +1477,24 @@ class LLMGateway:
                         if usage is not None:
                             in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
                             thought_toks = int(getattr(usage, "total_thought_tokens", 0) or 0)
-                            out_toks = int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
+                            out_toks = (
+                                int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
+                            )
                             cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
                         for step_obj in getattr(inter, "steps", None) or []:
                             if getattr(step_obj, "type", "") == "function_call":
-                                cid = str(getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}")
+                                cid = str(
+                                    getattr(step_obj, "id", "") or f"call_{uuid.uuid4().hex[:10]}"
+                                )
                                 s_name = str(getattr(step_obj, "name", ""))
                                 args = getattr(step_obj, "arguments", None) or {}
-                                norm_args = dict(args) if isinstance(args, dict) else {"value": args}
-                                sig = (s_name, json.dumps(norm_args, sort_keys=True, ensure_ascii=False))
+                                norm_args = (
+                                    dict(args) if isinstance(args, dict) else {"value": args}
+                                )
+                                sig = (
+                                    s_name,
+                                    json.dumps(norm_args, sort_keys=True, ensure_ascii=False),
+                                )
                                 if cid not in seen_call_ids and sig not in seen_call_sigs:
                                     seen_call_ids.add(cid)
                                     seen_call_sigs.add(sig)
@@ -1476,8 +1577,10 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
                         if not mname or "embed" in mname or "bge-" in mname:
                             continue
                         size_gb = round(float(item.get("size", 0)) / (1024**3), 1)
-                        tag = "专有 DPO 8B · 推荐" if "v2-dpo" in mname else (
-                            "专有 SFT 8B" if "boardops" in mname else "本地私有模型"
+                        tag = (
+                            "专有 DPO 8B · 推荐"
+                            if "v2-dpo" in mname
+                            else ("专有 SFT 8B" if "boardops" in mname else "本地私有模型")
                         )
                         local_models.append(
                             {
@@ -1549,7 +1652,9 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
                 "label": cfg.cloud_llm_model,
                 "size_gb": None,
                 "badge": "OpenAI 兼容云端",
-                "context_window_tokens": get_model_context_window(cfg.cloud_llm_model, "openai_compat"),
+                "context_window_tokens": get_model_context_window(
+                    cfg.cloud_llm_model, "openai_compat"
+                ),
                 "available": bool(cfg.cloud_llm_api_key.strip()),
             }
         )
@@ -1576,7 +1681,9 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
         ]
     )
 
-    default_provider = "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
+    default_provider = (
+        "gemini" if (cfg.demo_mode and cfg.gemini_api_key) else cfg.default_llm_provider
+    )
     default_model = (
         local_models[0]["id"]
         if default_provider == "local"

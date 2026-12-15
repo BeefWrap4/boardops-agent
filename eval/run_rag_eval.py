@@ -231,7 +231,9 @@ def print_single_report(res: dict[str, Any]) -> None:
     details = res["details"]
     top_k = s["top_k"]
     print(f"\n================ {s['version']} 评测汇总 ================")
-    print(f"Page Recall@{top_k} : {s['page_recall_at_k_pct']}% ({s['page_hits']}/{s['answerable_count']})")
+    print(
+        f"Page Recall@{top_k} : {s['page_recall_at_k_pct']}% ({s['page_hits']}/{s['answerable_count']})"
+    )
     print(f"Doc  Hit@{top_k}    : {s['doc_hit_rate_pct']}%")
     print(f"MRR              : {s['mrr']}")
     print(f"Retrieve P95     : {s['retrieve_p95_ms']} ms")
@@ -300,7 +302,9 @@ def main() -> None:
             )
 
         if args.ingest_v2:
-            print(f"[Ingest V2] 正在执行 V2 结构化 Markdown 解析 + 父子分块 + BM25 + 向量入库（{qdrant_mode}）...")
+            print(
+                f"[Ingest V2] 正在执行 V2 结构化 Markdown 解析 + 父子分块 + BM25 + 向量入库（{qdrant_mode}）..."
+            )
             r2 = rag_v2.ingest_directory()
             print(
                 f"            完成: {r2.total_pages}页 -> {r2.total_chunks}块 | 维度={r2.vector_dim} | 耗时={r2.elapsed_sec}s"
@@ -329,7 +333,9 @@ def main() -> None:
                 all_results[label] = res
 
             print("\n================ V1 vs V2a vs V2b 消融对比总表 ================")
-            print(f"{'版本':<32} | {'Recall@5':>9} | {'exact_reg':>9} | {'MRR':>7} | {'P95(ms)':>8}")
+            print(
+                f"{'版本':<32} | {'Recall@5':>9} | {'exact_reg':>9} | {'MRR':>7} | {'P95(ms)':>8}"
+            )
             print("-" * 78)
             for label, res in all_results.items():
                 s = res["summary"]
