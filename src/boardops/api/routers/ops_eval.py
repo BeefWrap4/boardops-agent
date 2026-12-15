@@ -162,6 +162,24 @@ def serve_admin_ui() -> FileResponse:
     )
 
 
+@router.get("/studio", include_in_schema=False)
+def serve_studio_ui() -> FileResponse:
+    """挂载 React + TypeScript 工程工作台（BoardOps Studio：强类型 SSE/HITL、轨迹回放与 Dify 联调，零内联严格 CSP）。"""
+    if not _api.UI_STUDIO_PATH.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="UI bundle ui/static/studio/index.html not found. Run `npm run build` in web/.",
+        )
+    return FileResponse(
+        _api.UI_STUDIO_PATH,
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Security-Policy": _api._UI_CSP_HEADER,
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
 @router.get("/eval/reports")
 def get_eval_reports(request: Request) -> dict[str, Any]:
     """读取 eval/reports/ 下的全版本真实评测与混沌报告 JSON（需认证，线程安全 30 秒缓存）。"""

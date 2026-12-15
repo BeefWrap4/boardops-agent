@@ -1,20 +1,24 @@
-# BoardOps-Agent v6.2 (Embedded & Telecom Offline Log Patrol · Code-Aware RD Assist · Dual-Node Auth ES 8.x · MiniMax-M4 1M & Qwen3.6/3.5 Multimodal Harness Platform)
+# BoardOps-Agent v6.3 (Embedded & Telecom Offline Log Patrol · Code-Aware RD Assist · React+TS Studio & Dify Two-Tier Bridge · Dual-Node Auth ES 8.x · MiniMax-M4 1M & Qwen3.6/3.5 Multimodal Harness Platform)
 
 [![CI](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-v6.2.0--dual--node--hardened-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
+[![Version](https://img.shields.io/badge/Version-v6.3.0--studio--dify--bridge-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
 [![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
-[![Pytest](https://img.shields.io/badge/Pytest-171%20PASS-10B981)](tests/test_audit_remediation_v62.py)
+[![Pytest](https://img.shields.io/badge/Pytest-176%20PASS-10B981)](tests/test_dify_and_studio_v63.py)
+[![Vitest](https://img.shields.io/badge/Vitest-4%20PASS-10B981)](web/src/__tests__/studio_app.test.tsx)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 面向**嵌入式与通信设备（`BBU → HUB → RRU` 三级拓扑）内网/离线运维与研发提效**的插件化 Agent 平台：聚焦**四类现网离线日志巡检（Run/Alarm/Blackbox/OS）**、**测试与现网问题单多源根因定位**、**受控站级 WebLMT/OAM 维护网关（并发会话上限池治理 + 参数化调试回显）**、**主备区（Active/Standby Bank）防变砖受控换包与失败自动回滚**，并内置多源异构 RAG（Qdrant Dense+Sparse+Chunk ACL）、`SFT → DPO` 专有 8B 小模型微调、Linux `vLLM` 高并发压测与 13 容器分布式私有化底座。
 
-- **私有化内网部署与双工作台入口（Docker Compose 一键拉起，无公网强依赖）**：
-  - 💬 **对话式运维工作台 (`/`)**：围绕三大高内聚领域插件构建（`boardops-rag` 只读知识库与多模态读图、`boardops-diagnostics` 只读日志巡检/问题单定位/位域解码、`boardops-oam-ops` 受控站级维护网关与主备区换包），内置超长工具输出溢出落盘（Spill Store）、两阶段上下文自动压缩、只读并行/写串行屏障、三级权限预设、追加式事件账本与对话内 `对话 | 轨迹` 双视图、底部 HITL 审批接管面板、零原生 `<select>` 自绘菜单与 56px 桌面图标窄轨；
+- **私有化内网部署与三工作台入口（Docker Compose 一键拉起，无公网强依赖）**：
+  - 💬 **对话式运维工作台 (`/`)**：围绕领域插件构建（`boardops-rag` 只读知识库与多模态读图、`boardops-diagnostics` 只读日志巡检/问题单定位/位域解码、`boardops-oam-ops` 受控站级维护网关与主备区换包、`boardops-rd-assist` 研发源码/Git 追溯），零构建原生 ES Modules + 严格 CSP，内置超长输出落盘、两阶段上下文压缩、追加式事件账本与底部 HITL 审批接管面板；
+  - ⚛️ **BoardOps Studio (`/studio`)**：基于 `web/`（Vite + React 19 + TypeScript 5 + Tailwind）编译的零内联严格 CSP 工程工作台，共享 Bright Studio 令牌，提供强类型 SSE 流式对话与 HITL 审批、事件账本回放/分叉、`expected_revision` `409` 乐观锁插件配置以及 **Dify 双轨桥接实时联调台**；
   - 📊 **只读监控与静态 IAM 治理后台 (`/admin`)**：严格坚持**监控与执行隔离**（全页零代审批按钮），集成 6 大实时 KPI、RAG 消融与 SFT/DPO 收敛图表、安全红队得分、5 大只读审计视图与 `platform_admin` 专属静态 IAM 治理页。
 - **核心架构文档与扩展指南**：
   - 📘 **工程架构深度复盘（9 大权衡与踩坑）**：[docs/architecture_deep_dive.md](docs/architecture_deep_dive.md)
   - 📐 **ADR-10 十万级检索引擎选型与 116K 实测**：[docs/adr_retrieval_engine.md](docs/adr_retrieval_engine.md)
+  - 🧭 **ADR-11 双轨 AI 编排（Dify 低代码前置 + 代码级微内核）与双形态前端权衡**：[docs/adr_workflow_vs_harness.md](docs/adr_workflow_vs_harness.md)
   - 🔌 **5 分钟第三方插件与外部 MCP 开发指南**：[docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md)
+  - 🧩 **Dify 企业级接入指南与可导入 Chatflow DSL**：[integrations/dify/README.md](integrations/dify/README.md)
   - 📒 **里程碑 1–16 完整实操与实测日志**：[docs/experiment_log.md](docs/experiment_log.md)
 
 ### 端到端实机演示动图与 Bright Studio v4.2 界面预览
@@ -61,11 +65,14 @@ boardops-agent/
 │   ├── workers/                                  # Apache Kafka 3.9 KRaft 告警风暴聚合 Worker 与 Outbox/DLQ 异步入库 Worker
 │   ├── ops/                                      # StorageRepository 统一协议 + PG 16 (18表 FORCE RLS, pg_repos/) / SQLite (sqlite_repos/) 三域子仓储、FinOps 配额、AuditSink(SIEM)、Redis 8 Fail-Open、OTel/Prometheus
 │   ├── llm/client.py                             # 统一多模型网关：原生 Function Calling、模型自动 Fallback 容灾链、实时 Ollama/vLLM ↔ Gemini 4（含 cached_tokens）
+│   ├── integrations/dify.py                      # Dify 企业级原生桥接：External Knowledge API (1001/1002/2001 + 前置 ACL)、只读 OpenAPI 3.1 与双轨路由边界
 │   └── api/                                      # FastAPI v5.3：核心装配 (main.py) + 强类型契约 (schemas.py) + 7 大业务域 APIRouter (routers/)
+├── integrations/dify/                            # 可一键导入 Dify 的双轨排障 Chatflow DSL (`boardops_triage_chatflow.yml`) 与接入说明
+├── web/                                          # BoardOps Studio 源码（Vite + React 19 + TypeScript 5 + Vitest，编译至 ui/static/studio/）
 ├── ui/
-│   ├── index.html                                # BoardOps-Agent v5.3 对话式 Harness 工作台（/，零 inline JS/style 严格 CSP）
-│   ├── admin.html                                # BoardOps-Agent v5.3 数据可视化监控与静态 IAM 后台（/admin）
-│   └── static/                                   # 静态编译样式与零构建原生 ES Modules（app.css / vendor/chart.umd.min.js / index.js + app/*.js / admin.js）
+│   ├── index.html                                # BoardOps-Agent 零构建对话式 Harness 工作台（/，零 inline JS/style 严格 CSP）
+│   ├── admin.html                                # BoardOps-Agent 数据可视化监控与静态 IAM 后台（/admin）
+│   └── static/                                   # 静态编译样式、零构建原生 ES Modules 与 Vite 产出的严格 CSP React Studio (`studio/`)
 ├── examples/external_mcp_demo/                   # 独立零依赖第三方 Streamable HTTP MCP 示例服务（跨容器热接入与鉴权验签）
 ├── .github/workflows/                            # GitHub Actions CI（Ruff + Pytest + 密钥扫描 + Docker 构建）与 Cloud Run CD
 ├── eval/                                         # 全套自动化评测、安全红队、40Q 通用路由基准、Feedback→DPO 飞轮与分布式混沌演练
@@ -93,6 +100,7 @@ uv run --extra agent --extra distributed python eval/bench_distributed_v3.py
 
 # 4. 观测与调试入口（所有宿主机端口仅绑定 127.0.0.1；独立 MCP 仅限容器内网通信，公网 /metrics 已默认关闭）
 #    - Bright Studio 对话式 Harness 工作台 : http://127.0.0.1:8008/
+#    - BoardOps Studio (React + TS 工程台) : http://127.0.0.1:8008/studio
 #    - 严格只读数据可视化监控台            : http://127.0.0.1:8008/admin
 #    - Grafana SRE 大盘（需账号密码登录）  : http://127.0.0.1:3000/d/boardops-v3-sre
 #    - Jaeger v2 分布式链路追踪            : http://127.0.0.1:16686/
@@ -218,3 +226,4 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v5.3**：**全量 DSH 体验对标重塑与实机回归（Phase A + B + C）**（Markdown 嵌套列表连续编号与代码块换行切换；HITL 底部原地审批接管面板、侧栏 `待审批` 琥珀标识、拒绝原地收敛与重载恢复；2 级自动收敛工具步骤与脱敏 `IN/OUT` 面板 + `</> 查看` 轨迹高亮直达 + 产物交付卡；对话内 `对话 | 轨迹` 双 Tab 与本地时区中文化事件账本；输入区零原生 `<select>` 定制 Popover、`lg:relative` 右抽屉推挤布局 + `@container` 单行底栏、分组 `/` 与 `@log:` 离线日志引用；56px 桌面图标控制轨、会话 `⋯` 置顶持久化菜单、`14px` SVG 上下文圆环 + 3 级可点击遥测弹窗、工作区 `Markdown / 源码` 预览、插件脏状态保存与极简三项侧栏收口；全量 **`140 passed` Pytest + `ruff` 0 告警 + 实机浏览器 0 错误双轮复验**）
 - [x] **v6.0**：**Code-Aware 企业级多角色升级（十万级 ES 8.x 主库 + MiniMax 云端接入 + 3 级多模态解析 + R&D 代码/Git 插件 + 300Q/90Q 评测闭环）**（引入 `RetrievalStorePort` 抽象落地 **Elasticsearch 8.x (`int8_hnsw` + `hardware_tokens` + 自适应权重 RRF)** 主库与 Qdrant Int8 横向对比并形成 ADR-10；接入 MiniMax OpenAI 兼容网关（`MiniMax-M2.5 / MiniMax-M2.5-highspeed`，支持 L2 机密强制本地私有 8B-DPO 路由与外发前脱敏）及 `Qwen3-Embedding` 本地 GPU/MRL 适配；落地 **3 级级联多模态解析器** `cascading_parser.py` 并扩展 `.pptx` / `.rst` 支撑 10,755 份真实企业语料 `116,016` chunks 零失败双引擎入库；新增 `boardops-rd-assist` 研发底软插件（C 源码定位 / Git `-G` 回归追溯 / Bring-up 寄存器表审校 / 调试 CLI Patch HITL）并升级 5 路问题单取证与三角色 RBAC + 双模（无 `/` 大模型自主路由 + 显式 `/` 命令锁定）调度，同步修复大上下文窗口自动压缩动态预算；完成 116K 双引擎压测、300 题 RAG 四路消融（ES Hybrid + GPU Reranker **`Recall@5 85.0%` / `Keyword Hit@5 97.5%` / `ACL 0 越权`**）与 90 题三角色 Agent 连续 3 轮 **`Pass^3 = 100.0%`** 闭环验收）
 - [x] **v6.2.0**：**全栈审计清零 + 双机物理分离安全加固 + MiniMax-M4 1M & Qwen3.6/3.5 多模态升级**（全量闭环 P0–P3 审计缺陷、补齐 6 处鉴权缺口与 Tailwind `.h-72` 静态重编；数据节点 `docker-compose.data-node.yml` 强制内网 NIC IP 绑定并启用 ES/Qdrant/PG16/Redis8/Grafana 全量鉴权与健康检查，配套独立启动脚本 `scripts/start_local_services.ps1` 与鉴权部署脚本 `scripts/deploy_data_node_auth.ps1`；修复 ES 8.x `registers` 精确 `terms` 提权与大小模型自适应跨页明细表聚焦，300 题 ES+GPU Reranker 消融跃升至 **`Recall@5 90.5% / Keyword_Hit@5 100.0% / MRR@5 0.8248 / ACL 0.0%`**；接入 **`MiniMax-M4`（1M 上下文 + 自适应思考下限保护 + 原生多模态）** 与本地 **`qwen3.6:35b-a3b` / `qwen3.5:9b`**（适配 Ollama v0.40 `reasoning_effort="none"`），修复显式 `/rag` 路由防诊断劫持，完成真实新芯片 `TI INA228` + `SCPA069` + 上游 Linux `hwmon` 增量入库与浏览器全链路实战验收，全量 **`171 passed` Pytest + `30/30` 红队 100% + CI 全绿**）
+- [x] **v6.3.0**：**React + TypeScript 强类型 Studio 工作台（`/studio`）+ Dify 企业级双轨桥接 + ADR-11 闭环**（新增 `web/` Vite + React 19 + TypeScript 5 + Vitest 前端工程，编译至 `ui/static/studio/` 严守零内联零外链 CSP，原生打通强类型 POST SSE 断线续传、HITL 审批接管、`session_events` 轨迹回放/分叉、`expected_revision` `409` 乐观锁插件配置与 Dify 联调台；新增 `src/boardops/integrations/dify.py` 与 `integrations/dify/boardops_triage_chatflow.yml`，完整实现 Dify 官方 External Knowledge API `POST /integrations/dify/retrieval`（Fail-Closed 鉴权 + `1001/1002/2001` 错误契约 + 服务端前置 ACL 零越权）、严格只读 Custom Tool OpenAPI 3.1 导出与高危写操作确定性拦截升级至 `/studio`；沉淀 [ADR-11](docs/adr_workflow_vs_harness.md) 并将 `tsc --noEmit` + `Vitest` 纳入 CI，全量 **`176 passed` Pytest + `4 passed` Vitest + `ruff` 0 告警**）

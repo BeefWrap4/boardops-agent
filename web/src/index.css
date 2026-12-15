@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --studio-accent: #2563EB;
+}
+
+/* 可访问焦点指示环（仅键盘触发，符合 WCAG 2.4.7 与高对比度模式） */
+:where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+/* 符合 Modern Web Guidance 的无障碍 Tab 激活下划线（非纯颜色区分，兼容 Forced Colors Mode） */
+.studio-tab {
+  position: relative;
+  min-block-size: 36px;
+}
+
+.studio-tab[aria-selected='true'] {
+  color: #0F172A;
+}
+
+.studio-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--studio-accent);
+}
+
+/* 原生模态 <dialog> 滚动隔离与顶层遮罩（禁止锁定 html/body overflow） */
+dialog.studio-dialog {
+  padding: 0;
+  border: 1px solid #E5E7EB;
+  border-radius: 1rem;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
+  max-inline-size: min(92vw, 28rem);
+  inline-size: 100%;
+  background: #FFFFFF;
+  color: #0F172A;
+}
+
+dialog.studio-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.studio-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.42);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.scroll-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}

@@ -28,6 +28,7 @@ COPY ui ./ui
 COPY eval ./eval
 COPY data ./data
 COPY examples ./examples
+COPY integrations ./integrations
 
 RUN uv sync --frozen --no-dev --extra agent && \
     groupadd --system boardops && \

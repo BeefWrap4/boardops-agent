@@ -280,6 +280,7 @@ async def _attach_instance_header(request: Request, call_next):
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 UI_INDEX_PATH = PROJECT_ROOT / "ui" / "index.html"
 UI_ADMIN_PATH = PROJECT_ROOT / "ui" / "admin.html"
+UI_STUDIO_PATH = PROJECT_ROOT / "ui" / "static" / "studio" / "index.html"
 UI_STATIC_DIR = PROJECT_ROOT / "ui" / "static"
 UI_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(UI_STATIC_DIR)), name="static")

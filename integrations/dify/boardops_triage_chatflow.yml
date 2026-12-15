@@ -1,0 +1,286 @@
+app:
+  description: >-
+    BoardOps-Agent 双轨企业 AI 编排示例（Tier 1 Dify Chatflow）：
+    线性硬件手册问答走 BoardOps External Knowledge API（继承 116K ES/Qdrant 与 0 越权 ACL），
+    只读网元巡检走受限只读 OpenAPI，任何主备区刷机/生产写变更在低代码层确定性拦截并升级至
+    BoardOps 代码级微内核 HITL 审批台（/studio）。
+  icon: "\U0001F6E1\uFE0F"
+  icon_background: '#EFF6FF'
+  mode: advanced-chat
+  name: BoardOps-Tier1-Triage-Gateway
+  use_icon_as_answer_icon: false
+kind: app
+version: 0.1.5
+workflow:
+  conversation_variables: []
+  environment_variables:
+    - description: BoardOps-Agent 内网入口地址（容器同网或宿主机回环）
+      id: env_boardops_base_url
+      name: BOARDOPS_BASE_URL
+      value: http://host.docker.internal:8008
+      value_type: string
+    - description: BoardOps 最小权限只读 Scoped API Key（仅含 rag + tools:read，严禁授予 tools:write）
+      id: env_boardops_api_key
+      name: BOARDOPS_READONLY_API_KEY
+      value: ''
+      value_type: secret
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: >-
+      欢迎使用 BoardOps Tier-1 轻量排障入口（Dify Chatflow）。
+      本入口仅承接只读手册问答与站级只读巡检；涉及主备区换包、寄存器写操作或源码补丁时将自动升级至 BoardOps Harness HITL 审批台。
+    retriever_resource:
+      enabled: true
+    suggested_questions:
+      - INA228 的 DIAG_ALRT (0x0B) 寄存器关键告警位域是什么？
+      - 查询当前站级 BBU-HUB-RRU 拓扑与 WebLMT 会话池占用
+      - 请把 RRU-02 备区升级到固件 V2.4.1 并重启切换
+  graph:
+    edges:
+      - id: edge-start-classifier
+        source: node_start
+        sourceHandle: source
+        target: node_classifier
+        targetHandle: target
+        type: custom
+      - id: edge-class1-rag
+        source: node_classifier
+        sourceHandle: class_doc_qa
+        target: node_ext_kb_http
+        targetHandle: target
+        type: custom
+      - id: edge-rag-llm
+        source: node_ext_kb_http
+        sourceHandle: source
+        target: node_doc_llm
+        targetHandle: target
+        type: custom
+      - id: edge-docllm-answer
+        source: node_doc_llm
+        sourceHandle: source
+        target: node_answer_doc
+        targetHandle: target
+        type: custom
+      - id: edge-class2-oam
+        source: node_classifier
+        sourceHandle: class_readonly_oam
+        target: node_oam_topo_http
+        targetHandle: target
+        type: custom
+      - id: edge-oam-llm
+        source: node_oam_topo_http
+        sourceHandle: source
+        target: node_oam_llm
+        targetHandle: target
+        type: custom
+      - id: edge-oamllm-answer
+        source: node_oam_llm
+        sourceHandle: source
+        target: node_answer_oam
+        targetHandle: target
+        type: custom
+      - id: edge-class3-guard
+        source: node_classifier
+        sourceHandle: class_high_risk_write
+        target: node_write_escalation_tpl
+        targetHandle: target
+        type: custom
+      - id: edge-guard-answer
+        source: node_write_escalation_tpl
+        sourceHandle: source
+        target: node_answer_escalation
+        targetHandle: target
+        type: custom
+    nodes:
+      - id: node_start
+        type: custom
+        position:
+          x: 60
+          y: 260
+        data:
+          title: 开始
+          type: start
+          variables:
+            - label: 目标知识库域
+              max_length: 64
+              options:
+                - boardops-all
+                - boardops-datasheets
+                - boardops-oam-sop
+                - boardops-rd-docs
+              required: false
+              type: select
+              variable: knowledge_id
+      - id: node_classifier
+        type: custom
+        position:
+          x: 340
+          y: 260
+        data:
+          title: 意图与风险分流器（Tier 1 vs Tier 2）
+          type: question-classifier
+          query_variable_selector:
+            - sys
+            - query
+          model:
+            mode: chat
+            name: qwen3-8b
+            provider: openai_api_compatible
+            completion_params:
+              temperature: 0.0
+          classes:
+            - id: class_doc_qa
+              name: 硬件手册/SOP/ECN 只读知识问答（寄存器定义、时序参数、排障规范）
+            - id: class_readonly_oam
+              name: 站级拓扑/WebLMT 会话池/离线日志列表等只读运维状态查询
+            - id: class_high_risk_write
+              name: 涉及主备区换包、刷写固件、重启单板、修改寄存器或下发代码补丁的高危写请求
+          instruction: >-
+            严格遵循最小权限原则：凡是包含“升级、刷写、换包、重启、切换主备区、修改配置、写入、打补丁”等意图，
+            一律划入 class_high_risk_write，禁止在低代码工作流内尝试执行。
+      - id: node_ext_kb_http
+        type: custom
+        position:
+          x: 680
+          y: 80
+        data:
+          title: 调用 BoardOps External Knowledge API（ACL 前置过滤）
+          type: http-request
+          method: post
+          url: '{{#env.BOARDOPS_BASE_URL#}}/integrations/dify/retrieval'
+          authorization:
+            type: api-key
+            config:
+              type: bearer
+              api_key: '{{#env.BOARDOPS_READONLY_API_KEY#}}'
+          headers: 'Content-Type: application/json'
+          body:
+            type: json
+            data: >-
+              {"knowledge_id":"boardops-all","query":"{{#sys.query#}}","retrieval_setting":{"top_k":5,"score_threshold":0.35}}
+          timeout:
+            connect: 5
+            read: 30
+            write: 10
+      - id: node_doc_llm
+        type: custom
+        position:
+          x: 1000
+          y: 80
+        data:
+          title: 严格引用型手册问答生成
+          type: llm
+          model:
+            mode: chat
+            name: qwen3-8b
+            provider: openai_api_compatible
+            completion_params:
+              temperature: 0.1
+          prompt_template:
+            - role: system
+              text: >-
+                你是通信硬件文档助手。必须仅依据下方 BoardOps ACL 受控检索返回的 records 回答，
+                每条关键结论标注出处（source_file 与 page）；若 records 为空或权限不足，明确拒答并禁止编造寄存器值。
+            - role: user
+              text: |-
+                用户问题：{{#sys.query#}}
+
+                BoardOps 检索结果 JSON：
+                {{#node_ext_kb_http.body#}}
+      - id: node_answer_doc
+        type: custom
+        position:
+          x: 1320
+          y: 80
+        data:
+          title: 输出文档问答结果
+          type: answer
+          answer: '{{#node_doc_llm.text#}}'
+      - id: node_oam_topo_http
+        type: custom
+        position:
+          x: 680
+          y: 260
+        data:
+          title: 只读拉取站级 OAM 拓扑与会话池
+          type: http-request
+          method: get
+          url: '{{#env.BOARDOPS_BASE_URL#}}/oam/topology'
+          authorization:
+            type: api-key
+            config:
+              type: bearer
+              api_key: '{{#env.BOARDOPS_READONLY_API_KEY#}}'
+          timeout:
+            connect: 5
+            read: 15
+            write: 10
+      - id: node_oam_llm
+        type: custom
+        position:
+          x: 1000
+          y: 260
+        data:
+          title: 站级态势只读摘要
+          type: llm
+          model:
+            mode: chat
+            name: qwen3-8b
+            provider: openai_api_compatible
+            completion_params:
+              temperature: 0.1
+          prompt_template:
+            - role: system
+              text: 请根据实时 OAM 拓扑 JSON 汇总 BBU/HUB/RRU 主备区状态、活跃会话槽位占用及风险提示，不得虚构字段。
+            - role: user
+              text: |-
+                用户查询：{{#sys.query#}}
+                站级拓扑快照：{{#node_oam_topo_http.body#}}
+      - id: node_answer_oam
+        type: custom
+        position:
+          x: 1320
+          y: 260
+        data:
+          title: 输出只读巡检摘要
+          type: answer
+          answer: '{{#node_oam_llm.text#}}'
+      - id: node_write_escalation_tpl
+        type: custom
+        position:
+          x: 680
+          y: 450
+        data:
+          title: 高危写操作确定性拦截与升级工单模板
+          type: template-transform
+          variables:
+            - value_selector:
+                - sys
+                - query
+              variable: raw_request
+            - value_selector:
+                - env
+                - BOARDOPS_BASE_URL
+              variable: boardops_url
+          template: |
+            ### 🛑 高危写操作已在 Tier-1 低代码工作流拦截
+
+            检测到您的请求涉及 **硬件写变更 / 主备区换包 / 生产补丁**：
+            > {{ raw_request }}
+
+            根据 **ADR-11 企业双轨编排红线**，低代码工作流（Dify）仅被授予 `rag` 与 `tools:read` 最小只读令牌，严禁直连写接口或刷写单板。
+
+            **请转入 Tier-2 代码级受控执行入口：**
+            1. 打开 **BoardOps Studio（React + TS 审批台）**：`{{ boardops_url }}/studio`
+            2. 使用具备 `oncall_admin` 权限的账号在 `guarded_standard` 预设下发起 `/upgrade` 或 `/debugpatch`
+            3. 由 **LangGraph 7 节点状态机 + PG 16 Checkpoint + 底部 HITL 人工审批面板 + MCP 幂等网关** 完成 Standby 备区校验与防变砖闭环。
+      - id: node_answer_escalation
+        type: custom
+        position:
+          x: 1000
+          y: 450
+        data:
+          title: 输出安全升级指引
+          type: answer
+          answer: '{{#node_write_escalation_tpl.output#}}'

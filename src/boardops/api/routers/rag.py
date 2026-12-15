@@ -11,7 +11,7 @@ from typing import Annotated, Any
 
 import anyio
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from boardops.api import main as _api
 from boardops.api.schemas import (
@@ -21,6 +21,13 @@ from boardops.api.schemas import (
     RagV2QueryRequest,
 )
 from boardops.auth import can_manage_iam, has_scope
+from boardops.integrations.dify import (
+    DifyRetrievalRequest,
+    build_dify_readonly_openapi,
+    execute_dify_retrieval,
+    list_dify_knowledge_bases,
+    load_dify_workflow_dsl,
+)
 from boardops.llm.client import is_cloud_provider
 from boardops.ops.guardrails import run_input_guardrail
 from boardops.ops.quota import QuotaExceededError
@@ -552,3 +559,140 @@ def replay_sse_stream(
             "X-Replayed-Count": str(len(events)),
         },
     )
+
+
+@router.post("/integrations/dify/retrieval")
+def dify_external_knowledge_retrieval(
+    req: DifyRetrievalRequest,
+    request: Request,
+) -> Any:
+    """Dify 官方 External Knowledge API 兼容端点（Fail-Closed 鉴权 + 服务端强制 Chunk 级 ACL + 1001/1002/2001 错误契约）。"""
+    raw_auth = request.headers.get("authorization")
+    cookie_tok = (request.cookies.get("boardops_token") or "").strip()
+    token = ""
+    if raw_auth is not None:
+        stripped = raw_auth.strip()
+        if not stripped.lower().startswith("bearer ") or not stripped[7:].strip():
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "error_code": 1001,
+                    "error_msg": "Invalid Authorization header format. Expected 'Bearer <api-key>' format.",
+                },
+            )
+        token = stripped[7:].strip()
+    elif cookie_tok:
+        token = cookie_tok
+    else:
+        return JSONResponse(
+            status_code=401,
+            content={
+                "error_code": 1001,
+                "error_msg": "Missing Authorization header. Expected 'Bearer <api-key>' format.",
+            },
+        )
+
+    principal = _api.get_auth_service().authenticate_token(token)
+    if principal is None:
+        return JSONResponse(
+            status_code=401,
+            content={
+                "error_code": 1002,
+                "error_msg": "Authorization failed: invalid, expired, or revoked Bearer token.",
+            },
+        )
+    if not has_scope(principal, "rag"):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error_code": 1002,
+                "error_msg": "Authorization failed: token lacks required 'rag' scope.",
+            },
+        )
+
+    _api._enforce_demo_rate_limit(request)
+    acl = principal.to_acl_context()
+    t0 = time.perf_counter()
+    try:
+        summary, resp = execute_dify_retrieval(
+            req,
+            rag_engine=_api.get_rag_v2_engine(),
+            acl_context=acl,
+            use_reranker=False,
+        )
+    except KeyError:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "error_code": 2001,
+                "error_msg": f"Knowledge base '{req.knowledge_id}' does not exist.",
+            },
+        )
+    except Exception:
+        logger.exception("Dify external knowledge retrieval failed (kb=%s)", req.knowledge_id)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error_code": 5000,
+                "error_msg": "External knowledge retrieval failed on backend.",
+            },
+        )
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    try:
+        _api.get_trace_store().save_trace(
+            endpoint="/integrations/dify/retrieval",
+            provider="dify-bridge",
+            model=summary.knowledge_id,
+            latency_ms=latency_ms,
+            input_summary=req.query[:240],
+            output_summary=f"kb={summary.knowledge_id} returned={summary.returned_count}/{summary.raw_hit_count}",
+            detail={
+                "knowledge_id": summary.knowledge_id,
+                "top_k": req.retrieval_setting.top_k,
+                "score_threshold": req.retrieval_setting.score_threshold,
+                "acl_clearance": acl.security_clearance,
+                "acl_dept": acl.user_dept,
+            },
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Dify retrieval audit trace skipped: %s", exc)
+    return resp.model_dump(mode="json")
+
+
+@router.get("/integrations/dify/knowledge-bases")
+def get_dify_knowledge_bases(request: Request) -> dict[str, Any]:
+    """列出可接入 Dify 的受控虚拟知识库及当前认证主体的有效 ACL 视角。"""
+    principal = _api._resolve_principal(request)
+    _api._require_scope(principal, "rag")
+    acl = principal.to_acl_context()
+    return {
+        "endpoint_path": "/integrations/dify/retrieval",
+        "caller": {
+            "username": principal.username,
+            "role": principal.role,
+            "dept": acl.user_dept,
+            "tenant_id": acl.tenant_id,
+            "security_clearance": acl.security_clearance,
+        },
+        "knowledge_bases": list_dify_knowledge_bases(),
+    }
+
+
+@router.get("/integrations/dify/openapi.json")
+def get_dify_readonly_openapi_schema(request: Request) -> dict[str, Any]:
+    """导出严格只读 Dify Custom Tool OpenAPI 3.1.0 契约（排除全部高危写端点）。"""
+    principal = _api._resolve_principal(request)
+    _api._require_scope(principal, "tools:read")
+    base_url = str(request.base_url).rstrip("/")
+    return build_dify_readonly_openapi(server_url=base_url)
+
+
+@router.get("/integrations/dify/workflow-dsl")
+def get_dify_workflow_dsl(request: Request) -> dict[str, Any]:
+    """返回可直接导入 Dify 的双轨排障 Chatflow DSL YAML 与 Tier-1/Tier-2 路由治理边界表。"""
+    principal = _api._resolve_principal(request)
+    _api._require_scope(principal, "tools:read")
+    return load_dify_workflow_dsl()

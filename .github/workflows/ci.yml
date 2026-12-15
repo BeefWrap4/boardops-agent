@@ -45,6 +45,14 @@ jobs:
           node --check ui/static/admin.js
           for f in ui/static/app/*.js; do node --check "$f"; done
 
+      - name: React + TypeScript Studio typecheck, Vitest & strict-CSP build
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+          npm run build
+
       - name: Run unit & redline test suite
         run: uv run --no-sync pytest -q
 
