@@ -1,7 +1,7 @@
 [project]
 name = "boardops-agent"
-version = "5.3.0"
-description = "Embedded & Telecom Equipment Offline Log Patrol, Issue Triage & Guarded A/B Bank OAM Agent Platform"
+version = "7.0.0"
+description = "Self-Hosted Enterprise AI R&D & Ops Agent Workbench (Unified React+TS SPA, BYOD Knowledge/Logs/SVD, Project Isolation, SSH/HTTP Southbound Drivers)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -52,6 +52,9 @@ distributed = [
     "opentelemetry-instrumentation-redis>=0.50b0",
     "prometheus-fastapi-instrumentator>=7.0.0",
 ]
+
+[project.scripts]
+boardops = "boardops.cli:main"
 
 [build-system]
 requires = ["hatchling"]

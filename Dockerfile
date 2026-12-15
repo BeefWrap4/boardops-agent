@@ -11,9 +11,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 安装 git（供 boardops-rd-assist 回归追溯）与固定版本 uv 包管理器
+# 安装 git（供研发源码回归追溯）、openssh-client（供 SSHCommandDriver 真机只读/受控运维）与固定版本 uv 包管理器
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git && \
+    apt-get install -y --no-install-recommends git openssh-client && \
     rm -rf /var/lib/apt/lists/* && \
     pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
 
@@ -33,7 +33,7 @@ COPY integrations ./integrations
 RUN uv sync --frozen --no-dev --extra agent && \
     groupadd --system boardops && \
     useradd --system --gid boardops --create-home boardops && \
-    mkdir -p /app/.local_data && \
+    mkdir -p /app/.local_data/staging /app/.local_data/workspaces && \
     chown -R boardops:boardops /app
 
 USER boardops

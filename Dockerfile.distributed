@@ -13,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git && \
+    apt-get install -y --no-install-recommends git openssh-client && \
     rm -rf /var/lib/apt/lists/* && \
     pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
 
@@ -31,7 +31,7 @@ COPY integrations ./integrations
 RUN uv sync --frozen --no-dev --extra agent --extra distributed && \
     groupadd --system boardops && \
     useradd --system --gid boardops --create-home boardops && \
-    mkdir -p /app/.local_data/uploads /app/.local_data/workspaces && \
+    mkdir -p /app/.local_data/staging /app/.local_data/uploads /app/.local_data/workspaces && \
     chown -R boardops:boardops /app
 
 USER boardops

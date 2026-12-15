@@ -18,7 +18,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # 2. BoardOps-Agent 一体化服务容器（FastAPI + Stitch 控制台，通过 host.docker.internal 调用宿主机 RTX 5090 D Ollama）
+  # 2. BoardOps-Agent v7.0 零配置生产工作台（FastAPI + 统一 React 19 SPA；无需手写 .env，首次访问自动进入 /setup）
   boardops-api:
     build:
       context: .
@@ -36,13 +36,20 @@ services:
     ports:
       - "127.0.0.1:8008:8008"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
+      - AUTH_MODE=${AUTH_MODE:-required}
+      - DEMO_MODE=${DEMO_MODE:-false}
+      - SEED_DEFAULT_USERS=${SEED_DEFAULT_USERS:-false}
+      - ALLOW_DEV_DEFAULTS=${ALLOW_DEV_DEFAULTS:-false}
       - QDRANT_URL=http://qdrant:6333
-      - LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
-      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - TRACE_DB_PATH=/app/.local_data/boardops.db
       - BM25_INDEX_PATH=/app/.local_data/bm25_v2.json
+      - UPLOAD_STAGING_DIR=/app/.local_data/staging
+      - WORKSPACE_SANDBOX_DIR=/app/.local_data/workspaces
       - BOOTSTRAP_ADMIN_USERNAME=${BOOTSTRAP_ADMIN_USERNAME:-}
       - BOOTSTRAP_ADMIN_PASSWORD=${BOOTSTRAP_ADMIN_PASSWORD:-}
     extra_hosts:
