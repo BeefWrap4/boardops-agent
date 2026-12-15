@@ -729,3 +729,54 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(tmp_path: 
     ):
         resp = client.request(method, url, json=payload)
         assert resp.status_code == 401, f"{method} {url} expected 401 anonymously, got {resp.status_code}"
+
+
+def test_v62_es_exact_register_keyword_terms_and_datasheet_boost() -> None:
+    """[v6.2 RAG 精度] ES keyword 字段 registers 走精确 terms 提权，datasheet 寄存器位域表高于普通 SOP 文本。"""
+    from boardops.rag.hybrid_v2 import _compute_multisource_boost
+
+    captured_ndjson: list[str] = []
+
+    def _mock_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/_msearch"):
+            captured_ndjson.append(req.content.decode("utf-8"))
+            return httpx.Response(200, json={"responses": [{"hits": {"hits": []}}, {"hits": {"hits": []}}]})
+        return httpx.Response(200, json={})
+
+    es = ElasticsearchRetrievalStore(
+        "http://es.local:9200",
+        "boardops_kb_120k",
+        http_client=httpx.Client(base_url="http://es.local:9200", transport=httpx.MockTransport(_mock_handler)),
+    )
+    es._index_ready = True
+    es.search(
+        query_text="LMK04828 0x182 位域定义",
+        query_vector=[0.1, 0.2],
+        acl_context=ACLContext(user_dept="admin", security_clearance=2, tenant_id="default"),
+        top_k=5,
+        has_exact_reg=True,
+    )
+    bm25_body = json.loads(captured_ndjson[0].splitlines()[1])
+    should = bm25_body["query"]["bool"]["should"]
+    reg_terms = next(c["terms"]["registers"] for c in should if "terms" in c and "registers" in c["terms"])
+    assert "0x182" in reg_terms and "0x0182" in reg_terms
+    assert any(c.get("term", {}).get("doc_type", {}).get("value") == "datasheet_pdf" for c in should)
+    assert any(c.get("term", {}).get("has_table", {}).get("value") is True for c in should)
+
+    datasheet_table_doc = {
+        "doc_type": "datasheet_pdf",
+        "chip_models": ["LMK04828"],
+        "registers": ["0x0182", "RB_PLL1_LD"],
+        "has_table": True,
+        "child_text": "Table 81. Register 0x182 BIT NAME DESCRIPTION",
+    }
+    sop_doc = {
+        "doc_type": "markdown",
+        "chip_models": ["LMK04828"],
+        "registers": ["0x182"],
+        "has_table": False,
+        "child_text": "排查 LMK04828 时请核查 0x182 与 0x184",
+    }
+    ds_boost = _compute_multisource_boost("LMK04828 0x182 位域定义", datasheet_table_doc)
+    sop_boost = _compute_multisource_boost("LMK04828 0x182 位域定义", sop_doc)
+    assert ds_boost > sop_boost * 1.8

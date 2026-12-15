@@ -1086,11 +1086,21 @@ class UnifiedChatOrchestrator:
             used_model = active_model
 
             rag_span = start_detached_span("harness.chat.rag", {"session_id": sid, "use_cache": use_cache})
+            rag_reranker = getattr(self.rag, "reranker", None)
+            want_rerank = bool(
+                rag_reranker is not None
+                and getattr(rag_reranker, "_model", None) is not None
+            )
+            rag_backend_label = (
+                "ES 8.x"
+                if getattr(self.rag, "rag_backend", "") == "elasticsearch"
+                else "Qdrant"
+            )
             try:
                 for item in self.rag.query_stream(
                     cleaned_q,
                     top_k=5,
-                    use_reranker=False,
+                    use_reranker=want_rerank,
                     use_cache=use_cache,
                     provider=active_provider,
                     model=active_model,
@@ -1112,7 +1122,7 @@ class UnifiedChatOrchestrator:
                         step_rag["summary"] = (
                             f"命中 5 维隔离缓存（sim={cache_sim}，耗时 {retrieve_ms}ms，kb_v={cur_kb_v}）"
                             if cache_hit
-                            else f"Qdrant 混合检索完成，命中 {len(cites_captured)} 条 ACL 授权切片（{retrieve_ms}ms）"
+                            else f"{rag_backend_label} 混合检索完成，命中 {len(cites_captured)} 条 ACL 授权切片（{retrieve_ms}ms）"
                         )
                         yield {"event": "step", **step_rag}
                         yield {

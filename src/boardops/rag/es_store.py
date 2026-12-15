@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -28,6 +29,71 @@ from boardops.rag.store_port import (
 )
 
 logger = logging.getLogger(__name__)
+
+_HEX_REG_QUERY_RE = re.compile(r"\b0x([0-9a-fA-F]{1,6})\b")
+_H_SUFFIX_REG_QUERY_RE = re.compile(r"\b([0-9a-fA-F]{2,4})h\b", re.IGNORECASE)
+_SHORT_REG_QUERY_RE = re.compile(r"\bR(\d{1,3})\b", re.IGNORECASE)
+_UPPER_REG_NAME_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,8}_[A-Z0-9_]{2,28}\b")
+_REG_SPEC_INTENT_KEYWORDS = (
+    "位域",
+    "寄存器",
+    "定义",
+    "手册",
+    "默认",
+    "复位值",
+    "register",
+    "bit",
+    "field",
+    "table",
+    "datasheet",
+    "reset",
+)
+
+
+def _extract_exact_register_terms(query_text: str, *, limit: int = 32) -> list[str]:
+    """抽取查询中的精确寄存器关键词变体（适配 ES keyword 字段 `registers` 精确 terms 匹配）。"""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def _add(tok: str) -> None:
+        if tok and tok not in seen and len(out) < limit:
+            seen.add(tok)
+            out.append(tok)
+
+    for raw_hex in _HEX_REG_QUERY_RE.findall(query_text):
+        val = int(raw_hex, 16)
+        for cand in (
+            f"0x{raw_hex}",
+            f"0x{raw_hex.lower()}",
+            f"0x{raw_hex.upper()}",
+            f"0x{val:x}",
+            f"0x{val:X}",
+            f"0x{val:03x}",
+            f"0x{val:03X}",
+            f"0x{val:04x}",
+            f"0x{val:04X}",
+        ):
+            _add(cand)
+
+    for raw_h in _H_SUFFIX_REG_QUERY_RE.findall(query_text):
+        val = int(raw_h, 16)
+        for cand in (f"0x{val:x}", f"0x{val:X}", f"0x{val:02x}", f"0x{val:02X}", f"{raw_h.lower()}h", f"{raw_h.upper()}h"):
+            _add(cand)
+
+    for num in _SHORT_REG_QUERY_RE.findall(query_text):
+        _add(f"R{num}")
+        _add(f"r{num}")
+
+    for sym in _UPPER_REG_NAME_RE.findall(query_text):
+        _add(sym)
+        _add(sym.lower())
+
+    return out
+
+
+def _is_register_spec_query(query_text: str) -> bool:
+    low = query_text.lower()
+    return any(kw in low for kw in _REG_SPEC_INTENT_KEYWORDS)
 
 
 class ElasticsearchRetrievalStore:
@@ -377,11 +443,14 @@ class ElasticsearchRetrievalStore:
             {
                 "multi_match": {
                     "query": safe_bm25_query,
-                    "fields": ["child_text^2.0", "section_title^1.6", "registers^4.0"],
+                    "fields": ["child_text^2.0", "section_title^1.6"],
                     "type": "best_fields",
                 }
             }
         ]
+        exact_reg_terms = _extract_exact_register_terms(query_text)
+        if exact_reg_terms:
+            bm25_should.append({"terms": {"registers": exact_reg_terms, "boost": 5.5}})
         if hw_tok_str:
             bm25_should.append(
                 {
@@ -393,6 +462,9 @@ class ElasticsearchRetrievalStore:
                     }
                 }
             )
+        if has_exact_reg and _is_register_spec_query(query_text):
+            bm25_should.append({"term": {"doc_type": {"value": "datasheet_pdf", "boost": 1.6}}})
+            bm25_should.append({"term": {"has_table": {"value": True, "boost": 1.3}}})
         bm25_body: dict[str, Any] = {
             "size": bm25_size,
             "_source": {"excludes": ["dense_vector", "hardware_tokens"]},

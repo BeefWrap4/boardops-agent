@@ -169,6 +169,23 @@ def _compute_multisource_boost(question: str, doc: dict[str, Any]) -> float:
     if not matched_non_pdf_intent and q_chips and doc_type == "datasheet_pdf":
         mult *= 1.28
 
+    # 3. 精确十六进制寄存器规格/位域查询提权：优先原厂 datasheet 中命中同地址且含位域表的切片
+    if not matched_non_pdf_intent and doc_type == "datasheet_pdf":
+        q_hex_vals = {int(h, 16) for h in re.findall(r"\b0x([0-9a-fA-F]{1,6})\b", low_q)}
+        if q_hex_vals:
+            doc_regs_raw = [str(r) for r in (doc.get("registers") or [])]
+            doc_hex_vals = {
+                int(h, 16)
+                for reg_s in doc_regs_raw
+                for h in re.findall(r"\b0x([0-9a-fA-F]{1,6})\b", reg_s.lower())
+            }
+            if doc_hex_vals & q_hex_vals:
+                mult *= 1.38
+                if doc.get("has_table") or any(
+                    kw in low_q for kw in ("位域", "bit", "field", "定义", "table", "寄存器", "register")
+                ) and "table" in str(doc.get("child_text") or "").lower():
+                    mult *= 1.25
+
     return mult
 
 class RerankerProtocol(Protocol):
