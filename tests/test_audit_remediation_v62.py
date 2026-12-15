@@ -938,3 +938,49 @@ def test_v62_exact_register_prompt_focusing_prevents_distractor_refusal() -> Non
     # 4) 不存在的寄存器负样本：不匹配任何手册表，回退全量上下文由严格拒答护栏处理
     neg = _select_prompt_hits("LMK04828 0x9999 位域定义", all_hits)
     assert len(neg) == 3
+
+
+def test_v62_ollama_qwen35_vision_disables_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ollama v0.40 OpenAI 兼容接口调用 qwen3.5 视觉模型需透传 reasoning_effort=none 防空正文。"""
+    import types
+
+    from boardops.config import Settings
+    from boardops.rag.multimodal import MultimodalHardwareAnalyzer
+
+    captured_kwargs: dict[str, Any] = {}
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            captured_kwargs.update(kwargs)
+            msg = types.SimpleNamespace(content="<think>internal</think>SPI 时序：t_SCLK=50ns")
+            return types.SimpleNamespace(
+                choices=[types.SimpleNamespace(message=msg)],
+                usage=types.SimpleNamespace(total_tokens=128),
+            )
+
+    class _FakeOpenAI:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.chat = types.SimpleNamespace(completions=_FakeCompletions())
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("boardops.rag.multimodal.OpenAI", _FakeOpenAI)
+    mm = MultimodalHardwareAnalyzer(
+        Settings(
+            local_llm_base_url="http://127.0.0.1:11434/v1",
+            local_llm_model="boardops-qwen3-8b:v2-dpo",
+            local_vision_model="qwen3.5:9b",
+        )
+    )
+    res = mm.analyze_image_bytes(
+        b"\x89PNG\r\n\x1a\n" + (b"\x00" * 16),
+        mime_type="image/png",
+        question="检查时序",
+        provider="local",
+    )
+    assert res.model == "qwen3.5:9b"
+    assert res.analysis_markdown == "SPI 时序：t_SCLK=50ns"
+    assert captured_kwargs["extra_body"] == {"think": False, "reasoning_effort": "none"}

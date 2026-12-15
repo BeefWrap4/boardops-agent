@@ -516,7 +516,7 @@ class LLMGateway:
                 if "qwen3" in active_model.lower():
                     msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
                 if self._is_ollama_backend():
-                    req_kwargs["extra_body"] = {"think": False}
+                    req_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
             resp = self._get_openai_compat_client(active_provider).chat.completions.create(
                 **req_kwargs
             )
@@ -743,7 +743,7 @@ class LLMGateway:
                         and disable_thinking
                         and self._is_ollama_backend()
                     ):
-                        stream_kwargs["extra_body"] = {"think": False}
+                        stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
                     stream = self._get_openai_compat_client(
                         active_provider
                     ).chat.completions.create(**stream_kwargs)
@@ -876,7 +876,7 @@ class LLMGateway:
                         and disable_thinking
                         and self._is_ollama_backend()
                     ):
-                        stream_kwargs["extra_body"] = {"think": False}
+                        stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
                     stream = self._get_openai_compat_client(
                         active_provider
                     ).chat.completions.create(**stream_kwargs)
@@ -1156,7 +1156,7 @@ class LLMGateway:
             stream_kwargs["tools"] = eff_tools
             stream_kwargs["tool_choice"] = "auto"
         if provider == "local" and disable_thinking and self._is_ollama_backend():
-            stream_kwargs["extra_body"] = {"think": False}
+            stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
 
         stream = self._get_openai_compat_client(provider).chat.completions.create(**stream_kwargs)
         think_filter = _ThinkTagStreamFilter()

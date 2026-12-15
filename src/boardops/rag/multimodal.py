@@ -283,7 +283,7 @@ class MultimodalHardwareAnalyzer:
         }
         base_low = (self.settings.local_llm_base_url or "").lower()
         if "11434" in base_low or "ollama" in base_low:
-            req_kwargs["extra_body"] = {"think": False}
+            req_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
         try:
             resp = client.chat.completions.create(**req_kwargs)  # type: ignore[arg-type]
         finally:
