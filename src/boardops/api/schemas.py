@@ -267,3 +267,20 @@ class SetupInitializeRequest(BaseModel):
     display_name: str = Field(default="Platform Administrator", max_length=128)
     password: str = Field(min_length=12, max_length=128)
     initial_provider: ModelProviderCreateRequest | None = None
+
+
+class PasswordChangeRequest(BaseModel):
+    """用户自助修改密码请求体。"""
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class KbCollectionCreateRequest(BaseModel):
+    """自定义知识库集合创建请求体（自动映射为 Dify knowledge_id）。"""
+
+    name: str = Field(min_length=1, max_length=128)
+    slug: str | None = Field(default=None, max_length=64)
+    description: str = Field(default="", max_length=500)
+    default_security_level: int = Field(default=0, ge=0, le=2)
+    allowed_depts: list[str] = Field(default_factory=lambda: ["public"], max_length=16)

@@ -12,6 +12,7 @@ interface SidebarProps {
   onForkSession: (session: ChatSession) => void;
   onDeleteSession: (session: ChatSession) => void;
   onOpenLogin: () => void;
+  onOpenAccountSettings: () => void;
   onSwitchDemo: (username: string) => void;
   onLogout: () => void;
 }
@@ -27,12 +28,14 @@ export function Sidebar({
   onForkSession,
   onDeleteSession,
   onOpenLogin,
+  onOpenAccountSettings,
   onSwitchDemo,
   onLogout,
 }: SidebarProps) {
   const searchId = useId();
   const demoSelectId = useId();
   const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -47,8 +50,44 @@ export function Sidebar({
 
   const principal = auth?.principal;
 
+  if (collapsed) {
+    return (
+      <aside className="w-14 shrink-0 bg-sidebar border-r border-line flex flex-col items-center py-3 gap-3 min-h-0">
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          title="展开侧栏"
+          aria-label="展开侧栏"
+          className="w-8 h-8 rounded-lg border border-line bg-white hover:bg-slate-50 text-xs font-mono text-ink"
+        >
+          →
+        </button>
+        <button
+          type="button"
+          onClick={onNewSession}
+          title="新建对话"
+          aria-label="新建对话"
+          className="w-8 h-8 rounded-lg bg-ink text-white text-sm font-semibold"
+        >
+          +
+        </button>
+        {principal && principal.role !== 'guest' && (
+          <button
+            type="button"
+            onClick={onOpenAccountSettings}
+            title="账号与 API Key"
+            aria-label="账号与 API Key"
+            className="mt-auto w-8 h-8 rounded-lg border border-line bg-white text-[11px] font-mono text-ink"
+          >
+            {principal.username.slice(0, 2).toUpperCase()}
+          </button>
+        )}
+      </aside>
+    );
+  }
+
   return (
-    <aside className="w-[264px] shrink-0 bg-sidebar border-r border-line flex flex-col min-h-0">
+    <aside className="w-[260px] shrink-0 bg-sidebar border-r border-line flex flex-col min-h-0">
       <div className="p-3.5 border-b border-line/70 space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -59,12 +98,18 @@ export function Sidebar({
               BO
             </span>
             <span className="font-semibold text-sm tracking-tight text-ink truncate">
-              BoardOps Studio
+              BoardOps
             </span>
           </div>
-          <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-blue-50 text-cobalt border border-blue-200 rounded">
-            React·TS
-          </span>
+          <button
+            type="button"
+            onClick={() => setCollapsed(true)}
+            title="折叠侧栏"
+            aria-label="折叠侧栏"
+            className="px-1.5 py-0.5 text-[11px] font-mono text-muted hover:text-ink border border-line bg-white rounded"
+          >
+            ←
+          </button>
         </div>
 
         <button
@@ -72,7 +117,7 @@ export function Sidebar({
           onClick={onNewSession}
           className="w-full py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-line text-ink text-xs font-medium shadow-xs transition"
         >
-          + 新建排障会话
+          + 新建会话
         </button>
 
         <div>
@@ -220,13 +265,26 @@ export function Sidebar({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenLogin}
-              className="w-full py-1.5 px-2.5 rounded-lg border border-line bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-ink"
-            >
-              密码登录 / 切换管理员
-            </button>
+            <div className="grid grid-cols-2 gap-1.5">
+              {principal.role !== 'guest' && (
+                <button
+                  type="button"
+                  onClick={onOpenAccountSettings}
+                  className="py-1.5 px-2 rounded-lg border border-line bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-ink"
+                >
+                  账号与密钥
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className={`py-1.5 px-2 rounded-lg border border-line bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-ink ${
+                  principal.role === 'guest' ? 'col-span-2' : ''
+                }`}
+              >
+                切换账号
+              </button>
+            </div>
           </>
         ) : (
           <button

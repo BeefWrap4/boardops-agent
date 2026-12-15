@@ -298,14 +298,14 @@ def test_v31_ui_and_readonly_admin_endpoints() -> None:
     assert (
         r_chat.status_code == 200
         and "BoardOps-Agent" in r_chat.text
-        and "对话工作台" in r_chat.text
+        and "/static/studio/assets/" in r_chat.text
     )
 
     r_admin = client.get("/admin")
     assert (
         r_admin.status_code == 200
-        and "READ-ONLY TELEMETRY" in r_admin.text
-        and "chart-rag-120q" in r_admin.text
+        and "BoardOps-Agent" in r_admin.text
+        and "script-src 'self'" in r_admin.headers.get("content-security-policy", "")
     )
 
     # 默认 AUTH_MODE=required 下匿名访问 /models、/plugins 与 /ops/overview 必须返回 401

@@ -14,7 +14,7 @@ def test_stitch_console_ui_and_eval_reports_served() -> None:
     home = client.get("/")
     assert home.status_code == 200
     assert "BoardOps-Agent" in home.text
-    assert "Harness" in home.text
+    assert "/static/studio/assets/" in home.text
 
     admin = client.get("/admin")
     assert admin.status_code == 200

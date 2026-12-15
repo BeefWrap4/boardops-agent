@@ -597,13 +597,25 @@ class HardwareBM25Index:
         raw_scores = bm25_snap.get_scores(q_tokens)
         if len(raw_scores) != len(docs_snap):
             return []
+        effective_scores = [float(s) for s in raw_scores]
+        if len(docs_snap) < 4 or max(effective_scores, default=0.0) <= 0.0:
+            # 极小语料库（N<=3，如用户首次自建知识库仅上传 1-2 篇文档）下 BM25Okapi 的
+            # log((N-df+0.5)/(df+0.5)) 会退化为 <=0；此时无缝回退至词项重叠比例打分，保证 Day-0 可检索。
+            q_set = set(q_tokens)
+            for idx, doc in enumerate(docs_snap):
+                if effective_scores[idx] > 0.0:
+                    continue
+                doc_toks = set(hardware_tokenize(str(doc.get("child_text") or "")))
+                overlap = len(q_set & doc_toks)
+                if overlap > 0:
+                    effective_scores[idx] = round(overlap / max(1, len(q_set)), 4)
         allowed_types = set(doc_types) if doc_types else None
         allowed_subsys = set(subsystems) if subsystems else None
         allowed_chips = {c.upper() for c in chip_models} if chip_models else None
 
         filtered_indices: list[int] = []
         for idx, doc in enumerate(docs_snap):
-            if float(raw_scores[idx]) <= 0.0:
+            if effective_scores[idx] <= 0.0:
                 continue
             if allowed_types and doc.get("doc_type", "datasheet_pdf") not in allowed_types:
                 continue
@@ -632,8 +644,8 @@ class HardwareBM25Index:
                     continue
             filtered_indices.append(idx)
 
-        filtered_indices.sort(key=lambda i: float(raw_scores[i]), reverse=True)
-        return [(docs_snap[i]["chunk_id"], float(raw_scores[i])) for i in filtered_indices[:top_n]]
+        filtered_indices.sort(key=lambda i: effective_scores[i], reverse=True)
+        return [(docs_snap[i]["chunk_id"], effective_scores[i]) for i in filtered_indices[:top_n]]
 
 
 class LocalBgeReranker:

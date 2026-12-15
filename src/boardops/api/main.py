@@ -271,17 +271,16 @@ async def _attach_instance_header(request: Request, call_next):
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
         )
-    if request.url.path.startswith("/static/") and not request.url.path.startswith(
-        "/static/vendor/"
-    ):
+    if request.url.path.startswith("/static/studio/assets/"):
+        # Vite 内容哈希打包产物可长期强缓存（每次构建自动换哈希）
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    elif request.url.path.startswith("/static/"):
         # 未带内容哈希的前端静态资源强制走 ETag/304 协商，防滚动部署后浏览器启发式磁盘缓存命中旧样式/脚本
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-UI_INDEX_PATH = PROJECT_ROOT / "ui" / "index.html"
-UI_ADMIN_PATH = PROJECT_ROOT / "ui" / "admin.html"
 UI_STUDIO_PATH = PROJECT_ROOT / "ui" / "static" / "studio" / "index.html"
 UI_STATIC_DIR = PROJECT_ROOT / "ui" / "static"
 UI_STATIC_DIR.mkdir(parents=True, exist_ok=True)

@@ -642,21 +642,22 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[P2/P3] 前端 CSS/契约、领域卡片投影、C 补丁锚点、ReDoS 阻断、多模态 MiniMax 路由与 6 路由鉴权。"""
-    # 1) Tailwind CSS & Frontend contracts
-    tw_cfg = (PROJECT_ROOT / "ui" / "src" / "tailwind.config.js").read_text(encoding="utf-8")
-    assert "./ui/static/app/*.js" in tw_cfg
-    app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
-    assert ".h-72{" in app_css or ".h-72 {" in app_css
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    assert 'id="rail-admin-link"' in idx_html
-    assert 'id="session-trajectory-back-btn"' in idx_html
-    assert 'style="' not in idx_html
-    sess_js = (PROJECT_ROOT / "ui" / "static" / "app" / "sessions_and_telemetry.js").read_text(
+    # 1) Tailwind CSS & Unified React+TS SPA contracts
+    tw_cfg = (PROJECT_ROOT / "web" / "tailwind.config.cjs").read_text(encoding="utf-8")
+    assert "./src/**/*.{ts,tsx}" in tw_cfg
+    spa_html = (PROJECT_ROOT / "ui" / "static" / "studio" / "index.html").read_text(
         encoding="utf-8"
     )
-    assert "p.outcome === 'approved'" in sess_js
-    assert "'session/forked'" in sess_js
-    assert "scroll-bottom-btn" in sess_js
+    assert 'style="' not in spa_html
+    assert not (PROJECT_ROOT / "ui" / "index.html").exists()
+    traj_tsx = (PROJECT_ROOT / "web" / "src" / "components" / "TrajectoryView.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert "'session/forked'" in traj_tsx
+    assert "'approval/resolved'" in traj_tsx
+    app_tsx = (PROJECT_ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
+    assert "path: '/admin'" in app_tsx
+    assert "IamAdminPanel" in app_tsx
 
     # 2) Domain card projectors
     oam_card = _project_oam_upgrade_card(

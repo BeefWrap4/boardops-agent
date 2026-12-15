@@ -10,10 +10,11 @@ import tempfile
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request, Response
+import anyio
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 from boardops.api import main as _api
@@ -30,6 +31,8 @@ from boardops.harness.context import build_context_telemetry
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.llm.client import ProviderName
 from boardops.ops.quota import QuotaExceededError
+from boardops.tools.log_inspector import inspect_log_bundle
+from boardops.tools.log_upload import safe_extract_log_upload
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat-workspace"])
@@ -269,6 +272,268 @@ def list_chat_session_events_endpoint(
         else []
     )
     return {"session_id": session_id, "count": len(events), "events": events}
+
+
+@router.get("/chat/sessions/{session_id}/export")
+def export_chat_session_report(session_id: str, request: Request) -> Response:
+    """将当前会话导出为标准 Markdown 排障复盘报告（含工具轨迹、引用与 HITL 审批审计摘要）。"""
+    principal = _api._resolve_principal(request)
+    _api._require_scope(principal, "chat")
+    store = _api.get_trace_store()
+    sess = store.get_chat_session(
+        session_id,
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+    )
+    if sess is None:
+        raise HTTPException(
+            status_code=404, detail=f"Session '{session_id}' not found or forbidden."
+        )
+    messages = store.list_chat_messages(
+        session_id,
+        limit=200,
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+    )
+    events = (
+        store.list_session_events(
+            session_id,
+            limit=200,
+            tenant_id=principal.tenant_id,
+            owner_user_id=principal.user_id,
+            role=principal.role,
+        )
+        if hasattr(store, "list_session_events")
+        else []
+    )
+    title = str(sess.get("title") or "排障复盘报告").strip()
+    lines = [
+        f"# {title}",
+        "",
+        "## 会话元数据",
+        f"- **Session ID**: `{session_id}`",
+        f"- **租户 / 工程师**: `{principal.tenant_id}` / `{principal.username}` (`{principal.role}`)",
+        f"- **模型**: `{sess.get('model_provider') or 'local'}:{sess.get('model_name') or ''}`",
+        f"- **启用插件**: `{', '.join(sess.get('enabled_plugins') or []) or '无'}`",
+        f"- **更新时间**: `{sess.get('updated_at') or ''}`",
+        "",
+        "## 对话与排障记录",
+        "",
+    ]
+    for msg in messages:
+        role_label = {"user": "工程师提问", "assistant": "BoardOps 分析结论"}.get(
+            str(msg.get("role") or ""), str(msg.get("role") or "system")
+        )
+        lines.append(f"### {role_label} ({msg.get('created_at') or ''})")
+        lines.append("")
+        lines.append(str(msg.get("content") or "").strip())
+        meta = msg.get("meta") if isinstance(msg.get("meta"), dict) else {}
+        steps = meta.get("steps") if isinstance(meta.get("steps"), list) else []
+        if steps:
+            lines.append("")
+            lines.append("**工具执行记录：**")
+            for st in steps:
+                if isinstance(st, dict):
+                    tname = st.get("tool_name") or st.get("plugin") or "tool"
+                    status = st.get("status") or "ok"
+                    summary = str(st.get("summary") or st.get("output_preview") or "")[:180]
+                    lines.append(f"- `{tname}` [{status}] {summary}")
+        lines.append("")
+
+    approval_events = [
+        ev for ev in events if "approval" in str(ev.get("event_type") or "").lower()
+    ]
+    if approval_events:
+        lines.append("## 高危操作 HITL 审批审计摘要")
+        lines.append("")
+        for ev in approval_events:
+            lines.append(
+                f"- `{ev.get('created_at') or ''}` `{ev.get('event_type')}`: `{ev.get('payload')}`"
+            )
+        lines.append("")
+
+    md_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", session_id)[:48] or "session"
+    return Response(
+        content=md_bytes,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="boardops_report_{safe_base}.md"',
+        },
+    )
+
+
+# ==================== v7.0 Phase 2 BYOD 离线日志包自助上传与确定性巡检 ====================
+
+
+def _resolve_user_log_bundle_root(principal: Principal, bundle_id: str) -> Path:
+    cfg = _api.get_settings()
+    base = (
+        Path(tempfile.gettempdir()) / "boardops_workspaces"
+        if cfg.demo_mode
+        else cfg.workspace_sandbox_dir
+    )
+    return resolve_jailed_workspace_root(
+        base,
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        session_id=f"logbundle_{bundle_id}",
+        create=True,
+    )
+
+
+@router.get("/workspace/logs")
+def list_uploaded_log_bundles(request: Request) -> dict[str, Any]:
+    """列出当前用户已上传的 BYOD 离线日志包（严格按租户+用户归属隔离）。"""
+    principal = _api._resolve_principal(request)
+    if principal.role == "guest":
+        raise HTTPException(status_code=403, detail="访客角色无权管理离线日志巡检包。")
+    _api._require_scope(principal, "tools:read")
+    bundles = _api.get_trace_store().list_user_log_bundles(
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+    )
+    return {"bundles": bundles}
+
+
+@router.post("/workspace/logs/upload")
+async def upload_and_inspect_log_bundle(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    name: Annotated[str, Form()] = "",
+) -> dict[str, Any]:
+    """自助上传单日志文件或 .zip/.tar.gz 日志压缩包并立即执行确定性降噪巡检与注入检测。"""
+    principal = await anyio.to_thread.run_sync(_api._resolve_principal, request)
+    if principal.role == "guest":
+        raise HTTPException(status_code=403, detail="访客角色无权上传离线日志包。")
+    _api._require_scope(principal, "tools:read")
+    await anyio.to_thread.run_sync(_api._enforce_demo_rate_limit, request)
+
+    raw_bytes = await _api._read_upload_bounded(file)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="上传日志文件为空。")
+    orig_name = Path(file.filename or "uploaded.log").name
+    bundle_id = f"log_{uuid.uuid4().hex[:10]}"
+    display_name = name.strip() or Path(orig_name).stem or bundle_id
+
+    def _extract_and_inspect() -> dict[str, Any]:
+        dest_dir = _resolve_user_log_bundle_root(principal, bundle_id)
+        try:
+            extracted_files, total_bytes = safe_extract_log_upload(orig_name, raw_bytes, dest_dir)
+            report = inspect_log_bundle(bundle_id=bundle_id, bundle_dir=dest_dir)
+            if not report.get("ok"):
+                raise ValueError(str(report.get("error") or "日志巡检解析失败。"))
+            summary = {
+                "stats": report.get("stats") or {},
+                "files_inspected": report.get("files_inspected") or extracted_files,
+                "affected_modules": report.get("affected_modules") or [],
+                "tainted_external_log": bool(report.get("tainted_external_log")),
+            }
+            bundle = _api.get_trace_store().upsert_user_log_bundle(
+                bundle_id=bundle_id,
+                tenant_id=principal.tenant_id,
+                owner_user_id=principal.user_id,
+                name=display_name,
+                source_filename=orig_name,
+                file_count=len(extracted_files),
+                total_bytes=total_bytes,
+                storage_dir=str(dest_dir),
+                last_health_status=str(report.get("health_status") or "HEALTHY"),
+                last_summary=summary,
+            )
+            return {"bundle": bundle, "report": report}
+        except Exception:
+            shutil.rmtree(dest_dir, ignore_errors=True)
+            raise
+
+    try:
+        return await anyio.to_thread.run_sync(_extract_and_inspect)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workspace/logs/{bundle_id}/inspect")
+def reinspect_uploaded_log_bundle(bundle_id: str, request: Request) -> dict[str, Any]:
+    """重新对用户已上传的隔离日志包执行确定性四类日志巡检。"""
+    principal = _api._resolve_principal(request)
+    if principal.role == "guest":
+        raise HTTPException(status_code=403, detail="访客角色无权巡检离线日志包。")
+    _api._require_scope(principal, "tools:read")
+    _api._enforce_demo_rate_limit(request)
+
+    store = _api.get_trace_store()
+    rec = store.get_user_log_bundle(
+        bundle_id,
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+        include_storage_path=True,
+    )
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Log bundle '{bundle_id}' not found.")
+    storage_dir = Path(str(rec.get("storage_dir") or ""))
+    if not storage_dir.is_dir():
+        raise HTTPException(status_code=404, detail="日志包存储目录已不存在，请重新上传。")
+    report = inspect_log_bundle(bundle_id=bundle_id, bundle_dir=storage_dir)
+    if not report.get("ok"):
+        raise HTTPException(status_code=400, detail=str(report.get("error") or "日志巡检失败。"))
+    updated = store.upsert_user_log_bundle(
+        bundle_id=bundle_id,
+        tenant_id=principal.tenant_id,
+        owner_user_id=str(rec["owner_user_id"]),
+        name=str(rec["name"]),
+        source_filename=str(rec["source_filename"]),
+        file_count=int(rec["file_count"]),
+        total_bytes=int(rec["total_bytes"]),
+        storage_dir=str(storage_dir),
+        last_health_status=str(report.get("health_status") or "HEALTHY"),
+        last_summary={
+            "stats": report.get("stats") or {},
+            "files_inspected": report.get("files_inspected") or [],
+            "affected_modules": report.get("affected_modules") or [],
+            "tainted_external_log": bool(report.get("tainted_external_log")),
+        },
+    )
+    return {"bundle": updated, "report": report}
+
+
+@router.delete("/workspace/logs/{bundle_id}")
+def delete_uploaded_log_bundle(bundle_id: str, request: Request) -> dict[str, Any]:
+    """删除用户上传的 BYOD 离线日志包并清理磁盘目录。"""
+    principal = _api._resolve_principal(request)
+    if principal.role == "guest":
+        raise HTTPException(status_code=403, detail="访客角色无权删除日志包。")
+    _api._require_scope(principal, "tools:read")
+    _api._enforce_demo_rate_limit(request)
+
+    store = _api.get_trace_store()
+    rec = store.get_user_log_bundle(
+        bundle_id,
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+        include_storage_path=True,
+    )
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Log bundle '{bundle_id}' not found.")
+    deleted = store.delete_user_log_bundle(
+        bundle_id,
+        tenant_id=principal.tenant_id,
+        owner_user_id=principal.user_id,
+        role=principal.role,
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Log bundle '{bundle_id}' not found.")
+    sdir = str(rec.get("storage_dir") or "").strip()
+    if sdir:
+        p = Path(sdir)
+        if p.exists() and p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+    return {"deleted": True, "bundle_id": bundle_id}
 
 
 @router.patch("/chat/sessions/{session_id}")

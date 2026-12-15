@@ -800,13 +800,17 @@ def test_r5_p2_1_p2_16_p3_1_to_p3_3_api_auth_static_cache_and_tenant_isolation(
 ) -> None:
     """[R5-P2-1/P2-16/P3-1..3] 静态资产 no-cache、双凭据登出同时吊销 Cookie、API Key 权限收紧与无跨租户预言机。"""
     with _fresh_api_client(monkeypatch, tmp_path) as client:
-        # R5-P2-16: /static/app.css 返回 Cache-Control: no-cache，vendor 静态资源不受影响
-        r_css = client.get("/static/app.css")
-        assert r_css.status_code == 200
-        assert "no-cache" in r_css.headers.get("cache-control", "").lower()
-        r_vendor = client.get("/static/vendor/chart.umd.min.js")
-        assert r_vendor.status_code == 200
-        assert "no-cache" not in r_vendor.headers.get("cache-control", "").lower()
+        # R5-P2-16: 未带内容哈希的 /static/studio/index.html 返回 Cache-Control: no-cache，
+        # 带内容哈希的 Vite 构建产物 /static/studio/assets/*.css 使用 immutable 强缓存
+        r_idx = client.get("/static/studio/index.html")
+        assert r_idx.status_code == 200
+        assert "no-cache" in r_idx.headers.get("cache-control", "").lower()
+        css_assets = list((PROJECT_ROOT / "ui" / "static" / "studio" / "assets").glob("*.css"))
+        assert css_assets, "Missing built SPA CSS asset"
+        r_hashed = client.get(f"/static/studio/assets/{css_assets[0].name}")
+        assert r_hashed.status_code == 200
+        assert "immutable" in r_hashed.headers.get("cache-control", "").lower()
+        assert "no-cache" not in r_hashed.headers.get("cache-control", "").lower()
 
         auth = AuthService(api_main.get_trace_store(), get_settings())
         _, tok_admin = auth.login("admin", "BoardOps#Admin2026")  # type: ignore[misc]
@@ -876,14 +880,10 @@ def test_r5_p2_1_p2_16_p3_1_to_p3_3_api_auth_static_cache_and_tenant_isolation(
 
 
 def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() -> None:
-    """[R5-P2-12..15/P3-8..9] Antigravity UI、Admin 无障碍与断网门禁、Compose 健康依赖、Nginx 与 CI JS 静态契约。"""
-    from tests._ui_helpers import read_frontend_index_js
+    """[R5-P2-12..15/P3-8..9] 统一 React+TS SPA 无障碍与门禁、Compose 健康依赖、Nginx 与 CI 前端静态契约。"""
+    from tests._ui_helpers import read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
-    adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
-    app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
     dist_compose = yaml.safe_load(
         (PROJECT_ROOT / "docker-compose.distributed.yml").read_text(encoding="utf-8")
     )
@@ -893,33 +893,11 @@ def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() ->
     nginx_conf = (PROJECT_ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
     ci_yml = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    # Antigravity UI & A11y 契约
-    assert 'id="cmd-palette-dialog"' in idx_html
-    assert 'id="session-context-bar"' in idx_html
-    assert 'id="inspector-resize-handle"' in idx_html
-    assert 'id="inspector-rail"' in idx_html
-    assert (
-        ("lg:relative" in idx_html or "xl:relative" in idx_html)
-        and "xl:static" not in idx_html
-        and "lg:static" not in idx_html
-    )
-    assert (
-        ".lg\\:relative" in app_css or ".xl\\:relative" in app_css
-    ) and ".drawer-resize-handle" in app_css
-    assert "session-select-btn" in idx_js
-    assert '<div role="button" tabindex="0" class="session-row' not in idx_js
-    assert "syncSidebarAria" in idx_js
-
-    # Admin 无障碍、断网降级、防重入与 14 容器对齐
-    assert (
-        'role="tablist"' in adm_html
-        and 'role="tab"' in adm_html
-        and 'aria-selected="true"' in adm_html
-    )
-    assert "14 容器" in adm_html and "13 容器" not in adm_html
-    assert "ADMIN_STATE.loading" in adm_js
-    assert "apiFetch('/auth/me').catch(() => null)" in adm_js
-    assert 'title="${esc(detailJson)}"' in adm_js
+    # 统一 SPA 无障碍导航与键盘支持
+    assert 'role="tablist"' in spa_src and 'role="tab"' in spa_src and "aria-selected=" in spa_src
+    assert 'aria-label="证据与来源引用抽屉"' in spa_src
+    assert "ArrowRight" in spa_src and "ArrowLeft" in spa_src
+    assert '<div role="button" tabindex="0" class="session-row' not in spa_src
 
     # Compose 健康依赖与单机加固
     for svc in ("mcp-hw-tools", "boardops-api-1", "boardops-api-2", "ingest-worker"):
@@ -940,8 +918,9 @@ def test_r5_p2_12_to_p2_15_p3_8_p3_9_ui_a11y_compose_nginx_and_ci_contracts() ->
         == "service_healthy"
     )
 
-    # Nginx 防伪造代理头 & CI 前端 JS 门禁
+    # Nginx 防伪造代理头 & CI 统一 React+TS 前端门禁
     assert "proxy_set_header X-Forwarded-Host $http_host;" in nginx_conf
     assert "proxy_set_header X-Forwarded-Proto $scheme;" in nginx_conf
-    assert "node --check ui/static/index.js" in ci_yml
-    assert "node --check ui/static/admin.js" in ci_yml
+    assert "npm run typecheck" in ci_yml
+    assert "npm test" in ci_yml
+    assert "npm run build" in ci_yml

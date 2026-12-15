@@ -24,6 +24,8 @@ export interface SendMessageParams {
   provider?: ProviderName;
   model?: string;
   permissionPreset: PermissionPreset;
+  imageBase64?: string;
+  imageMime?: string;
   onSessionBound?: (sessionId: string) => void;
   onCompleted?: (sessionId: string) => void;
 }
@@ -117,6 +119,8 @@ export function useChatStream() {
           provider: params.provider,
           model: params.model,
           permission_preset: params.permissionPreset,
+          image_base64: params.imageBase64 || undefined,
+          image_mime: params.imageMime || undefined,
           use_cache: true,
         },
         onRunId: (rid) => {

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -269,84 +268,45 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
 
 
 def test_v53_frontend_css_and_manifest_contracts() -> None:
-    """校验 v5.3 全量前端契约（零原生输入框 select、CSP 零内联 style、窄轨、审批接管与轨迹账本）。"""
+    """校验统一 React+TS 前端核心契约（严格 CSP 零内联 style、无障碍样式、窄轨折叠、HITL 审批与轨迹账本）。"""
     for pname in ("boardops-diagnostics", "boardops-oam-ops", "boardops-rag"):
         manifest = json.loads(
             (PROJECT_ROOT / "plugins" / pname / "plugin.json").read_text(encoding="utf-8")
         )
         assert manifest["version"] == "5.3.0"
 
-    from tests._ui_helpers import read_frontend_index_js
+    from tests._ui_helpers import read_unified_spa_html, read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_css = (PROJECT_ROOT / "ui" / "src" / "input.css").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
+    spa_html = read_unified_spa_html(PROJECT_ROOT)
+    spa_css = (PROJECT_ROOT / "web" / "src" / "index.css").read_text(encoding="utf-8")
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
 
-    # 严格 CSP：index.html 零内联 style= 属性；已精简重复的「上下文洞察」一级侧栏视图
-    assert 'style="' not in idx_html
-    assert 'id="nav-view-insights"' not in idx_html
-    assert 'id="view-insights"' not in idx_html
-    assert 'id="insp-rtctx-status"' in idx_html
-    assert 'id="drawer-open-trajectory-btn"' in idx_html
-    assert "v6.0" in idx_html
+    # 严格 CSP：构建入口 HTML 零内联 style= 属性，TSX 源码零 dangerouslySetInnerHTML / style={{
+    assert 'style="' not in spa_html
+    assert "dangerouslySetInnerHTML" not in spa_src
+    assert "style={{" not in spa_src
 
-    # 输入区（composer-shell）内零原生 <select>
-    m_shell = re.search(r'<div id="composer-shell"[\s\S]*?</section>', idx_html)
-    assert m_shell is not None
-    assert "<select" not in m_shell.group(0)
-
-    # Phase A + B + C 关键 DOM 契约
-    for dom_id in (
-        "composer-approval-panel",
-        "approval-takeover-reject",
-        "approval-takeover-approve",
-        "session-tab-chat",
-        "session-tab-trajectory",
-        "session-trajectory-panel",
-        "site-context-popover",
-        "preset-menu-popover",
-        "model-menu-popover",
-        "composer-ctx-ring",
-        "context-meter-popover",
-        "composer-telemetry-bar",
-        "telemetry-stats-popover",
-        "telemetry-tokens-popover",
-        "turn-usage-popover",
-        "session-row-menu-popover",
-        "rail-expand-btn",
-        "ws-mode-md",
-        "ws-mode-raw",
-    ):
-        assert f'id="{dom_id}"' in idx_html, f"Missing DOM id: {dom_id}"
-
-    # CSS 容器查询、嵌套列表、代码块换行与 56px 窄轨
+    # 无障碍焦点指示环、Tab 激活态与原生模态 <dialog> 滚动隔离
     for css_tok in (
-        "container-type: inline-size",
-        "@container (max-width: 560px)",
-        ".dsh-approval-panel",
-        ".sidebar-collapsed-rail",
-        "pre.code-wrapped",
-        "list-style-type: circle",
+        ":focus-visible",
+        ".studio-tab[aria-selected='true']",
+        "dialog.studio-dialog",
+        "overscroll-behavior: contain",
     ):
-        assert css_tok in idx_css, f"Missing CSS token: {css_tok}"
+        assert css_tok in spa_css, f"Missing CSS token: {css_tok}"
 
-    # JS 关键函数与真实后端事件账本映射
-    for js_tok in (
-        "function showApprovalTakeover(",
-        "function clearApprovalTakeover(",
-        "function renderToolStepRow(",
-        "function renderArtifactsBlock(",
-        "function openSessionTrajectory(",
-        "function formatHumanEventEntry(",
-        "function selectModelByKey(",
-        "function setPermissionPreset(",
-        "function togglePinSession(",
-        "function openSessionRowMenu(",
-        "function syncPluginConfigFormDirty(",
-        "function renderWorkspacePreviewContent(",
+    # 统一工作台关键组件与真实后端事件账本映射契约
+    for src_tok in (
+        "TrajectoryView",
+        "MarkdownRenderer",
+        "KnowledgeBasePanel",
+        "LogInspectorPanel",
+        "IamAdminPanel",
+        "AccountSettingsDialog",
         "'tool/call'",
         "'tool/result'",
         "'approval/asked'",
         "'runtime_context/snapshot'",
+        "'session/forked'",
     ):
-        assert js_tok in idx_js, f"Missing JS contract: {js_tok}"
+        assert src_tok in spa_src, f"Missing unified SPA contract: {src_tok}"

@@ -163,18 +163,41 @@ def resolve_dify_knowledge_base(knowledge_id: str) -> DifyKnowledgeBaseSpec | No
     return DIFY_KNOWLEDGE_CATALOG.get((knowledge_id or "").strip())
 
 
-def list_dify_knowledge_bases() -> list[dict[str, Any]]:
-    """列出所有可挂载至 Dify 的受控虚拟知识库元数据。"""
-    return [
+def list_dify_knowledge_bases(
+    custom_collections: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """列出所有可挂载至 Dify 的受控知识库元数据（含租户自建自定义集合动态映射）。"""
+    items = [
         {
             "knowledge_id": spec.knowledge_id,
             "display_name": spec.display_name,
             "description": spec.description,
             "doc_types": list(spec.doc_types) if spec.doc_types is not None else ["*"],
             "default_use_reranker": spec.default_use_reranker,
+            "source": "builtin",
         }
         for spec in DIFY_KNOWLEDGE_CATALOG.values()
     ]
+    seen = {it["knowledge_id"] for it in items}
+    for col in custom_collections or []:
+        slug = str(col.get("slug") or "").strip()
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        items.insert(
+            0,
+            {
+                "knowledge_id": slug,
+                "display_name": str(col.get("name") or slug),
+                "description": str(col.get("description") or "租户自定义知识库集合（自动同步 ACL）"),
+                "doc_types": ["*"],
+                "default_use_reranker": True,
+                "source": "custom",
+                "document_count": int(col.get("document_count") or 0),
+                "collection_id": col.get("collection_id"),
+            },
+        )
+    return items
 
 
 def normalize_dify_score(raw_score: float, *, batch_max: float | None = None) -> float:
@@ -283,9 +306,11 @@ def execute_dify_retrieval(
     rag_engine: Any,
     acl_context: ACLContext,
     use_reranker: bool | None = None,
+    custom_spec: DifyKnowledgeBaseSpec | None = None,
+    allowed_source_files: set[str] | None = None,
 ) -> tuple[DifyRetrievalSpecResult, DifyRetrievalResponse]:
-    """执行符合 Dify External Knowledge API 规范的多租户受控混合检索。"""
-    spec = resolve_dify_knowledge_base(req.knowledge_id)
+    """执行符合 Dify External Knowledge API 规范的多租户受控混合检索（支持内置域与租户自建集合）。"""
+    spec = resolve_dify_knowledge_base(req.knowledge_id) or custom_spec
     if spec is None:
         raise KeyError(req.knowledge_id)
 
@@ -323,6 +348,8 @@ def execute_dify_retrieval(
         if norm_score < threshold:
             continue
         source_file = str(getattr(hit, "source_file", "unknown"))
+        if allowed_source_files is not None and source_file not in allowed_source_files:
+            continue
         page = int(getattr(hit, "page", 0))
         section_title = str(getattr(hit, "section_title", "") or "")
         doc_type = str(getattr(hit, "doc_type", "datasheet_pdf"))

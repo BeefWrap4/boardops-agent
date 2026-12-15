@@ -1,9 +1,17 @@
 import type {
+  ApiKeyRecord,
   AuthPayload,
   ChatSession,
   DifyKnowledgeBasesPayload,
   DifyRetrievalResponse,
   DifyWorkflowDslPayload,
+  IamAuditRecord,
+  IamUserRecord,
+  KbCollectionRecord,
+  KbCollectionsPayload,
+  KbDocumentRecord,
+  LogBundleRecord,
+  LogInspectionReport,
   ModelProviderRecord,
   ModelProviderTestResult,
   ModelProviderWritePayload,
@@ -11,7 +19,9 @@ import type {
   ModelsCatalogPayload,
   OpsOverviewPayload,
   OpsTimeseriesPayload,
+  PendingCheckpoint,
   PluginsCatalogPayload,
+  RoleName,
   SessionEventsPayload,
   SessionMessagesPayload,
   SetupInitializePayload,
@@ -35,7 +45,8 @@ export async function apiRequest<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has('Content-Type')) {
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+  if (init.body && !isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   const resp = await fetch(path, {
@@ -93,6 +104,162 @@ export const boardopsApi = {
     apiRequest<{ logged_out: boolean }>('/auth/logout', {
       method: 'POST',
     }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiRequest<AuthPayload & { changed: boolean }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+
+  listMyApiKeys: () => apiRequest<ApiKeyRecord[]>('/auth/api-keys'),
+
+  createMyApiKey: (name: string, scopes: string[]) =>
+    apiRequest<ApiKeyRecord>('/auth/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name, scopes }),
+    }),
+
+  revokeMyApiKey: (keyId: string) =>
+    apiRequest<{ revoked: boolean; key_id: string }>(
+      `/auth/api-keys/${encodeURIComponent(keyId)}`,
+      { method: 'DELETE' },
+    ),
+
+  listIamUsers: () => apiRequest<IamUserRecord[]>('/iam/users'),
+
+  createIamUser: (payload: {
+    username: string;
+    display_name: string;
+    password: string;
+    role: RoleName;
+    dept: string;
+    security_clearance: number;
+  }) =>
+    apiRequest<IamUserRecord>('/iam/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateIamUser: (
+    userId: string,
+    payload: {
+      role?: RoleName;
+      dept?: string;
+      security_clearance?: number;
+      is_active?: boolean;
+    },
+  ) =>
+    apiRequest<IamUserRecord>(`/iam/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  listIamAuditLogs: (limit = 50) =>
+    apiRequest<IamAuditRecord[]>(`/iam/audit-logs?limit=${limit}`),
+
+  updateTenantQuota: (quotaRpm: number, quotaDailyTokens: number) =>
+    apiRequest<Record<string, unknown>>('/iam/tenant/quota', {
+      method: 'PATCH',
+      body: JSON.stringify({ quota_rpm: quotaRpm, quota_daily_tokens: quotaDailyTokens }),
+    }),
+
+  listOpsToolCheckpoints: (limit = 40) =>
+    apiRequest<PendingCheckpoint[]>(`/ops/tool-checkpoints?limit=${limit}`),
+
+  listKbCollections: () => apiRequest<KbCollectionsPayload>('/knowledge/collections'),
+
+  createKbCollection: (payload: {
+    name: string;
+    slug?: string;
+    description?: string;
+    default_security_level?: number;
+    allowed_depts?: string[];
+  }) =>
+    apiRequest<KbCollectionRecord>('/knowledge/collections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteKbCollection: (collectionId: string) =>
+    apiRequest<{ deleted: boolean; collection_id: string; removed_documents: number }>(
+      `/knowledge/collections/${encodeURIComponent(collectionId)}`,
+      { method: 'DELETE' },
+    ),
+
+  listKbDocuments: (collectionId?: string) =>
+    apiRequest<KbDocumentRecord[]>(
+      collectionId
+        ? `/knowledge/documents?collection_id=${encodeURIComponent(collectionId)}`
+        : '/knowledge/documents',
+    ),
+
+  uploadKbDocument: (payload: {
+    file: File;
+    collectionId?: string;
+    securityLevel?: number;
+    allowedDepts?: string;
+  }) => {
+    const form = new FormData();
+    form.append('file', payload.file);
+    if (payload.collectionId) {
+      form.append('collection_id', payload.collectionId);
+    }
+    if (payload.securityLevel !== undefined) {
+      form.append('security_level', String(payload.securityLevel));
+    }
+    if (payload.allowedDepts) {
+      form.append('allowed_depts', payload.allowedDepts);
+    }
+    return apiRequest<{
+      document: KbDocumentRecord;
+      collection: KbCollectionRecord;
+      indexing: Record<string, unknown>;
+    }>('/knowledge/documents/upload', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  reindexKbDocument: (docId: string) =>
+    apiRequest<{ document: KbDocumentRecord; indexing: Record<string, unknown> }>(
+      `/knowledge/documents/${encodeURIComponent(docId)}/reindex`,
+      { method: 'POST' },
+    ),
+
+  deleteKbDocument: (docId: string) =>
+    apiRequest<{ deleted: boolean; doc_id: string; removed_chunks: number }>(
+      `/knowledge/documents/${encodeURIComponent(docId)}`,
+      { method: 'DELETE' },
+    ),
+
+  listLogBundles: () => apiRequest<{ bundles: LogBundleRecord[] }>('/workspace/logs'),
+
+  uploadLogBundle: (file: File, name?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (name && name.trim()) {
+      form.append('name', name.trim());
+    }
+    return apiRequest<{ bundle: LogBundleRecord; report: LogInspectionReport }>(
+      '/workspace/logs/upload',
+      {
+        method: 'POST',
+        body: form,
+      },
+    );
+  },
+
+  inspectLogBundle: (bundleId: string) =>
+    apiRequest<{ bundle: LogBundleRecord; report: LogInspectionReport }>(
+      `/workspace/logs/${encodeURIComponent(bundleId)}/inspect`,
+      { method: 'POST' },
+    ),
+
+  deleteLogBundle: (bundleId: string) =>
+    apiRequest<{ deleted: boolean; bundle_id: string }>(
+      `/workspace/logs/${encodeURIComponent(bundleId)}`,
+      { method: 'DELETE' },
+    ),
 
   listSessions: (limit = 50) =>
     apiRequest<ChatSession[]>(`/chat/sessions?limit=${limit}`),

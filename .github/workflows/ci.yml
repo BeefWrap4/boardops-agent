@@ -39,13 +39,7 @@ jobs:
       - name: Ruff static analysis
         run: uv run --no-sync ruff check src tests eval scripts examples
 
-      - name: Frontend JS syntax check
-        run: |
-          node --check ui/static/index.js
-          node --check ui/static/admin.js
-          for f in ui/static/app/*.js; do node --check "$f"; done
-
-      - name: React + TypeScript Studio typecheck, Vitest & strict-CSP build
+      - name: Unified React + TypeScript SPA typecheck, Vitest & strict-CSP build
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
@@ -69,6 +63,10 @@ jobs:
               assert c.get('/health').status_code == 200
               assert c.get('/').status_code == 200
               assert c.get('/admin').status_code == 200
+              assert c.get('/knowledge').status_code == 200
+              assert c.get('/logs').status_code == 200
+              assert c.get('/integrations').status_code == 200
+              assert c.get('/setup').status_code == 200
               assert c.post('/auth/demo-switch', json={'username': 'admin'}).status_code == 400
               g_tok = c.post('/auth/demo-switch', json={'username': 'guest_user'}).json()['token']
               assert c.get('/ops/overview', headers={'Authorization': f'Bearer {g_tok}'}).status_code == 403

@@ -299,6 +299,133 @@ export interface OpsOverviewPayload {
   stats: Record<string, unknown>;
 }
 
+export interface ApiKeyRecord {
+  key_id: string;
+  user_id: string;
+  tenant_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  expires_at: string;
+  revoked_at: string;
+  last_used_at: string;
+  created_at: string;
+  plaintext_key?: string;
+}
+
+export interface IamUserRecord {
+  user_id: string;
+  tenant_id: string;
+  username: string;
+  display_name: string;
+  role: RoleName;
+  dept: string;
+  security_clearance: number;
+  quota_daily_tokens: number | null;
+  is_active: boolean;
+  created_at: string;
+  last_login_at: string;
+}
+
+export interface IamAuditRecord {
+  audit_id: string;
+  actor_user_id: string;
+  tenant_id: string;
+  action: string;
+  target_id: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface KbCollectionRecord {
+  collection_id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  default_security_level: number;
+  allowed_depts: string[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  document_count?: number;
+  total_chunks?: number;
+}
+
+export interface KbCollectionsPayload {
+  collections: KbCollectionRecord[];
+  supported_extensions: string[];
+  can_write: boolean;
+}
+
+export interface KbDocumentRecord {
+  doc_id: string;
+  tenant_id: string;
+  collection_id: string;
+  filename: string;
+  logical_source_file: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+  security_level: number;
+  allowed_depts: string[];
+  status: string;
+  chunk_count: number;
+  index_mode: string;
+  error_message: string;
+  uploaded_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LogBundleRecord {
+  bundle_id: string;
+  tenant_id: string;
+  owner_user_id: string;
+  name: string;
+  source_filename: string;
+  file_count: number;
+  total_bytes: number;
+  last_health_status: string;
+  last_summary: {
+    stats?: Record<string, number>;
+    files_inspected?: string[];
+    affected_modules?: string[];
+    tainted_external_log?: boolean;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LogInspectionReport {
+  ok: boolean;
+  bundle_id: string;
+  files_inspected: string[];
+  health_status: string;
+  stats: {
+    total_lines: number;
+    noise_folded_lines: number;
+    noise_compression_pct: number;
+    finding_count: number;
+    active_alarm_count: number;
+    blackbox_event_count: number;
+  };
+  affected_modules: string[];
+  module_versions: Record<string, string>;
+  first_anomaly_anchor: Record<string, unknown> | null;
+  findings: Array<{
+    category: string;
+    severity: string;
+    module: string;
+    summary: string;
+    evidence: string;
+  }>;
+  active_alarms: Array<Record<string, unknown>>;
+  decoded_registers: Array<Record<string, unknown>>;
+  injection_warnings: Array<{ file: string; line: number; excerpt: string }>;
+  tainted_external_log: boolean;
+}
+
 export interface PluginToolDescriptor {
   full_name: string;
   short_name: string;

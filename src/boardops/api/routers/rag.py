@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import threading
 import time
 import uuid
@@ -15,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from boardops.api import main as _api
 from boardops.api.schemas import (
+    KbCollectionCreateRequest,
     RagIngestRequest,
     RagQueryRequest,
     RagV2IngestRequest,
@@ -22,6 +25,7 @@ from boardops.api.schemas import (
 )
 from boardops.auth import can_manage_iam, has_scope
 from boardops.integrations.dify import (
+    DifyKnowledgeBaseSpec,
     DifyRetrievalRequest,
     build_dify_readonly_openapi,
     execute_dify_retrieval,
@@ -33,6 +37,11 @@ from boardops.ops.guardrails import run_input_guardrail
 from boardops.ops.quota import QuotaExceededError
 from boardops.ops.security import infer_document_acl
 from boardops.rag.baseline import IngestReport, RagAnswer
+from boardops.rag.kb_service import (
+    index_kb_document_file,
+    remove_kb_document_chunks,
+    slugify_collection,
+)
 from boardops.rag.multi_format_parser import SUPPORTED_EXTENSIONS
 
 logger = logging.getLogger(__name__)
@@ -249,6 +258,363 @@ def get_rag_ingest_job(job_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Ingest job '{job_id}' not found.")
     job.pop("file_path", None)
     return job
+
+
+# ==================== v7.0 Phase 2 知识库集合与文档完整 CRUD（支持即时索引与 Dify 联动） ====================
+
+
+@router.get("/knowledge/collections")
+def list_knowledge_collections(request: Request) -> dict[str, Any]:
+    """列出当前租户自定义知识库集合及内置知识库域（需要 rag 作用域）。"""
+    principal = _api._resolve_principal(request)
+    _api._require_scope(principal, "rag")
+    store = _api.get_trace_store()
+    collections = store.list_kb_collections(tenant_id=principal.tenant_id)
+    return {
+        "collections": collections,
+        "supported_extensions": list(SUPPORTED_EXTENSIONS),
+        "can_write": (
+            principal.role in ("engineer", "oncall_admin", "platform_admin")
+            and has_scope(principal, "tools:write")
+        ),
+    }
+
+
+@router.post("/knowledge/collections")
+def create_knowledge_collection(
+    req: KbCollectionCreateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """创建租户自定义知识库集合（自动生成唯一 Dify knowledge_id slug，强制安全密级钳制）。"""
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail=f"角色 '{principal.role}' 无权创建知识库集合。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+
+    store = _api.get_trace_store()
+    raw_slug = (req.slug or "").strip() or req.name.strip()
+    slug = slugify_collection(raw_slug)
+    if store.get_kb_collection_by_slug(slug, tenant_id=principal.tenant_id) is not None:
+        slug = f"{slug[:38]}-{uuid.uuid4().hex[:6]}"
+
+    requested_depts = [d.strip().lower() for d in req.allowed_depts if d.strip()] or ["public"]
+    if principal.role != "platform_admin":
+        allowed_scope = {principal.dept.lower(), "public"}
+        final_depts = [d for d in requested_depts if d in allowed_scope] or [principal.dept.lower()]
+    else:
+        final_depts = requested_depts
+    final_level = max(0, min(principal.security_clearance, int(req.default_security_level)))
+
+    col_id = f"col_{uuid.uuid4().hex[:10]}"
+    return store.upsert_kb_collection(
+        collection_id=col_id,
+        tenant_id=principal.tenant_id,
+        slug=slug,
+        name=req.name.strip(),
+        description=req.description.strip(),
+        default_security_level=final_level,
+        allowed_depts=final_depts,
+        created_by=principal.user_id,
+    )
+
+
+@router.delete("/knowledge/collections/{collection_id}")
+def delete_knowledge_collection(collection_id: str, request: Request) -> dict[str, Any]:
+    """删除自定义知识库集合及其全部文档切片与落盘文件。"""
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权删除知识库集合。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+
+    store = _api.get_trace_store()
+    col = store.get_kb_collection(collection_id, tenant_id=principal.tenant_id)
+    if col is None:
+        raise HTTPException(status_code=404, detail=f"Collection '{collection_id}' not found.")
+    if principal.role == "engineer" and col.get("created_by") != principal.user_id:
+        raise HTTPException(status_code=403, detail="仅集合创建者或管理员可删除该知识库集合。")
+
+    docs = store.list_kb_documents(
+        tenant_id=principal.tenant_id,
+        collection_id=collection_id,
+        limit=500,
+        include_storage_path=True,
+    )
+    rag_engine = _api.get_rag_v2_engine()
+    for doc in docs:
+        remove_kb_document_chunks(
+            logical_source_file=str(doc["logical_source_file"]),
+            rag_engine=rag_engine,
+            tenant_id=principal.tenant_id,
+        )
+        sp = str(doc.get("storage_path") or "").strip()
+        if sp:
+            try:
+                Path(sp).unlink(missing_ok=True)
+            except OSError:
+                pass
+    store.delete_kb_collection(collection_id, tenant_id=principal.tenant_id)
+    return {"deleted": True, "collection_id": collection_id, "removed_documents": len(docs)}
+
+
+@router.get("/knowledge/documents")
+def list_knowledge_documents(
+    request: Request,
+    collection_id: str | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """列出当前用户有权可见的知识库文档（按安全密级与部门 ACL 过滤）。"""
+    principal = _api._resolve_principal(request)
+    _api._require_scope(principal, "rag")
+    docs = _api.get_trace_store().list_kb_documents(
+        tenant_id=principal.tenant_id,
+        collection_id=collection_id or None,
+        limit=min(max(1, limit), 500),
+        include_storage_path=False,
+    )
+    if principal.role == "platform_admin":
+        return docs
+    user_dept = principal.dept.lower()
+    visible: list[dict[str, Any]] = []
+    for d in docs:
+        if int(d.get("security_level", 0)) > principal.security_clearance:
+            continue
+        depts = {str(x).lower() for x in (d.get("allowed_depts") or ["public"])}
+        if "public" in depts or "*" in depts or user_dept in depts or d.get("uploaded_by") == principal.user_id:
+            visible.append(d)
+    return visible
+
+
+@router.post("/knowledge/documents/upload")
+async def upload_knowledge_document(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    collection_id: Annotated[str, Form()] = "",
+    security_level: Annotated[int | None, Form()] = None,
+    allowed_depts: Annotated[str, Form()] = "",
+) -> dict[str, Any]:
+    """BYOD 知识库文档直传与即时切片索引（支持 PDF/MD/DOCX/XLSX/CSV/YAML/RST/TXT，自动 ACL 钳制）。"""
+    principal = await anyio.to_thread.run_sync(_api._resolve_principal, request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail=f"角色 '{principal.role}' 无权上传知识库文档。")
+    _api._require_scope(principal, "tools:write")
+    await anyio.to_thread.run_sync(_api._enforce_demo_rate_limit, request)
+
+    raw_name = Path(file.filename or f"doc_{uuid.uuid4().hex[:8]}.md").name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的文档格式 '{ext}'，支持: {', '.join(SUPPORTED_EXTENSIONS)}",
+        )
+    raw_bytes = await _api._read_upload_bounded(file)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="上传文档为空。")
+
+    store = _api.get_trace_store()
+    settings = _api.get_settings()
+
+    def _ensure_collection_and_index() -> dict[str, Any]:
+        eff_col_id = collection_id.strip()
+        col: dict[str, Any] | None = None
+        if eff_col_id:
+            col = store.get_kb_collection(eff_col_id, tenant_id=principal.tenant_id)
+            if col is None:
+                raise KeyError(f"知识库集合 '{eff_col_id}' 不存在。")
+        else:
+            existing_cols = store.list_kb_collections(tenant_id=principal.tenant_id)
+            if existing_cols:
+                col = existing_cols[0]
+                eff_col_id = str(col["collection_id"])
+            else:
+                eff_col_id = f"col_{uuid.uuid4().hex[:10]}"
+                col = store.upsert_kb_collection(
+                    collection_id=eff_col_id,
+                    tenant_id=principal.tenant_id,
+                    slug="default-workspace-kb",
+                    name="默认工程知识库",
+                    description="上传的团队 SOP、设计文档与技术手册集合",
+                    default_security_level=0,
+                    allowed_depts=["public"],
+                    created_by=principal.user_id,
+                )
+
+        inferred_depts, inferred_level = infer_document_acl(raw_name, "auto")
+        req_depts = (
+            [d.strip().lower() for d in allowed_depts.split(",") if d.strip()]
+            if allowed_depts.strip()
+            else (list(col.get("allowed_depts") or []) or inferred_depts)
+        )
+        if principal.role != "platform_admin":
+            allowed_scope = {principal.dept.lower(), "public"}
+            final_depts = [d for d in req_depts if d in allowed_scope] or [principal.dept.lower()]
+        else:
+            final_depts = req_depts or ["public"]
+
+        req_level = (
+            security_level
+            if security_level is not None
+            else int(col.get("default_security_level", inferred_level))
+        )
+        final_level = max(0, min(principal.security_clearance, int(req_level)))
+
+        doc_id = f"doc_{uuid.uuid4().hex[:10]}"
+        safe_tenant = re.sub(r"[^A-Za-z0-9._-]+", "_", principal.tenant_id)[:48] or "default"
+        safe_fname = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff-]+", "_", raw_name).strip("._") or f"{doc_id}{ext}"
+        if not safe_fname.lower().endswith(ext):
+            safe_fname = f"{safe_fname}{ext}"
+
+        kb_dir = (settings.upload_staging_dir.resolve() / "kb" / safe_tenant / eff_col_id).resolve()
+        kb_dir.mkdir(parents=True, exist_ok=True)
+        stored_path = (kb_dir / f"{doc_id}_{safe_fname}").resolve()
+        if not stored_path.is_relative_to(kb_dir):
+            raise ValueError("非法文档存储路径。")
+        stored_path.write_bytes(raw_bytes)
+
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        logical_source = f"{col['slug']}/{raw_name}"
+        try:
+            idx_res = index_kb_document_file(
+                file_path=stored_path,
+                logical_source_file=logical_source,
+                rag_engine=_api.get_rag_v2_engine(),
+                allowed_depts=final_depts,
+                security_level=final_level,
+                tenant_id=principal.tenant_id,
+            )
+            doc_rec = store.upsert_kb_document(
+                doc_id=doc_id,
+                tenant_id=principal.tenant_id,
+                collection_id=eff_col_id,
+                filename=raw_name,
+                logical_source_file=logical_source,
+                content_type=(file.content_type or "").split(";", 1)[0].strip(),
+                byte_size=len(raw_bytes),
+                sha256=digest,
+                security_level=final_level,
+                allowed_depts=final_depts,
+                status=idx_res["status"],
+                chunk_count=idx_res["chunk_count"],
+                index_mode=idx_res["index_mode"],
+                error_message="",
+                storage_path=str(stored_path),
+                uploaded_by=principal.user_id,
+            )
+            return {"document": doc_rec, "collection": col, "indexing": idx_res}
+        except ValueError:
+            stored_path.unlink(missing_ok=True)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            doc_rec = store.upsert_kb_document(
+                doc_id=doc_id,
+                tenant_id=principal.tenant_id,
+                collection_id=eff_col_id,
+                filename=raw_name,
+                logical_source_file=logical_source,
+                content_type=(file.content_type or "").split(";", 1)[0].strip(),
+                byte_size=len(raw_bytes),
+                sha256=digest,
+                security_level=final_level,
+                allowed_depts=final_depts,
+                status="failed",
+                chunk_count=0,
+                index_mode="",
+                error_message=str(exc)[:300],
+                storage_path=str(stored_path),
+                uploaded_by=principal.user_id,
+            )
+            return {
+                "document": doc_rec,
+                "collection": col,
+                "indexing": {"status": "failed", "error_message": str(exc)[:300]},
+            }
+
+    try:
+        return await anyio.to_thread.run_sync(_ensure_collection_and_index)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/knowledge/documents/{doc_id}/reindex")
+def reindex_knowledge_document(doc_id: str, request: Request) -> dict[str, Any]:
+    """对已上传的知识库文档重新执行切片与增量索引。"""
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权重建文档索引。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+
+    store = _api.get_trace_store()
+    doc = store.get_kb_document(doc_id, tenant_id=principal.tenant_id, include_storage_path=True)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
+    sp = Path(str(doc.get("storage_path") or ""))
+    if not sp.is_file():
+        raise HTTPException(status_code=404, detail="文档源文件已不存在，请重新上传。")
+    try:
+        idx_res = index_kb_document_file(
+            file_path=sp,
+            logical_source_file=str(doc["logical_source_file"]),
+            rag_engine=_api.get_rag_v2_engine(),
+            allowed_depts=list(doc.get("allowed_depts") or ["public"]),
+            security_level=int(doc.get("security_level", 0)),
+            tenant_id=principal.tenant_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = store.upsert_kb_document(
+        doc_id=doc_id,
+        tenant_id=principal.tenant_id,
+        collection_id=str(doc["collection_id"]),
+        filename=str(doc["filename"]),
+        logical_source_file=str(doc["logical_source_file"]),
+        content_type=str(doc.get("content_type") or ""),
+        byte_size=int(doc.get("byte_size") or 0),
+        sha256=str(doc.get("sha256") or ""),
+        security_level=int(doc.get("security_level", 0)),
+        allowed_depts=list(doc.get("allowed_depts") or ["public"]),
+        status=idx_res["status"],
+        chunk_count=idx_res["chunk_count"],
+        index_mode=idx_res["index_mode"],
+        error_message="",
+        storage_path=str(sp),
+        uploaded_by=str(doc.get("uploaded_by") or principal.user_id),
+    )
+    return {"document": updated, "indexing": idx_res}
+
+
+@router.delete("/knowledge/documents/{doc_id}")
+def delete_knowledge_document(doc_id: str, request: Request) -> dict[str, Any]:
+    """删除单份知识库文档、清理对应向量/BM25 切片与源文件并刷新知识库版本。"""
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权删除知识库文档。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+
+    store = _api.get_trace_store()
+    doc = store.get_kb_document(doc_id, tenant_id=principal.tenant_id, include_storage_path=True)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
+    if principal.role == "engineer" and doc.get("uploaded_by") != principal.user_id:
+        raise HTTPException(status_code=403, detail="仅文档上传者或管理员可删除该文档。")
+
+    removed_chunks = remove_kb_document_chunks(
+        logical_source_file=str(doc["logical_source_file"]),
+        rag_engine=_api.get_rag_v2_engine(),
+        tenant_id=principal.tenant_id,
+    )
+    sp = str(doc.get("storage_path") or "").strip()
+    if sp:
+        try:
+            Path(sp).unlink(missing_ok=True)
+        except OSError:
+            pass
+    store.delete_kb_document(doc_id, tenant_id=principal.tenant_id)
+    return {"deleted": True, "doc_id": doc_id, "removed_chunks": removed_chunks}
 
 
 @router.post("/rag/v2/query", response_model=RagAnswer)
@@ -612,6 +978,24 @@ def dify_external_knowledge_retrieval(
 
     _api._enforce_demo_rate_limit(request)
     acl = principal.to_acl_context()
+    store = _api.get_trace_store()
+    custom_spec: DifyKnowledgeBaseSpec | None = None
+    allowed_sources: set[str] | None = None
+    col = store.get_kb_collection_by_slug(req.knowledge_id.strip(), tenant_id=principal.tenant_id)
+    if col is not None:
+        custom_spec = DifyKnowledgeBaseSpec(
+            knowledge_id=str(col["slug"]),
+            display_name=str(col["name"]),
+            description=str(col.get("description") or ""),
+            doc_types=None,
+            default_use_reranker=False,
+        )
+        col_docs = store.list_kb_documents(
+            tenant_id=principal.tenant_id,
+            collection_id=str(col["collection_id"]),
+            limit=500,
+        )
+        allowed_sources = {str(d["logical_source_file"]) for d in col_docs}
     t0 = time.perf_counter()
     try:
         summary, resp = execute_dify_retrieval(
@@ -619,6 +1003,8 @@ def dify_external_knowledge_retrieval(
             rag_engine=_api.get_rag_v2_engine(),
             acl_context=acl,
             use_reranker=False,
+            custom_spec=custom_spec,
+            allowed_source_files=allowed_sources,
         )
     except KeyError:
         return JSONResponse(
@@ -668,6 +1054,7 @@ def get_dify_knowledge_bases(request: Request) -> dict[str, Any]:
     principal = _api._resolve_principal(request)
     _api._require_scope(principal, "rag")
     acl = principal.to_acl_context()
+    custom_cols = _api.get_trace_store().list_kb_collections(tenant_id=principal.tenant_id)
     return {
         "endpoint_path": "/integrations/dify/retrieval",
         "caller": {
@@ -677,7 +1064,7 @@ def get_dify_knowledge_bases(request: Request) -> dict[str, Any]:
             "tenant_id": acl.tenant_id,
             "security_clearance": acl.security_clearance,
         },
-        "knowledge_bases": list_dify_knowledge_bases(),
+        "knowledge_bases": list_dify_knowledge_bases(custom_collections=custom_cols),
     }
 
 

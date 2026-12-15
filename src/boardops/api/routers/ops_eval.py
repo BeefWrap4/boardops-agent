@@ -161,33 +161,14 @@ def check_guardrail(req: GuardrailTestRequest, request: Request) -> GuardrailChe
 
 
 @router.get("/", include_in_schema=False)
-def serve_console_ui() -> FileResponse:
-    """挂载 DSH 级对话式 Agent Harness 工作台（零外链零 inline 严格 CSP）。"""
-    if not _api.UI_INDEX_PATH.exists():
-        raise HTTPException(status_code=404, detail="UI file ui/index.html not found.")
-    return FileResponse(
-        _api.UI_INDEX_PATH,
-        media_type="text/html; charset=utf-8",
-        headers={"Content-Security-Policy": _api._UI_CSP_HEADER},
-    )
-
-
 @router.get("/admin", include_in_schema=False)
-def serve_admin_ui() -> FileResponse:
-    """挂载严格只读数据可视化监控与静态 IAM 后台（零代审批按钮 + 严格 CSP）。"""
-    if not _api.UI_ADMIN_PATH.exists():
-        raise HTTPException(status_code=404, detail="UI file ui/admin.html not found.")
-    return FileResponse(
-        _api.UI_ADMIN_PATH,
-        media_type="text/html; charset=utf-8",
-        headers={"Content-Security-Policy": _api._UI_CSP_HEADER},
-    )
-
-
 @router.get("/studio", include_in_schema=False)
 @router.get("/setup", include_in_schema=False)
-def serve_studio_ui() -> FileResponse:
-    """挂载 React + TypeScript 工程工作台与零配置首启向导（零内联严格 CSP）。"""
+@router.get("/knowledge", include_in_schema=False)
+@router.get("/logs", include_in_schema=False)
+@router.get("/integrations", include_in_schema=False)
+def serve_unified_spa_ui() -> FileResponse:
+    """统一挂载唯一严格 CSP React + TypeScript 产品前端 SPA（零内联脚本/样式，彻底退役历史双前端）。"""
     if not _api.UI_STUDIO_PATH.exists():
         raise HTTPException(
             status_code=404,

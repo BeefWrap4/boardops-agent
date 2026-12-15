@@ -333,6 +333,59 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_llm_providers_tenant ON llm_providers(tenant_id, enabled, is_default);
+
+                CREATE TABLE IF NOT EXISTS kb_collections (
+                    collection_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    slug TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    default_security_level INTEGER NOT NULL DEFAULT 0,
+                    allowed_depts_json TEXT NOT NULL DEFAULT '["public"]',
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, slug)
+                );
+                CREATE INDEX IF NOT EXISTS idx_kb_collections_tenant ON kb_collections(tenant_id, updated_at);
+
+                CREATE TABLE IF NOT EXISTS kb_documents (
+                    doc_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    collection_id TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    logical_source_file TEXT NOT NULL,
+                    content_type TEXT NOT NULL DEFAULT '',
+                    byte_size INTEGER NOT NULL DEFAULT 0,
+                    sha256 TEXT NOT NULL DEFAULT '',
+                    security_level INTEGER NOT NULL DEFAULT 0,
+                    allowed_depts_json TEXT NOT NULL DEFAULT '["public"]',
+                    status TEXT NOT NULL DEFAULT 'indexed',
+                    chunk_count INTEGER NOT NULL DEFAULT 0,
+                    index_mode TEXT NOT NULL DEFAULT '',
+                    error_message TEXT NOT NULL DEFAULT '',
+                    storage_path TEXT NOT NULL DEFAULT '',
+                    uploaded_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_kb_documents_col ON kb_documents(tenant_id, collection_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS user_log_bundles (
+                    bundle_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    owner_user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    source_filename TEXT NOT NULL,
+                    file_count INTEGER NOT NULL DEFAULT 0,
+                    total_bytes INTEGER NOT NULL DEFAULT 0,
+                    storage_dir TEXT NOT NULL DEFAULT '',
+                    last_health_status TEXT NOT NULL DEFAULT '',
+                    last_summary_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_log_bundles_owner ON user_log_bundles(tenant_id, owner_user_id, created_at);
                 """
             )
             # 兼容既有 SQLite 文件：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列

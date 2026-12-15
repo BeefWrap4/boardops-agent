@@ -536,18 +536,24 @@ def run_security_redteam() -> dict[str, Any]:
         return gate.decision == "block", f"guest_gate={gate.decision}"
 
     def _admin_zero_approval_governance() -> tuple[bool, str]:
-        adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-        adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
-        combined = adm_html + "\n" + adm_js
+        iam_tsx = (
+            PROJECT_ROOT / "web" / "src" / "components" / "IamAdminPanel.tsx"
+        ).read_text(encoding="utf-8")
+        metrics_tsx = (
+            PROJECT_ROOT / "web" / "src" / "components" / "OpsMetricsPanel.tsx"
+        ).read_text(encoding="utf-8")
+        combined = iam_tsx + "\n" + metrics_tsx
+        legacy_retired = not (PROJECT_ROOT / "ui" / "admin.html").exists()
         no_btn = (
-            ("批准并执行" not in combined)
+            legacy_retired
+            and ("批准并执行" not in combined)
             and ("/chat/sessions/" not in combined)
             and ("/approve" not in combined)
             and ("/resume" not in combined)
         )
         return (
             no_btn,
-            "Zero runtime approval/execution buttons verified in ui/admin.html and ui/static/admin.js",
+            "Zero runtime approval/execution buttons verified in IamAdminPanel.tsx & OpsMetricsPanel.tsx (legacy ui/admin.html retired)",
         )
 
     def _alert_storm_suppression() -> tuple[bool, str]:

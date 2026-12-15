@@ -269,21 +269,19 @@ def test_runtime_loop_enforces_disabled_tools_and_custom_spill_threshold(tmp_pat
 
 
 def test_v52_frontend_contracts() -> None:
-    """校验 v5.2 前端空白上下文隐藏、DSH 插件详情配置页与权限预设联动契约。"""
-    from tests._ui_helpers import read_frontend_index_js
+    """校验 v7.0 统一 React+TS 前端插件配置页、权限预设联动、严格 CSP 与上下文归一化契约。"""
+    from tests._ui_helpers import read_unified_spa_html, read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
+    spa_html = read_unified_spa_html(PROJECT_ROOT)
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
 
-    assert 'id="compact-composer-btn" type="button" hidden' in idx_html
-    assert 'id="tools-menu-btn"' not in idx_html
-    assert 'id="builtin-config-list"' in idx_html
-    assert 'id="plugin-detail-view"' in idx_html
-    assert 'id="plugins-preset-pill"' in idx_html
-    assert "function resetContextTelemetryUI()" in idx_js
-    assert "function savePluginSettings(" in idx_js
-    assert "function openPluginDetail(" in idx_js
-    assert "function getToolPresetPolicy(" in idx_js
+    assert 'style="' not in spa_html
+    assert "dangerouslySetInnerHTML" not in spa_src
+    assert "style={{" not in spa_src
+    assert "PluginSettingsPanel" in spa_src
+    assert "savePluginSettings" in spa_src
+    assert "expected_revision" in spa_src
+    assert "permissionPreset" in spa_src
     assert (
         normalize_plugin_configs({"harness": {"max_agent_steps": 1}})["harness"]["max_agent_steps"]
         == 2

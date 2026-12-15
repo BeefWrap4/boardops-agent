@@ -347,6 +347,10 @@ def test_react_ts_studio_strict_csp_and_static_bundle_contracts() -> None:
         assert ".innerHTML" not in code, f"Forbidden innerHTML in {fpath}"
         assert "style={{" not in code, f"Avoid inline JSX style in {fpath}"
 
-    # 4) /admin 顶部导航已原生连通 /studio
-    admin_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    assert 'href="/studio"' in admin_html
+    # 4) 统一 SPA 接管全部一级路由，旧版双前端文件彻底退役
+    for spa_route in ("/", "/admin", "/studio", "/knowledge", "/logs", "/integrations"):
+        r_route = client.get(spa_route)
+        assert r_route.status_code == 200, f"Unified SPA route failed: {spa_route}"
+        assert "script-src 'self'" in r_route.headers.get("content-security-policy", "")
+    assert not (PROJECT_ROOT / "ui" / "admin.html").exists()
+    assert not (PROJECT_ROOT / "ui" / "index.html").exists()

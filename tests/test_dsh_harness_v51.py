@@ -713,25 +713,17 @@ def test_p3_event_ledger_session_fork_and_fail_closed_redaction(
 
 
 def test_v51_dsh_frontend_contracts() -> None:
-    """验证 v5.1 前端权限预设、分叉、领域卡片、事件账本及 DSH 字体/遮罩工艺契约。"""
-    from tests._ui_helpers import read_frontend_index_js
+    """验证统一 React+TS 前端权限预设、会话分叉、轨迹账本及清爽无模糊遮罩工艺契约。"""
+    from tests._ui_helpers import read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
-    in_css = (PROJECT_ROOT / "ui" / "src" / "input.css").read_text(encoding="utf-8")
-    tw_cfg = (PROJECT_ROOT / "ui" / "src" / "tailwind.config.js").read_text(encoding="utf-8")
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
+    in_css = (PROJECT_ROOT / "web" / "src" / "index.css").read_text(encoding="utf-8")
 
-    assert 'id="permission-preset-picker"' in idx_html
-    assert 'id="fork-session-btn"' in idx_html
-    assert 'id="session-trajectory-list"' in idx_html
-    assert "backdrop-blur" not in idx_html
+    assert "permission_preset:" in spa_src
+    assert "forkSession" in spa_src
+    assert "TrajectoryView" in spa_src
+    assert "backdrop-blur" not in spa_src
     assert "backdrop-filter: blur" not in in_css
-    assert "ui-monospace, monospace" not in tw_cfg
-    assert "ui-monospace, monospace" not in in_css
-    assert "function renderDomainCard" in idx_js
-    assert "function forkCurrentSession" in idx_js
-    assert "function refreshSessionTrajectory" in idx_js
-    assert "permission_preset:" in idx_js
 
 
 def test_microkernel_extension_slots_context_provider_and_metadata(tmp_path: Path) -> None:

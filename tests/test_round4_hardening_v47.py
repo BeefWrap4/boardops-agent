@@ -801,37 +801,32 @@ def test_p1_11_p1_14_p1_16_p2_20_strict_csp_zero_cdn_and_ui_contracts(
     assert "style-src 'self'" in csp
     assert "form-action 'self'" in csp
 
-    from tests._ui_helpers import read_frontend_index_js
+    from tests._ui_helpers import read_unified_spa_html, read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
-    adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
+    spa_html = read_unified_spa_html(PROJECT_ROOT)
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
 
-    # P1-16: rename-dialog 取消按钮必须为 type="button" 且确认按钮为 type="submit"
-    assert 'id="rename-dialog-cancel" type="button"' in idx_html
-    assert 'type="submit" value="confirm"' in idx_html
-    # P1-11 & P1-15: 登出/切账号彻底清 DOM 与流式代数守卫
-    assert "function resetUserWorkspaceUiState" in idx_js
-    assert "function abortActiveStreamLocally" in idx_js
-    assert "streamEpoch" in idx_js
-    assert "function formatApiError" in idx_js
-    # P2-20: /admin 训练曲线使用 data-src 延迟加载，含确认弹窗与 401 门禁
-    assert 'data-src="/eval/reports/qlora_loss_curve.png"' in adm_html
-    assert ' src="/eval/reports/qlora_loss_curve.png"' not in adm_html
-    assert "function askAdminConfirm" in adm_js
-    assert "function showAdminGate" in adm_js
+    # 登出/切账号彻底清会话状态与流式代数守卫，且所有危险操作均有原生 <dialog> 确认
+    assert "clearConversation" in spa_src
+    assert "loadGenerationRef" in spa_src
+    assert "cancelActiveRun" in spa_src
+    assert "showModal()" in spa_src
+    assert "style={{" not in spa_src
 
-    # 验证静态 CSS 与自托管 Chart.js 可通过 FastAPI 正常 200 下发
+    # 验证唯一严格 CSP React+TS SPA 静态产物与全部前端路由均通过 FastAPI 正常 200 下发
+    import re as _re
+
+    asset_urls = _re.findall(r'(?:src|href)="(/static/studio/assets/[^"]+)"', spa_html)
+    assert len(asset_urls) >= 2
     with _fresh_api_client(monkeypatch, tmp_path) as client:
-        r_css = client.get("/static/app.css")
-        assert r_css.status_code == 200 and len(r_css.content) > 5000
-        r_chart = client.get("/static/vendor/chart.umd.min.js")
-        assert r_chart.status_code == 200 and len(r_chart.content) > 50000
-        r_idx = client.get("/")
-        assert r_idx.status_code == 200
-        assert "'unsafe-inline'" not in r_idx.headers.get("Content-Security-Policy", "")
-        assert "form-action 'self'" in r_idx.headers.get("Content-Security-Policy", "")
+        for asset_url in asset_urls:
+            r_asset = client.get(asset_url)
+            assert r_asset.status_code == 200 and len(r_asset.content) > 500
+        for route in ("/", "/admin", "/knowledge", "/logs", "/integrations", "/setup"):
+            r_page = client.get(route)
+            assert r_page.status_code == 200
+            assert "'unsafe-inline'" not in r_page.headers.get("Content-Security-Policy", "")
+            assert "form-action 'self'" in r_page.headers.get("Content-Security-Policy", "")
 
 
 def test_p2_1_streaming_and_asyncio_unused_helpers_smoke() -> None:

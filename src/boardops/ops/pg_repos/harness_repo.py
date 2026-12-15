@@ -722,6 +722,431 @@ class PgHarnessRepoMixin:
                 return None
         return self.get_llm_provider(provider_id, tenant_id=tenant_id)
 
+    # ==================== v7.0 Phase 2 知识库集合/文档管理与 BYOD 离线日志包 (PG 16 FORCE RLS) ====================
+
+    @staticmethod
+    def _decode_kb_collection_row(r: dict[str, Any]) -> dict[str, Any]:
+        depts = r["allowed_depts_json"]
+        item = {
+            "collection_id": r["collection_id"],
+            "tenant_id": r["tenant_id"],
+            "slug": r["slug"],
+            "name": r["name"],
+            "description": r["description"],
+            "default_security_level": int(r["default_security_level"] or 0),
+            "allowed_depts": json.loads(depts) if isinstance(depts, str) else list(depts or ["public"]),
+            "created_by": r["created_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if "document_count" in r:
+            item["document_count"] = int(r["document_count"] or 0)
+        if "total_chunks" in r:
+            item["total_chunks"] = int(r["total_chunks"] or 0)
+        return item
+
+    def upsert_kb_collection(
+        self,
+        *,
+        collection_id: str,
+        tenant_id: str,
+        slug: str,
+        name: str,
+        description: str = "",
+        default_security_level: int = 0,
+        allowed_depts: list[str] | None = None,
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        depts = [str(d).strip().lower() for d in (allowed_depts or ["public"]) if str(d).strip()]
+        if not depts:
+            depts = ["public"]
+        with self.tenant_scoped_connection(tenant_id, created_by, "platform_admin") as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO kb_collections (
+                    collection_id, tenant_id, slug, name, description,
+                    default_security_level, allowed_depts_json, created_by, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+                ON CONFLICT(collection_id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    description = EXCLUDED.description,
+                    default_security_level = EXCLUDED.default_security_level,
+                    allowed_depts_json = EXCLUDED.allowed_depts_json,
+                    updated_at = EXCLUDED.updated_at
+                WHERE kb_collections.tenant_id = EXCLUDED.tenant_id
+                """,
+                (
+                    collection_id,
+                    tenant_id,
+                    slug,
+                    name.strip(),
+                    description.strip()[:500],
+                    int(default_security_level),
+                    json.dumps(depts, ensure_ascii=False),
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+            if not cur.rowcount:
+                raise PermissionError(f"Collection '{collection_id}' belongs to another tenant.")
+        return self.get_kb_collection(collection_id, tenant_id=tenant_id) or {
+            "collection_id": collection_id
+        }
+
+    def get_kb_collection(
+        self, collection_id: str, *, tenant_id: str | None = None
+    ) -> dict[str, Any] | None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+                r = conn.execute(
+                    """
+                    SELECT c.*,
+                           (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.collection_id AND d.tenant_id = c.tenant_id) AS document_count,
+                           (SELECT COALESCE(SUM(d.chunk_count), 0) FROM kb_documents d WHERE d.collection_id = c.collection_id AND d.tenant_id = c.tenant_id) AS total_chunks
+                    FROM kb_collections c
+                    WHERE c.collection_id = %s AND c.tenant_id = %s
+                    """,
+                    (collection_id, tenant_id),
+                ).fetchone()
+        else:
+            with self._system_lookup_connection() as conn:
+                r = conn.execute(
+                    "SELECT * FROM kb_collections WHERE collection_id = %s", (collection_id,)
+                ).fetchone()
+        return self._decode_kb_collection_row(r) if r else None
+
+    def get_kb_collection_by_slug(
+        self, slug: str, *, tenant_id: str = "default"
+    ) -> dict[str, Any] | None:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            r = conn.execute(
+                """
+                SELECT c.*,
+                       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.collection_id AND d.tenant_id = c.tenant_id) AS document_count,
+                       (SELECT COALESCE(SUM(d.chunk_count), 0) FROM kb_documents d WHERE d.collection_id = c.collection_id AND d.tenant_id = c.tenant_id) AS total_chunks
+                FROM kb_collections c
+                WHERE c.tenant_id = %s AND c.slug = %s
+                """,
+                (tenant_id, slug),
+            ).fetchone()
+        return self._decode_kb_collection_row(r) if r else None
+
+    def list_kb_collections(self, *, tenant_id: str = "default") -> list[dict[str, Any]]:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            rows = conn.execute(
+                """
+                SELECT c.*,
+                       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.collection_id AND d.tenant_id = c.tenant_id) AS document_count,
+                       (SELECT COALESCE(SUM(d.chunk_count), 0) FROM kb_documents d WHERE d.collection_id = c.collection_id AND d.tenant_id = c.tenant_id) AS total_chunks
+                FROM kb_collections c
+                WHERE c.tenant_id = %s
+                ORDER BY c.updated_at DESC
+                """,
+                (tenant_id,),
+            ).fetchall()
+        return [self._decode_kb_collection_row(r) for r in rows]
+
+    def delete_kb_collection(self, collection_id: str, *, tenant_id: str = "default") -> bool:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            conn.execute(
+                "DELETE FROM kb_documents WHERE collection_id = %s AND tenant_id = %s",
+                (collection_id, tenant_id),
+            )
+            cur = conn.execute(
+                "DELETE FROM kb_collections WHERE collection_id = %s AND tenant_id = %s",
+                (collection_id, tenant_id),
+            )
+            return bool(cur.rowcount and cur.rowcount > 0)
+
+    @staticmethod
+    def _decode_kb_document_row(
+        r: dict[str, Any], *, include_storage_path: bool = False
+    ) -> dict[str, Any]:
+        depts = r["allowed_depts_json"]
+        item: dict[str, Any] = {
+            "doc_id": r["doc_id"],
+            "tenant_id": r["tenant_id"],
+            "collection_id": r["collection_id"],
+            "filename": r["filename"],
+            "logical_source_file": r["logical_source_file"],
+            "content_type": r["content_type"],
+            "byte_size": int(r["byte_size"] or 0),
+            "sha256": r["sha256"],
+            "security_level": int(r["security_level"] or 0),
+            "allowed_depts": json.loads(depts) if isinstance(depts, str) else list(depts or ["public"]),
+            "status": r["status"],
+            "chunk_count": int(r["chunk_count"] or 0),
+            "index_mode": r["index_mode"],
+            "error_message": r["error_message"],
+            "uploaded_by": r["uploaded_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if include_storage_path:
+            item["storage_path"] = r["storage_path"]
+        return item
+
+    def upsert_kb_document(
+        self,
+        *,
+        doc_id: str,
+        tenant_id: str,
+        collection_id: str,
+        filename: str,
+        logical_source_file: str,
+        content_type: str = "",
+        byte_size: int = 0,
+        sha256: str = "",
+        security_level: int = 0,
+        allowed_depts: list[str] | None = None,
+        status: str = "indexed",
+        chunk_count: int = 0,
+        index_mode: str = "",
+        error_message: str = "",
+        storage_path: str = "",
+        uploaded_by: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        depts = [str(d).strip().lower() for d in (allowed_depts or ["public"]) if str(d).strip()]
+        if not depts:
+            depts = ["public"]
+        with self.tenant_scoped_connection(tenant_id, uploaded_by, "platform_admin") as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO kb_documents (
+                    doc_id, tenant_id, collection_id, filename, logical_source_file,
+                    content_type, byte_size, sha256, security_level, allowed_depts_json,
+                    status, chunk_count, index_mode, error_message, storage_path,
+                    uploaded_by, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT(doc_id) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    chunk_count = EXCLUDED.chunk_count,
+                    index_mode = EXCLUDED.index_mode,
+                    error_message = EXCLUDED.error_message,
+                    security_level = EXCLUDED.security_level,
+                    allowed_depts_json = EXCLUDED.allowed_depts_json,
+                    updated_at = EXCLUDED.updated_at
+                WHERE kb_documents.tenant_id = EXCLUDED.tenant_id
+                """,
+                (
+                    doc_id,
+                    tenant_id,
+                    collection_id,
+                    filename,
+                    logical_source_file,
+                    content_type,
+                    int(byte_size),
+                    sha256,
+                    int(security_level),
+                    json.dumps(depts, ensure_ascii=False),
+                    status,
+                    int(chunk_count),
+                    index_mode,
+                    error_message[:500],
+                    storage_path,
+                    uploaded_by,
+                    now,
+                    now,
+                ),
+            )
+            if not cur.rowcount:
+                raise PermissionError(f"KB document '{doc_id}' belongs to another tenant.")
+        return self.get_kb_document(doc_id, tenant_id=tenant_id) or {"doc_id": doc_id}
+
+    def get_kb_document(
+        self,
+        doc_id: str,
+        *,
+        tenant_id: str | None = None,
+        include_storage_path: bool = False,
+    ) -> dict[str, Any] | None:
+        if tenant_id is not None:
+            with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+                r = conn.execute(
+                    "SELECT * FROM kb_documents WHERE doc_id = %s AND tenant_id = %s",
+                    (doc_id, tenant_id),
+                ).fetchone()
+        else:
+            with self._system_lookup_connection() as conn:
+                r = conn.execute("SELECT * FROM kb_documents WHERE doc_id = %s", (doc_id,)).fetchone()
+        return (
+            self._decode_kb_document_row(r, include_storage_path=include_storage_path) if r else None
+        )
+
+    def list_kb_documents(
+        self,
+        *,
+        tenant_id: str = "default",
+        collection_id: str | None = None,
+        limit: int = 200,
+        include_storage_path: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            if collection_id:
+                rows = conn.execute(
+                    "SELECT * FROM kb_documents WHERE tenant_id = %s AND collection_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, collection_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM kb_documents WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, limit),
+                ).fetchall()
+        return [
+            self._decode_kb_document_row(r, include_storage_path=include_storage_path) for r in rows
+        ]
+
+    def delete_kb_document(self, doc_id: str, *, tenant_id: str = "default") -> bool:
+        with self.tenant_scoped_connection(tenant_id, "", "platform_admin") as conn:
+            cur = conn.execute(
+                "DELETE FROM kb_documents WHERE doc_id = %s AND tenant_id = %s",
+                (doc_id, tenant_id),
+            )
+            return bool(cur.rowcount and cur.rowcount > 0)
+
+    @staticmethod
+    def _decode_log_bundle_row(
+        r: dict[str, Any], *, include_storage_path: bool = False
+    ) -> dict[str, Any]:
+        sj = r["last_summary_json"]
+        item: dict[str, Any] = {
+            "bundle_id": r["bundle_id"],
+            "tenant_id": r["tenant_id"],
+            "owner_user_id": r["owner_user_id"],
+            "name": r["name"],
+            "source_filename": r["source_filename"],
+            "file_count": int(r["file_count"] or 0),
+            "total_bytes": int(r["total_bytes"] or 0),
+            "last_health_status": r["last_health_status"],
+            "last_summary": json.loads(sj) if isinstance(sj, str) else dict(sj or {}),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if include_storage_path:
+            item["storage_dir"] = r["storage_dir"]
+        return item
+
+    def upsert_user_log_bundle(
+        self,
+        *,
+        bundle_id: str,
+        tenant_id: str,
+        owner_user_id: str,
+        name: str,
+        source_filename: str,
+        file_count: int = 0,
+        total_bytes: int = 0,
+        storage_dir: str = "",
+        last_health_status: str = "",
+        last_summary: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, "viewer") as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO user_log_bundles (
+                    bundle_id, tenant_id, owner_user_id, name, source_filename,
+                    file_count, total_bytes, storage_dir, last_health_status,
+                    last_summary_json, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                ON CONFLICT(bundle_id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    last_health_status = EXCLUDED.last_health_status,
+                    last_summary_json = EXCLUDED.last_summary_json,
+                    updated_at = EXCLUDED.updated_at
+                WHERE user_log_bundles.tenant_id = EXCLUDED.tenant_id
+                  AND user_log_bundles.owner_user_id = EXCLUDED.owner_user_id
+                """,
+                (
+                    bundle_id,
+                    tenant_id,
+                    owner_user_id,
+                    name.strip(),
+                    source_filename,
+                    int(file_count),
+                    int(total_bytes),
+                    storage_dir,
+                    last_health_status,
+                    json.dumps(last_summary or {}, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            if not cur.rowcount:
+                raise PermissionError(f"Log bundle '{bundle_id}' belongs to another user.")
+        return self.get_user_log_bundle(
+            bundle_id, tenant_id=tenant_id, owner_user_id=owner_user_id
+        ) or {"bundle_id": bundle_id}
+
+    def get_user_log_bundle(
+        self,
+        bundle_id: str,
+        *,
+        tenant_id: str,
+        owner_user_id: str | None = None,
+        role: str = "viewer",
+        include_storage_path: bool = False,
+    ) -> dict[str, Any] | None:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id or "", role) as conn:
+            r = conn.execute(
+                "SELECT * FROM user_log_bundles WHERE bundle_id = %s AND tenant_id = %s",
+                (bundle_id, tenant_id),
+            ).fetchone()
+        if not r:
+            return None
+        if (
+            owner_user_id is not None
+            and role != "platform_admin"
+            and r["owner_user_id"] != owner_user_id
+        ):
+            return None
+        return self._decode_log_bundle_row(r, include_storage_path=include_storage_path)
+
+    def list_user_log_bundles(
+        self,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        role: str = "viewer",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role) as conn:
+            if role == "platform_admin":
+                rows = conn.execute(
+                    "SELECT * FROM user_log_bundles WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM user_log_bundles WHERE tenant_id = %s AND owner_user_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, owner_user_id, limit),
+                ).fetchall()
+        return [self._decode_log_bundle_row(r, include_storage_path=False) for r in rows]
+
+    def delete_user_log_bundle(
+        self,
+        bundle_id: str,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        role: str = "viewer",
+    ) -> bool:
+        with self.tenant_scoped_connection(tenant_id, owner_user_id, role) as conn:
+            if role == "platform_admin":
+                cur = conn.execute(
+                    "DELETE FROM user_log_bundles WHERE bundle_id = %s AND tenant_id = %s",
+                    (bundle_id, tenant_id),
+                )
+            else:
+                cur = conn.execute(
+                    "DELETE FROM user_log_bundles WHERE bundle_id = %s AND tenant_id = %s AND owner_user_id = %s",
+                    (bundle_id, tenant_id, owner_user_id),
+                )
+            return bool(cur.rowcount and cur.rowcount > 0)
+
     def save_message_feedback(
         self,
         *,

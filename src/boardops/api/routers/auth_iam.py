@@ -17,11 +17,12 @@ from boardops.api.schemas import (
     IamUserCreateRequest,
     IamUserUpdateRequest,
     OidcExchangeRequest,
+    PasswordChangeRequest,
     SetupInitializeRequest,
     TenantQuotaUpdateRequest,
 )
 from boardops.auth import ROLE_POLICIES, Principal, can_manage_iam, get_role_policy
-from boardops.auth.crypto import hash_password
+from boardops.auth.crypto import hash_password, verify_password
 from boardops.llm.provider_registry import PROVIDER_PRESETS, ModelProviderRegistry
 from boardops.ops.audit_sink import get_audit_sink
 from boardops.ops.quota import QuotaExceededError
@@ -337,6 +338,67 @@ def auth_me(request: Request) -> dict[str, Any]:
             "policy": pol.model_dump(),
             "quota_exceeded": True,
         }
+
+
+@router.post("/auth/change-password")
+def auth_change_password(
+    req: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """用户自助修改本人登录密码（需交互会话并核验原密码，强制强口令与令牌轮换）。"""
+    principal = _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
+    if principal.role == "guest":
+        raise HTTPException(status_code=403, detail="访客角色不允许修改密码。")
+    if principal.auth_method == "api_key":
+        raise HTTPException(status_code=403, detail="禁止使用 API Key 修改登录密码，请使用交互会话登录。")
+    if req.current_password == req.new_password:
+        raise HTTPException(status_code=400, detail="新密码不能与当前密码相同。")
+    _validate_setup_password(req.new_password)
+
+    store = _api.get_trace_store()
+    user_row = store.get_user_by_id(principal.user_id)
+    if user_row is None or not user_row.get("is_active"):
+        raise HTTPException(status_code=404, detail="当前用户不存在或已停用。")
+
+    if not _api._LOGIN_PBKDF2_SEMAPHORE.acquire(timeout=5.0):
+        raise HTTPException(
+            status_code=503, detail="认证服务繁忙，请稍后重试。", headers={"Retry-After": "2"}
+        )
+    try:
+        if not verify_password(req.current_password, str(user_row.get("password_hash") or "")):
+            raise HTTPException(status_code=400, detail="当前密码不正确。")
+        new_hash = hash_password(req.new_password)
+    finally:
+        _api._LOGIN_PBKDF2_SEMAPHORE.release()
+
+    updated = store.update_user(
+        user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        password_hash=new_hash,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="更新密码失败，用户不存在。")
+
+    auth_svc = _api.get_auth_service()
+    old_tok = _api._extract_bearer_token(request)
+    if old_tok:
+        auth_svc.revoke_jwt(old_tok)
+    cookie_tok = (request.cookies.get("boardops_token") or "").strip()
+    if cookie_tok and cookie_tok != old_tok:
+        auth_svc.revoke_jwt(cookie_tok)
+
+    new_token = auth_svc.issue_jwt(principal)
+    _api._set_auth_cookie(request, response, new_token)
+    store.record_iam_audit(
+        actor_user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        action="password_change",
+        target_id=principal.user_id,
+        detail={"username": principal.username},
+    )
+    return {"changed": True, **_auth_payload(principal, new_token)}
 
 
 @router.get("/auth/api-keys")

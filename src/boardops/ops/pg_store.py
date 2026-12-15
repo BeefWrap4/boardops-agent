@@ -370,6 +370,62 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_pg_llm_providers_tenant ON llm_providers(tenant_id, enabled, is_default)",
+            """
+            CREATE TABLE IF NOT EXISTS kb_collections (
+                collection_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                slug TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                default_security_level INTEGER NOT NULL DEFAULT 0,
+                allowed_depts_json JSONB NOT NULL DEFAULT '["public"]'::jsonb,
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(tenant_id, slug)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_kb_collections_tenant ON kb_collections(tenant_id, updated_at)",
+            """
+            CREATE TABLE IF NOT EXISTS kb_documents (
+                doc_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                collection_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                logical_source_file TEXT NOT NULL,
+                content_type TEXT NOT NULL DEFAULT '',
+                byte_size BIGINT NOT NULL DEFAULT 0,
+                sha256 TEXT NOT NULL DEFAULT '',
+                security_level INTEGER NOT NULL DEFAULT 0,
+                allowed_depts_json JSONB NOT NULL DEFAULT '["public"]'::jsonb,
+                status TEXT NOT NULL DEFAULT 'indexed',
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                index_mode TEXT NOT NULL DEFAULT '',
+                error_message TEXT NOT NULL DEFAULT '',
+                storage_path TEXT NOT NULL DEFAULT '',
+                uploaded_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_kb_documents_col ON kb_documents(tenant_id, collection_id, created_at)",
+            """
+            CREATE TABLE IF NOT EXISTS user_log_bundles (
+                bundle_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                owner_user_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                source_filename TEXT NOT NULL,
+                file_count INTEGER NOT NULL DEFAULT 0,
+                total_bytes BIGINT NOT NULL DEFAULT 0,
+                storage_dir TEXT NOT NULL DEFAULT '',
+                last_health_status TEXT NOT NULL DEFAULT '',
+                last_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_user_log_bundles_owner ON user_log_bundles(tenant_id, owner_user_id, created_at)",
         ]
         self._can_set_role = True
         with self._pool.connection() as conn:
@@ -437,7 +493,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
         self._init_rls_policies()
 
     def _init_rls_policies(self) -> None:
-        """为全部 19 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
+        """为全部 22 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
         all_rls_tables = (
             "chat_sessions",
             "chat_messages",
@@ -458,6 +514,9 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             "session_events",
             "user_plugin_settings",
             "llm_providers",
+            "kb_collections",
+            "kb_documents",
+            "user_log_bundles",
         )
         rls_stmts = [
             """
@@ -482,6 +541,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             ("tool_approval_checkpoints", "owner_user_id", "('platform_admin', 'oncall_admin')"),
             ("api_keys", "user_id", "('platform_admin')"),
             ("message_feedback", "user_id", "('platform_admin', 'oncall_admin')"),
+            ("user_log_bundles", "owner_user_id", "('platform_admin')"),
         )
         for tbl, col, admin_roles_sql in owner_tables:
             rls_stmts.extend(
@@ -555,6 +615,8 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             "action_idempotency_keys",
             "outbox_events",
             "llm_providers",
+            "kb_collections",
+            "kb_documents",
         )
         for tbl in tenant_only_tables:
             rls_stmts.extend(

@@ -1016,46 +1016,33 @@ def test_guardrails_cache_10_chips_workers_and_loop_hardening(tmp_path: Path) ->
 
 
 def test_ui_v43_enterprise_contracts() -> None:
-    from tests._ui_helpers import read_frontend_index_js
+    from tests._ui_helpers import read_unified_spa_html, read_unified_spa_sources
 
     root = Path(__file__).resolve().parents[1]
-    idx_html = (root / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(root)
-    adm_html = (root / "ui" / "admin.html").read_text(encoding="utf-8")
-    adm_js = (root / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
+    spa_html = read_unified_spa_html(root)
+    spa_src = read_unified_spa_sources(root)
 
-    # 严格 CSP：HTML 内严禁残留内联 <script> 代码块或 onclick/onchange/onsubmit 内联事件处理器
-    assert "<script>" not in idx_html and "<script>" not in adm_html
+    # 严格 CSP：构建后 SPA HTML 严禁残留内联 <script> 代码块或 onclick/onchange/onsubmit 内联事件处理器
+    assert "<script>" not in spa_html
     assert (
-        "onclick=" not in idx_html and "onchange=" not in idx_html and "onsubmit=" not in idx_html
+        "onclick=" not in spa_html and "onchange=" not in spa_html and "onsubmit=" not in spa_html
     )
-    assert (
-        "onclick=" not in adm_html and "onchange=" not in adm_html and "onsubmit=" not in adm_html
+    assert "/static/studio/assets/" in spa_html
+
+    # 统一 React+TS 工作台与治理后台关键安全/交互契约
+    assert "logout" in spa_src
+    assert "AbortController" in spa_src
+    assert "ev === 'error'" in spa_src
+    assert 'rel="noopener noreferrer"' in spa_src
+    assert "dangerouslySetInnerHTML" not in spa_src
+    assert "if (!resp.ok)" in spa_src
+    assert "AUTH_MODE=required" in spa_src
+    # 治理后台严格只读，绝不提供后台代审批按钮
+    iam_src = (root / "web" / "src" / "components" / "IamAdminPanel.tsx").read_text(
+        encoding="utf-8"
     )
-    assert 'src="/static/index.js"' in idx_html and 'src="/static/admin.js"' in adm_html
-
-    # index.html + index.js 关键修复契约
-    assert "f.bit_range ?? f.bits" in idx_js
-    assert "f.is_abnormal ?? f.is_anomaly" in idx_js
-    assert "CODEBLK_" in idx_js and "if (!cb) return match;" in idx_js
-    assert 'id="logout-btn"' in idx_html and "function logoutSession()" in idx_js
-    assert '<form id="login-form"' in idx_html
-    assert "evName === 'error'" in idx_js
-    assert "evName === 'plan_update'" in idx_js
-    assert "if (!turn.rawText && ev.answer)" in idx_js
-    assert "resolvedApprovalIds" in idx_js
-    assert "AbortController" in idx_js
-    assert "v5.0" in idx_html
-
-    # admin.html + admin.js 关键修复契约
-    assert "401 · 请先登录后访问监控后台" in adm_js
-    assert "function logoutAdmin()" in adm_js
-    assert 'rel="noopener noreferrer"' in adm_html
-    assert "String(a.risk || '').includes('TAINTED')" in adm_js
-    assert "if (!resp.ok)" in adm_js
-    assert 'id="iam-new-clearance"' in adm_html
-    assert "applyObservabilityLinks" in adm_js
-    assert "v5.0" in adm_html
+    assert "approveInChat" not in iam_src
+    assert "严格只读" in iam_src
 
 
 # ==================== 7. 真实 PostgreSQL 16 FORCE ROW LEVEL SECURITY 集成验证 ====================

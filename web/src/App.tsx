@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { boardopsApi } from './api/client';
+import { AccountSettingsDialog } from './components/AccountSettingsDialog';
 import { ChatWorkbench } from './components/ChatWorkbench';
 import { DifyBridgePanel } from './components/DifyBridgePanel';
+import { IamAdminPanel } from './components/IamAdminPanel';
+import { KnowledgeBasePanel } from './components/KnowledgeBasePanel';
+import { LogInspectorPanel } from './components/LogInspectorPanel';
 import { LoginDialog, RenameSessionDialog } from './components/Modals';
 import { ModelProvidersPanel } from './components/ModelProvidersPanel';
 import { OpsMetricsPanel } from './components/OpsMetricsPanel';
@@ -19,16 +23,34 @@ import type {
   ProviderName,
 } from './types/api';
 
-type StudioTabId = 'chat' | 'trajectory' | 'plugins' | 'providers' | 'ops' | 'dify';
+type MainSectionId = 'chat' | 'trajectory' | 'knowledge' | 'logs' | 'integrations' | 'admin';
+type IntegrationSubTab = 'providers' | 'plugins' | 'dify';
+type AdminSubTab = 'metrics' | 'iam';
 
-const STUDIO_TABS: ReadonlyArray<{ id: StudioTabId; label: string }> = [
-  { id: 'chat', label: '对话与审批' },
-  { id: 'trajectory', label: '轨迹账本' },
-  { id: 'plugins', label: '插件与策略' },
-  { id: 'providers', label: '模型供应商' },
-  { id: 'ops', label: '实时运营' },
-  { id: 'dify', label: 'Dify 桥接' },
+const NAV_ITEMS: ReadonlyArray<{ id: MainSectionId; label: string; path: string }> = [
+  { id: 'chat', label: '对话与排障', path: '/' },
+  { id: 'knowledge', label: '知识库', path: '/knowledge' },
+  { id: 'logs', label: '日志巡检', path: '/logs' },
+  { id: 'integrations', label: '模型与集成', path: '/integrations' },
+  { id: 'admin', label: '运营与治理', path: '/admin' },
 ];
+
+function sectionFromPathname(pathname: string): MainSectionId {
+  const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+  if (clean === '/knowledge') {
+    return 'knowledge';
+  }
+  if (clean === '/logs') {
+    return 'logs';
+  }
+  if (clean === '/integrations') {
+    return 'integrations';
+  }
+  if (clean === '/admin') {
+    return 'admin';
+  }
+  return 'chat';
+}
 
 export function App() {
   const {
@@ -36,6 +58,7 @@ export function App() {
     setupStatus,
     needsSetup,
     loading: authLoading,
+    refreshAuth,
     completeSetup,
     loginWithPassword,
     switchDemoAccount,
@@ -43,24 +66,24 @@ export function App() {
   } = useAuth();
   const chat = useChatStream();
   const tabBaseId = useId();
-  const tabRefs = useRef<Record<StudioTabId, HTMLButtonElement | null>>({
-    chat: null,
-    trajectory: null,
-    plugins: null,
-    providers: null,
-    ops: null,
-    dify: null,
-  });
+  const tabRefs = useRef<Partial<Record<MainSectionId, HTMLButtonElement | null>>>({});
 
-  const [activeTab, setActiveTab] = useState<StudioTabId>('chat');
+  const [activeSection, setActiveSection] = useState<MainSectionId>(() =>
+    sectionFromPathname(window.location.pathname),
+  );
+  const [integrationSubTab, setIntegrationSubTab] = useState<IntegrationSubTab>('providers');
+  const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('metrics');
+
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [models, setModels] = useState<ModelDescriptor[]>([]);
   const [selectedModelKey, setSelectedModelKey] = useState('');
   const [permissionPreset, setPermissionPreset] = useState<PermissionPreset>('guarded_standard');
   const [pluginsCatalog, setPluginsCatalog] = useState<PluginsCatalogPayload | null>(null);
+  const [prefillPrompt, setPrefillPrompt] = useState('');
 
   const [loginOpen, setLoginOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [renamingSession, setRenamingSession] = useState<ChatSession | null>(null);
   const [exitedSetupRoute, setExitedSetupRoute] = useState(false);
 
@@ -77,6 +100,22 @@ export function App() {
       (principal.scopes.includes('*') || principal.scopes.includes('tools:write'))
     );
   }, [principal]);
+
+  const navigateSection = useCallback((next: MainSectionId) => {
+    setActiveSection(next);
+    const navMeta = NAV_ITEMS.find((n) => n.id === next);
+    if (navMeta && window.location.pathname !== navMeta.path) {
+      window.history.pushState({}, '', navMeta.path);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveSection(sectionFromPathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     if (!principal) {
@@ -119,22 +158,35 @@ export function App() {
   }, [loadWorkspaceData]);
 
   useEffect(() => {
-    const active = STUDIO_TABS.find((t) => t.id === activeTab);
-    document.title = `${active?.label ?? 'Studio'} | BoardOps Studio`;
-  }, [activeTab]);
+    const labelMap: Record<MainSectionId, string> = {
+      chat: '对话与排障',
+      trajectory: '轨迹账本',
+      knowledge: '知识库',
+      logs: '日志巡检',
+      integrations: '模型与集成',
+      admin: '运营与治理',
+    };
+    document.title = `${labelMap[activeSection]} | BoardOps-Agent`;
+  }, [activeSection]);
 
   const handleSelectSession = async (sessionId: string) => {
     setActiveSessionId(sessionId);
     await chat.loadSession(sessionId);
+    if (activeSection !== 'chat' && activeSection !== 'trajectory') {
+      navigateSection('chat');
+    }
   };
 
   const handleNewSession = () => {
     setActiveSessionId(null);
     chat.clearConversation();
-    setActiveTab('chat');
+    navigateSection('chat');
   };
 
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (
+    text: string,
+    attachment?: { imageBase64: string; imageMime: string },
+  ) => {
     const [rawProvider, rawModel] = selectedModelKey.includes('::')
       ? selectedModelKey.split('::', 2)
       : ['', ''];
@@ -146,6 +198,8 @@ export function App() {
       provider: (rawProvider || undefined) as ProviderName | undefined,
       model: rawModel || undefined,
       permissionPreset,
+      imageBase64: attachment?.imageBase64,
+      imageMime: attachment?.imageMime,
       onSessionBound: (sid) => setActiveSessionId(sid),
       onCompleted: () => {
         void loadWorkspaceData();
@@ -171,7 +225,7 @@ export function App() {
     await loadWorkspaceData();
     setActiveSessionId(forked.session_id);
     await chat.loadSession(forked.session_id);
-    setActiveTab('chat');
+    navigateSection('chat');
   };
 
   const handleDeleteSession = async (session: ChatSession) => {
@@ -183,27 +237,28 @@ export function App() {
     await loadWorkspaceData();
   };
 
-  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = STUDIO_TABS.findIndex((t) => t.id === activeTab);
+  const handleNavKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const effective = activeSection === 'trajectory' ? 'chat' : activeSection;
+    const idx = NAV_ITEMS.findIndex((t) => t.id === effective);
     if (idx < 0) {
       return;
     }
     let nextIdx = idx;
     if (e.key === 'ArrowRight') {
-      nextIdx = (idx + 1) % STUDIO_TABS.length;
+      nextIdx = (idx + 1) % NAV_ITEMS.length;
     } else if (e.key === 'ArrowLeft') {
-      nextIdx = (idx - 1 + STUDIO_TABS.length) % STUDIO_TABS.length;
+      nextIdx = (idx - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
     } else if (e.key === 'Home') {
       nextIdx = 0;
     } else if (e.key === 'End') {
-      nextIdx = STUDIO_TABS.length - 1;
+      nextIdx = NAV_ITEMS.length - 1;
     } else {
       return;
     }
     e.preventDefault();
-    const nextTab = STUDIO_TABS[nextIdx].id;
-    setActiveTab(nextTab);
-    tabRefs.current[nextTab]?.focus();
+    const nextId = NAV_ITEMS[nextIdx].id;
+    navigateSection(nextId);
+    tabRefs.current[nextId]?.focus();
   };
 
   if (showSetupScreen) {
@@ -213,75 +268,58 @@ export function App() {
         onComplete={async (payload) => {
           await completeSetup(payload);
           setExitedSetupRoute(true);
+          window.history.replaceState({}, '', '/');
         }}
         onEnterStudio={() => {
-          window.history.replaceState({}, '', '/studio');
+          window.history.replaceState({}, '', '/');
           setExitedSetupRoute(true);
         }}
       />
     );
   }
 
+  const highlightedNav = activeSection === 'trajectory' ? 'chat' : activeSection;
+
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-white text-ink">
+      {/* 单一统一产品导航顶栏（彻底消除三套前端跳转割裂） */}
       <header className="h-14 shrink-0 border-b border-line bg-white px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="text-sm font-semibold tracking-tight text-ink whitespace-nowrap">
             BoardOps-Agent
           </h1>
-          <nav
-            aria-label="主工作台切换"
-            className="hidden sm:flex items-center bg-slate-100 p-0.5 rounded-xl text-xs font-medium"
-          >
-            <a
-              href="/"
-              className="px-3 py-1 rounded-lg text-slate-600 hover:text-ink transition whitespace-nowrap"
-            >
-              经典工作台 (ESM)
-            </a>
-            <a
-              href="/studio"
-              aria-current="page"
-              className="px-3 py-1 rounded-lg bg-white text-ink shadow-xs whitespace-nowrap"
-            >
-              Studio (React·TS)
-            </a>
-            <a
-              href="/admin"
-              className="px-3 py-1 rounded-lg text-slate-600 hover:text-ink transition whitespace-nowrap"
-            >
-              监控与 IAM
-            </a>
-          </nav>
+          <span className="hidden md:inline-flex px-2 py-0.5 rounded-full bg-slate-100 text-[11px] text-slate-600 whitespace-nowrap">
+            企业级 AI 研发与运维工作台
+          </span>
         </div>
 
-        <div
+        <nav
           role="tablist"
-          aria-label="Studio 功能视图"
-          onKeyDown={handleTabKeyDown}
+          aria-label="主功能导航"
+          onKeyDown={handleNavKeyDown}
           className="flex items-center gap-1 overflow-x-auto"
         >
-          {STUDIO_TABS.map((tab) => {
-            const selected = activeTab === tab.id;
+          {NAV_ITEMS.map((item) => {
+            const selected = highlightedNav === item.id;
             return (
               <button
-                key={tab.id}
+                key={item.id}
                 ref={(el) => {
-                  tabRefs.current[tab.id] = el;
+                  tabRefs.current[item.id] = el;
                 }}
-                id={`${tabBaseId}-tab-${tab.id}`}
+                id={`${tabBaseId}-tab-${item.id}`}
                 type="button"
                 role="tab"
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => navigateSection(item.id)}
                 className="studio-tab px-3 py-1.5 text-xs font-medium text-muted hover:text-ink whitespace-nowrap transition"
               >
-                {tab.label}
+                {item.label}
               </button>
             );
           })}
-        </div>
+        </nav>
       </header>
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -296,6 +334,7 @@ export function App() {
           onForkSession={(s) => void handleForkSession(s.session_id)}
           onDeleteSession={(s) => void handleDeleteSession(s)}
           onOpenLogin={() => setLoginOpen(true)}
+          onOpenAccountSettings={() => setAccountOpen(true)}
           onSwitchDemo={(username) => {
             void switchDemoAccount(username).then(() => {
               setActiveSessionId(null);
@@ -316,9 +355,9 @@ export function App() {
           ) : !principal ? (
             <div className="flex-1 flex items-center justify-center p-6">
               <div className="max-w-sm w-full rounded-2xl border border-line bg-white p-6 text-center space-y-3 shadow-xs">
-                <h2 className="text-base font-semibold text-ink">请先登录 BoardOps Studio</h2>
+                <h2 className="text-base font-semibold text-ink">请登录 BoardOps-Agent</h2>
                 <p className="text-xs text-muted leading-relaxed">
-                  生产模式严格开启 <code>AUTH_MODE=required</code>，请使用密码登录获取 HttpOnly 会话 Cookie。
+                  生产模式严格开启 <code>AUTH_MODE=required</code>，请使用账号密码登录以访问工作区、知识库与模型网关。
                 </p>
                 <button
                   type="button"
@@ -331,13 +370,8 @@ export function App() {
             </div>
           ) : (
             <>
-              <div
-                role="tabpanel"
-                aria-labelledby={`${tabBaseId}-tab-chat`}
-                hidden={activeTab !== 'chat'}
-                className="flex-1 min-h-0"
-              >
-                {activeTab === 'chat' && (
+              {activeSection === 'chat' && (
+                <div className="flex-1 min-h-0">
                   <ChatWorkbench
                     sessionId={activeSessionId}
                     messages={chat.messages}
@@ -352,7 +386,9 @@ export function App() {
                     onChangePreset={setPermissionPreset}
                     canApproveWrite={canApproveWrite}
                     streamError={chat.streamError}
-                    onSend={(t) => void handleSendMessage(t)}
+                    prefillPrompt={prefillPrompt}
+                    onPrefillConsumed={() => setPrefillPrompt('')}
+                    onSend={(t, att) => void handleSendMessage(t, att)}
                     onCancel={() => void chat.cancelActiveRun()}
                     onApprove={async (ckpt, approved, reason) => {
                       if (!activeSessionId) {
@@ -361,74 +397,126 @@ export function App() {
                       await chat.resolveApproval(activeSessionId, ckpt, approved, reason);
                       await loadWorkspaceData();
                     }}
-                    onJumpTrajectory={() => setActiveTab('trajectory')}
+                    onJumpTrajectory={() => setActiveSection('trajectory')}
+                    onNavigateKnowledge={() => navigateSection('knowledge')}
+                    onNavigateLogs={() => navigateSection('logs')}
                   />
-                )}
-              </div>
+                </div>
+              )}
 
-              <div
-                role="tabpanel"
-                aria-labelledby={`${tabBaseId}-tab-trajectory`}
-                hidden={activeTab !== 'trajectory'}
-                className="flex-1 min-h-0"
-              >
-                {activeTab === 'trajectory' && (
-                  <TrajectoryView
-                    sessionId={activeSessionId}
-                    onForkHere={(sid) => handleForkSession(sid)}
-                  />
-                )}
-              </div>
+              {activeSection === 'trajectory' && (
+                <div className="flex-1 flex flex-col min-h-0">
+                  <div className="px-5 py-2 border-b border-line bg-white flex items-center justify-between text-xs shrink-0">
+                    <span className="font-semibold text-ink">会话追加式轨迹账本与分叉</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('chat')}
+                      className="text-cobalt hover:underline font-medium"
+                    >
+                      ← 返回对话视图
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <TrajectoryView
+                      sessionId={activeSessionId}
+                      onForkHere={(sid) => handleForkSession(sid)}
+                    />
+                  </div>
+                </div>
+              )}
 
-              <div
-                role="tabpanel"
-                aria-labelledby={`${tabBaseId}-tab-plugins`}
-                hidden={activeTab !== 'plugins'}
-                className="flex-1 min-h-0"
-              >
-                {activeTab === 'plugins' && (
-                  <PluginSettingsPanel
-                    catalog={pluginsCatalog}
-                    onReloadCatalog={async () => {
-                      const next = await boardopsApi.getPlugins();
-                      setPluginsCatalog(next);
+              {activeSection === 'knowledge' && (
+                <div className="flex-1 min-h-0">
+                  <KnowledgeBasePanel />
+                </div>
+              )}
+
+              {activeSection === 'logs' && (
+                <div className="flex-1 min-h-0">
+                  <LogInspectorPanel
+                    onSendReportToChat={(prompt) => {
+                      setPrefillPrompt(prompt);
+                      navigateSection('chat');
                     }}
                   />
-                )}
-              </div>
+                </div>
+              )}
 
-              <div
-                role="tabpanel"
-                aria-labelledby={`${tabBaseId}-tab-providers`}
-                hidden={activeTab !== 'providers'}
-                className="flex-1 min-h-0"
-              >
-                {activeTab === 'providers' && (
-                  <ModelProvidersPanel
-                    onProvidersChanged={() => {
-                      void loadWorkspaceData();
-                    }}
-                  />
-                )}
-              </div>
+              {activeSection === 'integrations' && (
+                <div className="flex-1 flex flex-col min-h-0">
+                  <div className="px-6 py-2.5 border-b border-line bg-white flex items-center gap-2 shrink-0">
+                    {(
+                      [
+                        { id: 'providers', label: '模型供应商热配置' },
+                        { id: 'plugins', label: '插件与策略（409 乐观锁）' },
+                        { id: 'dify', label: 'Dify 外部知识库桥接' },
+                      ] as const
+                    ).map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setIntegrationSubTab(sub.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                          integrationSubTab === sub.id
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    {integrationSubTab === 'providers' && (
+                      <ModelProvidersPanel
+                        onProvidersChanged={() => {
+                          void loadWorkspaceData();
+                        }}
+                      />
+                    )}
+                    {integrationSubTab === 'plugins' && (
+                      <PluginSettingsPanel
+                        catalog={pluginsCatalog}
+                        onReloadCatalog={async () => {
+                          const next = await boardopsApi.getPlugins();
+                          setPluginsCatalog(next);
+                        }}
+                      />
+                    )}
+                    {integrationSubTab === 'dify' && <DifyBridgePanel />}
+                  </div>
+                </div>
+              )}
 
-              <div
-                role="tabpanel"
-                aria-labelledby={`${tabBaseId}-tab-ops`}
-                hidden={activeTab !== 'ops'}
-                className="flex-1 min-h-0"
-              >
-                {activeTab === 'ops' && <OpsMetricsPanel />}
-              </div>
-
-              <div
-                role="tabpanel"
-                aria-labelledby={`${tabBaseId}-tab-dify`}
-                hidden={activeTab !== 'dify'}
-                className="flex-1 min-h-0"
-              >
-                {activeTab === 'dify' && <DifyBridgePanel />}
-              </div>
+              {activeSection === 'admin' && (
+                <div className="flex-1 flex flex-col min-h-0">
+                  <div className="px-6 py-2.5 border-b border-line bg-white flex items-center gap-2 shrink-0">
+                    {(
+                      [
+                        { id: 'metrics', label: '实时运营指标' },
+                        { id: 'iam', label: 'IAM 治理与审计账本' },
+                      ] as const
+                    ).map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setAdminSubTab(sub.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                          adminSubTab === sub.id
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    {adminSubTab === 'metrics' && <OpsMetricsPanel />}
+                    {adminSubTab === 'iam' && <IamAdminPanel />}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </main>
@@ -441,6 +529,15 @@ export function App() {
           await loginWithPassword(username, password);
           setActiveSessionId(null);
           chat.clearConversation();
+        }}
+      />
+
+      <AccountSettingsDialog
+        open={accountOpen}
+        principal={principal}
+        onClose={() => setAccountOpen(false)}
+        onAuthRefreshed={() => {
+          void refreshAuth();
         }}
       />
 

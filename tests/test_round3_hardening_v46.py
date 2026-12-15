@@ -202,6 +202,9 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                     "session_events",
                     "user_plugin_settings",
                     "llm_providers",
+                    "kb_collections",
+                    "kb_documents",
+                    "user_log_bundles",
                 ]
                 return _FakeCursor(
                     rows=[
@@ -230,6 +233,9 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                     "session_events",
                     "user_plugin_settings",
                     "llm_providers",
+                    "kb_collections",
+                    "kb_documents",
+                    "user_log_bundles",
                 ]
                 return _FakeCursor(rows=[{"tablename": t} for t in all_tables])
             if "from pg_roles" in low:
@@ -1086,29 +1092,19 @@ def test_p1_13_to_p1_16_bm25_workers_parsers_ui_and_infra(tmp_path: Path) -> Non
     assert any("0x182" in d.child_text for d in docs)
     assert all("FAR_COLUMN_BEYOND_CAP" not in d.child_text for d in docs)
 
-    # P1-16 / P2-13 / Infra 静态契约校验
-    from tests._ui_helpers import read_frontend_index_js
+    # P1-16 / P2-13 / Infra 静态契约校验（已统一至唯一严格 CSP React+TS SPA）
+    from tests._ui_helpers import read_unified_spa_html, read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    adm_html = (PROJECT_ROOT / "ui" / "admin.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
-    adm_js = (PROJECT_ROOT / "ui" / "static" / "admin.js").read_text(encoding="utf-8")
+    spa_html = read_unified_spa_html(PROJECT_ROOT)
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
     nginx_conf = (PROJECT_ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
     dist_df = (PROJECT_ROOT / "Dockerfile.distributed").read_text(encoding="utf-8")
 
-    app_css = (PROJECT_ROOT / "ui" / "static" / "app.css").read_text(encoding="utf-8")
-    assert (
-        "[hidden]{display:none!important}" in app_css
-        or "[hidden] { display: none !important; }" in app_css
-    )
-    assert "<style" not in idx_html and "<style" not in adm_html
-    assert "cdn.tailwindcss.com" not in idx_html and "cdn.tailwindcss.com" not in adm_html
-    assert "cdn.jsdelivr.net" not in adm_html
-    assert "/static/app.css" in idx_html and "/static/app.css" in adm_html
-    assert "/static/vendor/chart.umd.min.js" in adm_html
-    assert "'!hidden'" in idx_js and "'xl:flex'" in idx_js
-    assert "typeof Chart === 'undefined'" in adm_js
-    assert "category_recall" in adm_js and "finetune_ablation?.models" in adm_js
+    assert "<style" not in spa_html
+    assert "cdn.tailwindcss.com" not in spa_html
+    assert "cdn.jsdelivr.net" not in spa_html
+    assert "/static/studio/assets/" in spa_html
+    assert "dangerouslySetInnerHTML" not in spa_src
     assert "location ~* ^/metrics(/|$)" in nginx_conf
     assert 'CMD ["/app/.venv/bin/uvicorn"' in dist_df
 
@@ -1265,30 +1261,21 @@ def test_session_rename_and_jailed_workspace_files_api(
 
 
 def test_benchmark_workbench_ui_v43_contracts() -> None:
-    """验证标杆 Harness 改造后 UI 的现代原生交互契约：Popover API、原生 <dialog>、双 Tab 抽屉、IME 防护、智能默认模型与 SSE 断线续传。"""
-    from tests._ui_helpers import read_frontend_index_js
+    """验证统一 React+TS 产品前端的现代原生交互契约：原生 <dialog>、角色 Tab 导航、IME 防护与 SSE 流式续传。"""
+    from tests._ui_helpers import read_unified_spa_sources
 
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    idx_js = read_frontend_index_js(PROJECT_ROOT)
+    spa_src = read_unified_spa_sources(PROJECT_ROOT)
 
-    # 原生 Popover 菜单 + 无内联脚本/处理器
-    assert 'id="user-menu-popover" popover="auto"' in idx_html
-    assert 'id="attach-menu-popover" popover="auto"' in idx_html
-    assert 'id="permission-preset-picker"' in idx_html
-
-    # 原生非阻塞 <dialog> 确认/重命名弹窗
-    assert '<dialog id="confirm-dialog"' in idx_html
-    assert '<dialog id="rename-dialog"' in idx_html
-    assert "dlg.showModal()" in idx_js
-
-    # 默认收起双 Tab 抽屉（引用与产物 / Harness 遥测）
-    assert 'role="tablist"' in idx_html
-    assert 'id="drawer-tab-artifacts"' in idx_html and 'id="drawer-tab-telemetry"' in idx_html
-    assert 'id="workspace-files-list"' in idx_html
-    assert 'id="session-search-input"' in idx_html
-
-    # 智能默认模型记忆、IME 组合输入防护、知识库直传、SSE Last-Event-ID 断线续传
-    assert "PREF_MODEL_KEY" in idx_js
-    assert "!e.isComposing" in idx_js
-    assert "/rag/v2/documents/upload" in idx_js
-    assert "'Last-Event-ID': cursor" in idx_js
+    # 原生非阻塞 <dialog> 确认/重命名/登录/账号弹窗
+    assert "<dialog" in spa_src
+    assert "showModal()" in spa_src
+    # 权限预设与 IME 中文输入法回车防误触
+    assert "permissionPreset" in spa_src
+    assert "onCompositionStart" in spa_src
+    # 无障碍 tablist 与右侧证据引用抽屉
+    assert 'role="tablist"' in spa_src
+    assert "证据引用" in spa_src
+    assert "KnowledgeBasePanel" in spa_src
+    assert "LogInspectorPanel" in spa_src
+    assert "/knowledge/documents/upload" in spa_src
+    assert "Last-Event-ID" in spa_src

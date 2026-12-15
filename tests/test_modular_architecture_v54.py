@@ -146,26 +146,49 @@ def test_pillar3_storage_repository_protocol_and_mixin_parity(tmp_path: Path) ->
 
 
 def test_pillar4_frontend_native_es_modules_structure() -> None:
-    """Pillar 4: 验证前端零构建原生 ES Modules 拆分、HTML type='module' 挂载与全目录静态扫描契约。"""
-    idx_html = (PROJECT_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    assert '<script type="module" src="/static/index.js"></script>' in idx_html
-
-    app_dir = PROJECT_ROOT / "ui" / "static" / "app"
-    expected_mods = {
-        "state.js",
-        "utils.js",
-        "drawer_and_model.js",
-        "auth_and_plugins.js",
-        "sessions_and_telemetry.js",
-        "messages_and_hitl.js",
-        "stream_and_modals.js",
-    }
-    actual_mods = {p.name for p in app_dir.glob("*.js")}
-    assert expected_mods.issubset(actual_mods), f"Missing ES modules: {expected_mods - actual_mods}"
-
-    entry_lines = (
-        (PROJECT_ROOT / "ui" / "static" / "index.js").read_text(encoding="utf-8").splitlines()
+    """Pillar 4: 验证 v7.0 统一 React 19 + TypeScript 5 模块化 SPA 架构与旧版双前端彻底退役。"""
+    spa_html = (PROJECT_ROOT / "ui" / "static" / "studio" / "index.html").read_text(
+        encoding="utf-8"
     )
-    assert len(entry_lines) < 700, (
-        f"Entry index.js should stay lean after ESM split, got {len(entry_lines)} lines"
+    assert '<script type="module"' in spa_html
+    assert 'style="' not in spa_html
+
+    # 旧版双轨静态前端文件必须彻底退役，杜绝补丁式双界面并存
+    for retired in (
+        PROJECT_ROOT / "ui" / "index.html",
+        PROJECT_ROOT / "ui" / "admin.html",
+        PROJECT_ROOT / "ui" / "static" / "index.js",
+        PROJECT_ROOT / "ui" / "static" / "admin.js",
+        PROJECT_ROOT / "ui" / "static" / "app.css",
+        PROJECT_ROOT / "ui" / "static" / "app",
+        PROJECT_ROOT / "ui" / "src",
+    ):
+        assert not retired.exists(), f"Legacy UI path must be retired: {retired}"
+
+    # 统一 React+TS 工作台核心模块化组件拆分契约
+    comp_dir = PROJECT_ROOT / "web" / "src" / "components"
+    expected_components = {
+        "Sidebar.tsx",
+        "ChatWorkbench.tsx",
+        "MarkdownRenderer.tsx",
+        "TrajectoryView.tsx",
+        "KnowledgeBasePanel.tsx",
+        "LogInspectorPanel.tsx",
+        "ModelProvidersPanel.tsx",
+        "PluginSettingsPanel.tsx",
+        "DifyBridgePanel.tsx",
+        "OpsMetricsPanel.tsx",
+        "IamAdminPanel.tsx",
+        "AccountSettingsDialog.tsx",
+        "SetupWizard.tsx",
+        "Modals.tsx",
+    }
+    actual_components = {p.name for p in comp_dir.glob("*.tsx")}
+    assert expected_components.issubset(actual_components), (
+        f"Missing unified SPA components: {expected_components - actual_components}"
+    )
+
+    app_lines = (PROJECT_ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8").splitlines()
+    assert len(app_lines) < 700, (
+        f"Entry App.tsx should stay lean with component decomposition, got {len(app_lines)} lines"
     )
