@@ -1577,11 +1577,17 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
                         if not mname or "embed" in mname or "bge-" in mname:
                             continue
                         size_gb = round(float(item.get("size", 0)) / (1024**3), 1)
-                        tag = (
-                            "专有 DPO 8B · 推荐"
-                            if "v2-dpo" in mname
-                            else ("专有 SFT 8B" if "boardops" in mname else "本地私有模型")
-                        )
+                        low_m = mname.lower()
+                        if "v2-dpo" in low_m:
+                            tag = "专有 DPO 8B · 推荐"
+                        elif "boardops" in low_m:
+                            tag = "专有 SFT 8B"
+                        elif "qwen4" in low_m or "qwen3.6" in low_m:
+                            tag = "旗舰多模态 MoE · 本地"
+                        elif "qwen3.5" in low_m or "vl" in low_m:
+                            tag = "原生多模态 · 视觉"
+                        else:
+                            tag = "本地私有模型"
                         local_models.append(
                             {
                                 "provider": "local",

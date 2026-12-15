@@ -215,7 +215,12 @@ def main() -> None:
     finally:
         es_store.close()
 
-    q_client = QdrantClient(url=settings.qdrant_url, timeout=30.0, check_compatibility=False)
+    q_client = QdrantClient(
+        url=settings.qdrant_url,
+        api_key=settings.qdrant_api_key or None,
+        timeout=30.0,
+        check_compatibility=False,
+    )
     q_store = QdrantRetrievalStore(
         q_client, args.qdrant_collection, use_native_hybrid=True, owns_client=True
     )

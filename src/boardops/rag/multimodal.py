@@ -251,7 +251,16 @@ class MultimodalHardwareAnalyzer:
             cand_local_m == self.settings.local_llm_model
             and not any(
                 tag in cand_local_m.lower()
-                for tag in ("llava", "vl", "vision", "minicpm-v", "gemma3", "qwen3.5", "qwen3.6")
+                for tag in (
+                    "llava",
+                    "vl",
+                    "vision",
+                    "minicpm-v",
+                    "gemma3",
+                    "qwen3.5",
+                    "qwen3.6",
+                    "qwen4",
+                )
             )
         ):
             active_model = (self.settings.local_vision_model or "").strip() or "qwen3.5:9b"
