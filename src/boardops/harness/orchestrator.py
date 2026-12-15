@@ -627,8 +627,12 @@ class UnifiedChatOrchestrator:
             }
             return
 
+        explicit_rag = bool(re.match(r"^/rag(?:\s+|$)", safe_message.strip(), flags=re.IGNORECASE))
+
         # 6. 路由 B：确定性寄存器十六进制位域解码（/decode 或上下文继承解码，归属 boardops-diagnostics）
-        reg_target = self._infer_register_decode_target(safe_message, history_text)
+        reg_target = (
+            None if explicit_rag else self._infer_register_decode_target(safe_message, history_text)
+        )
         if reg_target is not None:
             if not diag_on:
                 msg_off = (
@@ -728,8 +732,12 @@ class UnifiedChatOrchestrator:
             }
             return
 
-        # 7. 检测单板故障诊断 / 轻量多 Agent 会诊 / 对话内高危写审批意图
-        detected_sid = self._detect_scenario_id(safe_message, scenario_id, history_text)
+        # 7. 检测单板故障诊断 / 轻量多 Agent 会诊 / 对话内高危写审批意图（显式 /rag 命令直通知识库检索，不被演示诊断场景劫持）
+        detected_sid = (
+            None
+            if explicit_rag
+            else self._detect_scenario_id(safe_message, scenario_id, history_text)
+        )
         wants_multi = (
             safe_message.strip().lower().startswith("/multi")
             or detected_sid == "dual_fault_out_of_order_pwr_first"

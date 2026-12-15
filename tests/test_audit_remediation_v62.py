@@ -984,3 +984,79 @@ def test_v62_ollama_qwen35_vision_disables_reasoning_effort(
     assert res.model == "qwen3.5:9b"
     assert res.analysis_markdown == "SPI 时序：t_SCLK=50ns"
     assert captured_kwargs["extra_body"] == {"think": False, "reasoning_effort": "none"}
+
+
+def test_v62_explicit_rag_slash_command_not_hijacked_by_diagnostics(tmp_path: Path) -> None:
+    """显式 /rag 命令即使包含 I2C 死锁等诊断关键词，也不应被演示诊断场景劫持。"""
+    import types
+
+    from boardops.harness.hooks import HarnessHookRunner
+    from boardops.harness.orchestrator import UnifiedChatOrchestrator
+    from boardops.harness.registry import PluginRegistry
+    from boardops.ops.redis_layer import RedisDistributedLayer
+    from boardops.ops.security import ACLContext
+    from boardops.ops.trace_store import TraceAndMemoryStore
+    from boardops.simulator.board_sim import build_builtin_scenarios
+    from boardops.tools.mcp_client import MCPHardwareToolClient
+
+    store = TraceAndMemoryStore(tmp_path / "rag_route.db")
+    reg = PluginRegistry()
+    hooks = HarnessHookRunner(reg)
+    rag_called: list[str] = []
+
+    class _FakeRag:
+        rag_backend = "elasticsearch"
+        reranker = None
+
+        def query_stream(self, q: str, **_kwargs: Any):
+            rag_called.append(q)
+            yield {
+                "event": "citations",
+                "citations": [
+                    {
+                        "source_file": "telecom_sops/ti_scpa069_i2c_stuck_bus_sop.pdf",
+                        "page": 3,
+                        "score": 0.91,
+                        "text": "Send 9 SCL clock pulses and a STOP condition.",
+                    }
+                ],
+                "retrieve_ms": 12.3,
+                "cache_hit": False,
+                "cache_similarity": 0.0,
+            }
+            yield {"event": "token", "delta": "按 TI SCPA069 发送 9 个 SCL 脉冲与 STOP 信号恢复。"}
+            yield {
+                "event": "done",
+                "provider": "local",
+                "model": "qwen3.6:35b-a3b",
+                "ttft_ms": 20.0,
+                "generate_ms": 50.0,
+            }
+
+    fake_agent = types.SimpleNamespace(
+        run=lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("Diagnostics must not hijack /rag")
+        )
+    )
+    orch = UnifiedChatOrchestrator(
+        registry=reg,
+        hook_runner=hooks,
+        scenarios=build_builtin_scenarios(),
+        rag_engine=_FakeRag(),  # type: ignore[arg-type]
+        diagnosis_agent=fake_agent,  # type: ignore[arg-type]
+        trace_store=store,
+        redis_layer=RedisDistributedLayer(""),
+        mcp_client=MCPHardwareToolClient(""),
+    )
+    events = list(
+        orch.stream_chat(
+            session_id="s-rag-explicit",
+            message="/rag I2C 总线 SDA 拉低导致 Stuck Bus 死锁时，TI SCPA069 建议如何恢复？",
+            acl_context=ACLContext(user_dept="admin", security_clearance=2, role="platform_admin"),
+        )
+    )
+    assert len(rag_called) == 1
+    assert "SCPA069" in rag_called[0]
+    assert any(
+        ev.get("event") == "done" and "SCPA069" in str(ev.get("answer", "")) for ev in events
+    )
