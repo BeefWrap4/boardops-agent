@@ -66,17 +66,20 @@ def collect_issue_triage_evidence(
     oam_gateway: StationOAMGateway | None = None,
     include_code_forensics: bool = True,
     repo_root: Path | None = None,
+    custom_tickets: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """针对测试/现网问题单执行确定性多源取证（日志 + OAM 只读脚本 + 主备版本 + 位域解码 + 故障树）。"""
+    """针对测试/现网问题单执行确定性多源取证（优先查项目自建真实问题单，并联合日志 + OAM + 位域解码 + 代码回归）。"""
     gw = oam_gateway or get_station_oam_gateway()
     tid = str(ticket_id or "").strip().upper()
-    ticket = BUILTIN_ISSUE_TICKETS.get(tid)
+    custom_map = {str(k).upper(): v for k, v in (custom_tickets or {}).items()}
+    ticket = custom_map.get(tid) or BUILTIN_ISSUE_TICKETS.get(tid)
 
     if not tid and not symptom:
+        avail = list(custom_map.values()) + list_issue_tickets()
         return {
             "ok": True,
-            "available_tickets": list_issue_tickets(),
-            "hint": "请指定 ticket_id（如 ISS-2026-0109 / ISS-2025-0814）或提供自定义 symptom + target_module + log_bundle_id。",
+            "available_tickets": avail,
+            "hint": "请指定项目问题单 ticket_id 或提供自定义 symptom + target_module + log_bundle_id。",
         }
 
     eff_module = (

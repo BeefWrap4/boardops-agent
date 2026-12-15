@@ -19,6 +19,7 @@ export interface StreamingDraft {
 
 export interface SendMessageParams {
   sessionId: string | null;
+  projectId?: string;
   message: string;
   enabledPlugins: string[];
   provider?: ProviderName;
@@ -114,6 +115,7 @@ export function useChatStream() {
         signal: controller.signal,
         body: {
           session_id: params.sessionId || undefined,
+          project_id: params.projectId || undefined,
           message: trimmed,
           enabled_plugins: params.enabledPlugins,
           provider: params.provider,

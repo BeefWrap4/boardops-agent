@@ -10,6 +10,7 @@ import { LoginDialog, RenameSessionDialog } from './components/Modals';
 import { ModelProvidersPanel } from './components/ModelProvidersPanel';
 import { OpsMetricsPanel } from './components/OpsMetricsPanel';
 import { PluginSettingsPanel } from './components/PluginSettingsPanel';
+import { ProjectsPanel } from './components/ProjectsPanel';
 import { SetupWizard } from './components/SetupWizard';
 import { Sidebar } from './components/Sidebar';
 import { TrajectoryView } from './components/TrajectoryView';
@@ -20,15 +21,24 @@ import type {
   ModelDescriptor,
   PermissionPreset,
   PluginsCatalogPayload,
+  ProjectRecord,
   ProviderName,
 } from './types/api';
 
-type MainSectionId = 'chat' | 'trajectory' | 'knowledge' | 'logs' | 'integrations' | 'admin';
+type MainSectionId =
+  | 'chat'
+  | 'trajectory'
+  | 'projects'
+  | 'knowledge'
+  | 'logs'
+  | 'integrations'
+  | 'admin';
 type IntegrationSubTab = 'providers' | 'plugins' | 'dify';
 type AdminSubTab = 'metrics' | 'iam';
 
 const NAV_ITEMS: ReadonlyArray<{ id: MainSectionId; label: string; path: string }> = [
   { id: 'chat', label: '对话与排障', path: '/' },
+  { id: 'projects', label: '项目空间', path: '/projects' },
   { id: 'knowledge', label: '知识库', path: '/knowledge' },
   { id: 'logs', label: '日志巡检', path: '/logs' },
   { id: 'integrations', label: '模型与集成', path: '/integrations' },
@@ -37,6 +47,9 @@ const NAV_ITEMS: ReadonlyArray<{ id: MainSectionId; label: string; path: string 
 
 function sectionFromPathname(pathname: string): MainSectionId {
   const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+  if (clean === '/projects') {
+    return 'projects';
+  }
   if (clean === '/knowledge') {
     return 'knowledge';
   }
@@ -75,6 +88,8 @@ export function App() {
   const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('metrics');
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [models, setModels] = useState<ModelDescriptor[]>([]);
   const [selectedModelKey, setSelectedModelKey] = useState('');
@@ -120,17 +135,22 @@ export function App() {
   const loadWorkspaceData = useCallback(async () => {
     if (!principal) {
       setSessions([]);
+      setProjects([]);
       setPluginsCatalog(null);
       setModels([]);
       return;
     }
-    const [sessRes, modelRes, plugRes] = await Promise.allSettled([
-      boardopsApi.listSessions(50),
+    const [sessRes, modelRes, plugRes, projRes] = await Promise.allSettled([
+      boardopsApi.listSessions(50, activeProjectId || undefined),
       boardopsApi.getModels(),
       boardopsApi.getPlugins(),
+      boardopsApi.listProjects(),
     ]);
     if (sessRes.status === 'fulfilled') {
       setSessions(sessRes.value);
+    }
+    if (projRes.status === 'fulfilled') {
+      setProjects(projRes.value.projects || []);
     }
     if (modelRes.status === 'fulfilled') {
       const list = modelRes.value.models || [];
@@ -151,7 +171,7 @@ export function App() {
     if (plugRes.status === 'fulfilled') {
       setPluginsCatalog(plugRes.value);
     }
-  }, [principal, selectedModelKey]);
+  }, [activeProjectId, principal, selectedModelKey]);
 
   useEffect(() => {
     void loadWorkspaceData();
@@ -161,6 +181,7 @@ export function App() {
     const labelMap: Record<MainSectionId, string> = {
       chat: '对话与排障',
       trajectory: '轨迹账本',
+      projects: '项目空间',
       knowledge: '知识库',
       logs: '日志巡检',
       integrations: '模型与集成',
@@ -193,6 +214,7 @@ export function App() {
     const enabled = pluginsCatalog?.default_enabled || ['boardops-rag', 'boardops-diagnostics'];
     await chat.sendMessage({
       sessionId: activeSessionId,
+      projectId: activeProjectId || undefined,
       message: text,
       enabledPlugins: enabled,
       provider: (rawProvider || undefined) as ProviderName | undefined,
@@ -288,9 +310,29 @@ export function App() {
           <h1 className="text-sm font-semibold tracking-tight text-ink whitespace-nowrap">
             BoardOps-Agent
           </h1>
-          <span className="hidden md:inline-flex px-2 py-0.5 rounded-full bg-slate-100 text-[11px] text-slate-600 whitespace-nowrap">
-            企业级 AI 研发与运维工作台
-          </span>
+          {principal && projects.length > 0 ? (
+            <select
+              aria-label="当前激活项目工作区"
+              value={activeProjectId}
+              onChange={(e) => {
+                setActiveProjectId(e.target.value);
+                setActiveSessionId(null);
+                chat.clearConversation();
+              }}
+              className="hidden sm:inline-flex rounded-lg border border-line bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-ink max-w-[180px]"
+            >
+              <option value="">全部工作区（默认）</option>
+              {projects.map((p) => (
+                <option key={p.project_id} value={p.project_id}>
+                  项目：{p.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="hidden md:inline-flex px-2 py-0.5 rounded-full bg-slate-100 text-[11px] text-slate-600 whitespace-nowrap">
+              企业级 AI 研发与运维工作台
+            </span>
+          )}
         </div>
 
         <nav
@@ -422,6 +464,24 @@ export function App() {
                       onForkHere={(sid) => handleForkSession(sid)}
                     />
                   </div>
+                </div>
+              )}
+
+              {activeSection === 'projects' && (
+                <div className="flex-1 min-h-0">
+                  <ProjectsPanel
+                    activeProjectId={activeProjectId}
+                    onActivateProjectAndChat={(pid, prompt) => {
+                      setActiveProjectId(pid);
+                      setActiveSessionId(null);
+                      chat.clearConversation();
+                      if (prompt) {
+                        setPrefillPrompt(prompt);
+                      }
+                      navigateSection('chat');
+                    }}
+                    onProjectsChanged={() => void loadWorkspaceData()}
+                  />
                 </div>
               )}
 

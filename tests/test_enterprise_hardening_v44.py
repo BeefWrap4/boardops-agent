@@ -32,14 +32,12 @@ from boardops.config import Settings, get_settings
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.loop import UniversalAgentLoop
 from boardops.harness.mcp_hub import validate_external_url
-from boardops.harness.orchestrator import UnifiedChatOrchestrator
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.sandbox import DockerSandboxExecutor, SubprocessASTSandbox
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.llm.client import LLMGateway, ToolCallChunk
 from boardops.ops.guardrails import redact_sensitive_info
 from boardops.ops.quota import FinOpsQuotaManager
-from boardops.ops.redis_layer import RedisDistributedLayer
 from boardops.ops.security import ACLContext
 from boardops.ops.semantic_cache import extract_cache_entity_signature
 from boardops.ops.trace_store import TraceAndMemoryStore
@@ -49,7 +47,6 @@ from boardops.rag.hybrid_v2 import HardwareBM25Index, HybridRAGv2
 from boardops.rag.multimodal import MultimodalAnalysisResult
 from boardops.rag.parser import StructuredChunk, extract_hardware_entities
 from boardops.simulator.board_sim import AlarmEvent, build_builtin_scenarios
-from boardops.tools.mcp_client import MCPHardwareToolClient
 from boardops.tools.mcp_server import build_mcp_http_app, set_audit_store
 from boardops.workers.alarm_worker import AlarmStormWindowBuffer
 from boardops.workers.ingest_worker import process_ingest_event
@@ -306,61 +303,38 @@ def test_formerly_crashing_routes_multimodal_and_registered_tools(
     assert alm_out["ok"] is True
     assert alm_out["summary"]["raw_event_count"] > 0
 
-    # 2) 验证多模态 orchestrator 读取 mm_res.analysis_markdown 且校验非法 base64 / MIME
-    store = TraceAndMemoryStore(tmp_path / "orch_mm.db")
-    try:
-        orch = UnifiedChatOrchestrator(
-            registry=PluginRegistry(),
-            hook_runner=PolicyHookEngine(PluginRegistry()),
-            scenarios=scenarios,
-            rag_engine=None,  # type: ignore[arg-type]
-            diagnosis_agent=None,  # type: ignore[arg-type]
-            trace_store=store,
-            redis_layer=RedisDistributedLayer(""),
-            mcp_client=MCPHardwareToolClient(""),
-        )
-
-        class _FakeAnalyzer:
-            def analyze_image_bytes(self, *args: Any, **kwargs: Any) -> MultimodalAnalysisResult:
-                return MultimodalAnalysisResult(
-                    provider="gemini",
-                    model="gemini-4-hydrogen",
-                    question="q",
-                    latency_ms=12.5,
-                    analysis_markdown="### 波形结论\nCS* 建立时间正常。",
-                    source_label="chat_uploaded_image",
-                )
-
-        monkeypatch.setattr(
-            "boardops.harness.orchestrator.MultimodalHardwareAnalyzer", _FakeAnalyzer
-        )
-        valid_png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode("ascii")
-        evs = list(
-            orch.stream_chat(
-                session_id="sess_mm_1",
-                message="分析波形",
-                image_base64=valid_png,
-                image_mime="image/png",
-                tenant_id="tenant_mm",
-                owner_user_id="u_mm",
+    # 2) 验证统一 ToolHub 多模态读图工具读取 mm_res.analysis_markdown 且校验非法 base64 / MIME
+    class _FakeAnalyzer:
+        def analyze_image_bytes(self, *args: Any, **kwargs: Any) -> MultimodalAnalysisResult:
+            return MultimodalAnalysisResult(
+                provider="gemini",
+                model="gemini-4-hydrogen",
+                question="q",
+                latency_ms=12.5,
+                analysis_markdown="### 波形结论\nCS* 建立时间正常。",
+                source_label="chat_uploaded_image",
             )
-        )
-        done_ev = [e for e in evs if e.get("event") == "done"][-1]
-        assert "波形结论" in done_ev["answer"]
 
-        bad_evs = list(
-            orch.stream_chat(
-                session_id="sess_mm_bad",
-                message="分析波形",
-                image_base64="!!!NOT_BASE64!!!",
-                image_mime="image/png",
-                tenant_id="tenant_mm",
-                owner_user_id="u_mm",
-            )
-        )
-        assert any(e.get("event") == "error" for e in bad_evs)
-    finally:
-        store.close()
+    monkeypatch.setattr(
+        "boardops.plugins_builtin.boardops_adapters.MultimodalHardwareAnalyzer", _FakeAnalyzer
+    )
+    valid_png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode("ascii")
+    mm_desc = hub.get("boardops-rag__analyze_hardware_diagram")
+    assert mm_desc is not None
+    ok_mm = hub.invoke(
+        mm_desc,
+        {"question": "分析波形"},
+        {"extra_payload": {"image_base64": valid_png, "image_mime": "image/png"}},
+    )
+    assert ok_mm["ok"] is True
+    assert "波形结论" in ok_mm["analysis_markdown"]
+
+    bad_mm = hub.invoke(
+        mm_desc,
+        {"question": "分析波形"},
+        {"extra_payload": {"image_base64": "!!!NOT_BASE64!!!", "image_mime": "image/png"}},
+    )
+    assert bad_mm["ok"] is False
 
     # 3) 验证 6 条曾崩溃的 FastAPI 路由（Mock 掉真实 LLM 推理，端到端走真实路由 + 鉴权 + Store 落盘）
     class _FakeRagV2:

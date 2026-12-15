@@ -171,10 +171,12 @@ class ChatSessionCreateRequest(BaseModel):
     enabled_plugins: list[str] | None = None
     model_provider: ProviderName = "local"
     model_name: str = Field(default="", max_length=128)
+    project_id: str | None = Field(default=None, max_length=64)
 
 
 class ChatStreamRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=128)
+    project_id: str | None = Field(default=None, max_length=64)
     message: str = Field(min_length=1, max_length=12000)
     enabled_plugins: list[str] | None = None
     provider: ProviderName | None = None
@@ -284,3 +286,66 @@ class KbCollectionCreateRequest(BaseModel):
     description: str = Field(default="", max_length=500)
     default_security_level: int = Field(default=0, ge=0, le=2)
     allowed_depts: list[str] = Field(default_factory=lambda: ["public"], max_length=16)
+
+
+class ProjectCreateRequest(BaseModel):
+    """一等项目工作区创建请求体（隔离代码仓、知识库集合、SVD/YAML 寄存器、问题单与南向连接）。"""
+
+    name: str = Field(min_length=1, max_length=80)
+    slug: str | None = Field(default=None, max_length=64)
+    description: str = Field(default="", max_length=500)
+    repo_path: str = Field(default="", max_length=512)
+    repo_git_url: str = Field(default="", max_length=512)
+    kb_collection_ids: list[str] = Field(default_factory=list, max_length=32)
+    default_plugins: list[str] = Field(default_factory=list, max_length=16)
+
+
+class ProjectUpdateRequest(BaseModel):
+    """项目工作区热更新请求体。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    repo_path: str | None = Field(default=None, max_length=512)
+    repo_git_url: str | None = Field(default=None, max_length=512)
+    kb_collection_ids: list[str] | None = Field(default=None, max_length=32)
+    default_plugins: list[str] | None = Field(default=None, max_length=16)
+
+
+class ProjectTicketCreateRequest(BaseModel):
+    """项目级自定义问题单创建请求体。"""
+
+    ticket_id: str | None = Field(default=None, max_length=48)
+    title: str = Field(min_length=1, max_length=160)
+    symptom: str = Field(default="", max_length=2000)
+    target_module: str = Field(default="", max_length=80)
+    upstream_module: str = Field(default="", max_length=80)
+    reported_version: str = Field(default="", max_length=64)
+    log_bundle_id: str = Field(default="", max_length=80)
+    severity: Literal["low", "medium", "high", "critical"] = "medium"
+    source: str = Field(default="manual", max_length=64)
+
+
+class ProjectTicketUpdateRequest(BaseModel):
+    """项目问题单状态/内容更新请求体。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    symptom: str | None = Field(default=None, max_length=2000)
+    status: Literal["open", "investigating", "resolved"] | None = None
+    severity: Literal["low", "medium", "high", "critical"] | None = None
+    log_bundle_id: str | None = Field(default=None, max_length=80)
+
+
+class SouthboundConnectionCreateRequest(BaseModel):
+    """真实南向设备连接（SSH / HTTP Webhook / 可选沙箱）创建请求体。"""
+
+    project_id: str = Field(default="", max_length=64)
+    name: str = Field(min_length=1, max_length=80)
+    driver_type: Literal["ssh", "http_webhook", "simulated_lab"] = "ssh"
+    host: str = Field(default="", max_length=255)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str = Field(default="", max_length=128)
+    auth_kind: Literal["private_key", "bearer_token", "none"] = "private_key"
+    secret: str = Field(default="", max_length=8192)
+    readonly_whitelist: list[str] = Field(default_factory=list, max_length=64)
+    max_sessions: int = Field(default=3, ge=1, le=20)
+    timeout_sec: float = Field(default=15.0, ge=2.0, le=120.0)

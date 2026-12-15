@@ -92,8 +92,12 @@ def _has_symlink_component(root: Path, rel_path: str) -> bool:
 
 
 @router.get("/chat/sessions")
-def list_chat_sessions(request: Request, limit: int = 50) -> list[dict[str, Any]]:
-    """查询当前已认证用户本人的持久化多轮对话列表（严格按 tenant_id + owner_user_id / PG RLS 隔离）。"""
+def list_chat_sessions(
+    request: Request,
+    limit: int = 50,
+    project_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """查询当前已认证用户本人的持久化多轮对话列表（支持按 project_id 过滤，严格按 tenant_id + owner_user_id / PG RLS 隔离）。"""
     principal = _api._resolve_principal(request)
     _api._require_scope(principal, "chat")
     return _api.get_trace_store().list_chat_sessions(
@@ -101,12 +105,13 @@ def list_chat_sessions(request: Request, limit: int = 50) -> list[dict[str, Any]
         tenant_id=principal.tenant_id,
         owner_user_id=principal.user_id,
         role=principal.role,
+        project_id=project_id,
     )
 
 
 @router.post("/chat/sessions")
 def create_chat_session(req: ChatSessionCreateRequest, request: Request) -> dict[str, Any]:
-    """创建一个归属于当前 Principal 的新多轮对话会话。"""
+    """创建一个归属于当前 Principal 的新多轮对话会话（可选绑定至指定项目工作区）。"""
     principal = _api._resolve_principal(request)
     _api._require_scope(principal, "chat")
     _api._enforce_demo_rate_limit(request)
@@ -120,6 +125,7 @@ def create_chat_session(req: ChatSessionCreateRequest, request: Request) -> dict
         model_provider=req.model_provider,
         model_name=req.model_name or _api.get_settings().resolve_default_model(req.model_provider),
         acl=acl.model_dump(),
+        project_id=(req.project_id or "").strip() or None,
         tenant_id=principal.tenant_id,
         owner_user_id=principal.user_id,
         role=principal.role,
@@ -927,6 +933,7 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
                 model=eff_model,
                 use_cache=req.use_cache,
                 extra_payload={
+                    "project_id": req.project_id,
                     "scenario_id": req.scenario_id,
                     "preset_diagram_id": req.preset_diagram_id,
                     "image_base64": req.image_base64,

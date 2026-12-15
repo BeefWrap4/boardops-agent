@@ -36,6 +36,7 @@ export interface AuthPayload {
 
 export interface ChatSession {
   session_id: string;
+  project_id?: string;
   title: string;
   enabled_plugins: string[];
   model_provider: string;
@@ -500,4 +501,103 @@ export interface DifyWorkflowDslPayload {
   yaml: string;
   knowledge_bases: DifyKnowledgeBaseInfo[];
   routing_boundary: RoutingBoundaryItem[];
+}
+
+export interface ProjectRecord {
+  project_id: string;
+  tenant_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  repo_path: string;
+  repo_git_url: string;
+  kb_collection_ids: string[];
+  default_plugins: string[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  register_count?: number;
+  ticket_count?: number;
+  connection_count?: number;
+}
+
+export interface ProjectsListPayload {
+  projects: ProjectRecord[];
+  can_write: boolean;
+  can_manage_connections: boolean;
+  default_ssh_whitelist: string[];
+  default_http_paths: string[];
+}
+
+export interface ProjectRegisterDef {
+  reg_def_id: string;
+  tenant_id: string;
+  project_id: string;
+  schema_id: string;
+  device_name: string;
+  register_name: string;
+  address: string;
+  bit_width: number;
+  read_only: boolean;
+  source_format: string;
+  source_filename: string;
+  datasheet_ref: string;
+  fields: Array<{
+    name: string;
+    msb: number;
+    lsb: number;
+    description: string;
+    value_map: Record<string, string>;
+    abnormal_values: number[];
+  }>;
+  created_at: string;
+}
+
+export interface ProjectTicketRecord {
+  ticket_id: string;
+  tenant_id: string;
+  project_id: string;
+  title: string;
+  symptom: string;
+  target_module: string;
+  upstream_module: string;
+  reported_version: string;
+  log_bundle_id: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  status: 'open' | 'investigating' | 'resolved';
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SouthboundConnectionRecord {
+  connection_id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  driver_type: 'ssh' | 'http_webhook' | 'simulated_lab';
+  host: string;
+  port: number;
+  username: string;
+  auth_kind: string;
+  has_secret: boolean;
+  secret_masked: string;
+  readonly_whitelist: string[];
+  max_sessions: number;
+  timeout_sec: number;
+  enabled: boolean;
+  last_health_status: string;
+  last_health_latency_ms: number | null;
+  last_health_error: string;
+  last_checked_at: string;
+}
+
+export interface SouthboundTestResult {
+  ok: boolean;
+  driver_type: string;
+  target: string;
+  latency_ms: number;
+  message: string;
+  error: string;
+  connection: SouthboundConnectionRecord | null;
 }

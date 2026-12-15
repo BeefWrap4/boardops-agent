@@ -1347,3 +1347,585 @@ class SqliteHarnessRepoMixin:
             bucket=bucket,
             now=now_utc,
         )
+
+    # ==================== v7.0 Phase 3 项目工作区、自定义寄存器字典、问题单与南向连接 ====================
+
+    @staticmethod
+    def _row_to_project(r: sqlite3.Row) -> dict[str, Any]:
+        col_names = set(r.keys())
+        d: dict[str, Any] = {
+            "project_id": r["project_id"],
+            "tenant_id": r["tenant_id"],
+            "slug": r["slug"],
+            "name": r["name"],
+            "description": r["description"],
+            "repo_path": r["repo_path"],
+            "repo_git_url": r["repo_git_url"],
+            "kb_collection_ids": json.loads(r["kb_collection_ids_json"] or "[]"),
+            "default_plugins": json.loads(r["default_plugins_json"] or "[]"),
+            "created_by": r["created_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if "register_count" in col_names:
+            d["register_count"] = int(r["register_count"] or 0)
+        if "ticket_count" in col_names:
+            d["ticket_count"] = int(r["ticket_count"] or 0)
+        if "connection_count" in col_names:
+            d["connection_count"] = int(r["connection_count"] or 0)
+        return d
+
+    def upsert_project(
+        self,
+        *,
+        project_id: str,
+        tenant_id: str,
+        slug: str,
+        name: str,
+        description: str = "",
+        repo_path: str = "",
+        repo_git_url: str = "",
+        kb_collection_ids: list[str] | None = None,
+        default_plugins: list[str] | None = None,
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        kb_json = json.dumps(list(kb_collection_ids or []), ensure_ascii=False)
+        plg_json = json.dumps(list(default_plugins or []), ensure_ascii=False)
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO projects (
+                    project_id, tenant_id, slug, name, description, repo_path, repo_git_url,
+                    kb_collection_ids_json, default_plugins_json, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    repo_path = excluded.repo_path,
+                    repo_git_url = excluded.repo_git_url,
+                    kb_collection_ids_json = excluded.kb_collection_ids_json,
+                    default_plugins_json = excluded.default_plugins_json,
+                    updated_at = excluded.updated_at
+                WHERE projects.tenant_id = excluded.tenant_id
+                """,
+                (
+                    project_id,
+                    tenant_id,
+                    slug,
+                    name[:80],
+                    description[:500],
+                    repo_path[:512],
+                    repo_git_url[:512],
+                    kb_json,
+                    plg_json,
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+        return self.get_project(project_id, tenant_id=tenant_id) or {
+            "project_id": project_id,
+            "tenant_id": tenant_id,
+            "slug": slug,
+            "name": name,
+        }
+
+    def get_project(self, project_id: str, *, tenant_id: str = "default") -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT p.*,
+                       (SELECT COUNT(*) FROM project_register_defs r
+                        WHERE r.project_id = p.project_id AND r.tenant_id = p.tenant_id) AS register_count,
+                       (SELECT COUNT(*) FROM project_tickets t
+                        WHERE t.project_id = p.project_id AND t.tenant_id = p.tenant_id) AS ticket_count,
+                       (SELECT COUNT(*) FROM southbound_connections c
+                        WHERE c.project_id = p.project_id AND c.tenant_id = p.tenant_id) AS connection_count
+                FROM projects p
+                WHERE p.project_id = ? AND p.tenant_id = ?
+                """,
+                (project_id, tenant_id),
+            ).fetchone()
+        return self._row_to_project(row) if row else None
+
+    def get_project_by_slug(self, slug: str, *, tenant_id: str = "default") -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM projects WHERE slug = ? AND tenant_id = ?",
+                (slug, tenant_id),
+            ).fetchone()
+        return self._row_to_project(row) if row else None
+
+    def list_projects(self, *, tenant_id: str = "default") -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT p.*,
+                       (SELECT COUNT(*) FROM project_register_defs r
+                        WHERE r.project_id = p.project_id AND r.tenant_id = p.tenant_id) AS register_count,
+                       (SELECT COUNT(*) FROM project_tickets t
+                        WHERE t.project_id = p.project_id AND t.tenant_id = p.tenant_id) AS ticket_count,
+                       (SELECT COUNT(*) FROM southbound_connections c
+                        WHERE c.project_id = p.project_id AND c.tenant_id = p.tenant_id) AS connection_count
+                FROM projects p
+                WHERE p.tenant_id = ?
+                ORDER BY p.updated_at DESC
+                """,
+                (tenant_id,),
+            ).fetchall()
+        return [self._row_to_project(r) for r in rows]
+
+    def delete_project(self, project_id: str, *, tenant_id: str = "default") -> bool:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM project_register_defs WHERE project_id = ? AND tenant_id = ?",
+                (project_id, tenant_id),
+            )
+            self._conn.execute(
+                "DELETE FROM project_tickets WHERE project_id = ? AND tenant_id = ?",
+                (project_id, tenant_id),
+            )
+            self._conn.execute(
+                "DELETE FROM southbound_connections WHERE project_id = ? AND tenant_id = ?",
+                (project_id, tenant_id),
+            )
+            cur = self._conn.execute(
+                "DELETE FROM projects WHERE project_id = ? AND tenant_id = ?",
+                (project_id, tenant_id),
+            )
+            return cur.rowcount > 0
+
+    @staticmethod
+    def _row_to_register_def(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "reg_def_id": r["reg_def_id"],
+            "tenant_id": r["tenant_id"],
+            "project_id": r["project_id"],
+            "schema_id": r["schema_id"],
+            "device_name": r["device_name"],
+            "register_name": r["register_name"],
+            "address": r["address"],
+            "bit_width": int(r["bit_width"] or 32),
+            "read_only": bool(r["read_only"]),
+            "source_format": r["source_format"],
+            "source_filename": r["source_filename"],
+            "datasheet_ref": r["datasheet_ref"],
+            "fields": json.loads(r["fields_json"] or "[]"),
+            "created_by": r["created_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def upsert_project_register_def(
+        self,
+        *,
+        reg_def_id: str,
+        tenant_id: str,
+        project_id: str,
+        schema_id: str,
+        device_name: str,
+        register_name: str,
+        address: str,
+        bit_width: int = 32,
+        read_only: bool = False,
+        source_format: str = "yaml",
+        source_filename: str = "",
+        datasheet_ref: str = "",
+        fields: list[dict[str, Any]] | None = None,
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        fields_json = json.dumps(list(fields or []), ensure_ascii=False)
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO project_register_defs (
+                    reg_def_id, tenant_id, project_id, schema_id, device_name, register_name,
+                    address, bit_width, read_only, source_format, source_filename, datasheet_ref,
+                    fields_json, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id, project_id, schema_id) DO UPDATE SET
+                    device_name = excluded.device_name,
+                    register_name = excluded.register_name,
+                    address = excluded.address,
+                    bit_width = excluded.bit_width,
+                    read_only = excluded.read_only,
+                    source_format = excluded.source_format,
+                    source_filename = excluded.source_filename,
+                    datasheet_ref = excluded.datasheet_ref,
+                    fields_json = excluded.fields_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    reg_def_id,
+                    tenant_id,
+                    project_id,
+                    schema_id,
+                    device_name[:128],
+                    register_name[:128],
+                    address[:32],
+                    int(bit_width),
+                    1 if read_only else 0,
+                    source_format[:16],
+                    source_filename[:255],
+                    datasheet_ref[:255],
+                    fields_json,
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+            row = self._conn.execute(
+                "SELECT * FROM project_register_defs WHERE tenant_id = ? AND project_id = ? AND schema_id = ?",
+                (tenant_id, project_id, schema_id),
+            ).fetchone()
+        return self._row_to_register_def(row) if row else {"reg_def_id": reg_def_id, "schema_id": schema_id}
+
+    def list_project_register_defs(
+        self, *, tenant_id: str = "default", project_id: str
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM project_register_defs
+                WHERE tenant_id = ? AND project_id = ?
+                ORDER BY device_name ASC, address ASC, schema_id ASC
+                """,
+                (tenant_id, project_id),
+            ).fetchall()
+        return [self._row_to_register_def(r) for r in rows]
+
+    def delete_project_register_def(
+        self, reg_def_id: str, *, tenant_id: str = "default", project_id: str
+    ) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM project_register_defs WHERE reg_def_id = ? AND tenant_id = ? AND project_id = ?",
+                (reg_def_id, tenant_id, project_id),
+            )
+            return cur.rowcount > 0
+
+    @staticmethod
+    def _row_to_ticket(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "ticket_id": r["ticket_id"],
+            "tenant_id": r["tenant_id"],
+            "project_id": r["project_id"],
+            "title": r["title"],
+            "symptom": r["symptom"],
+            "target_module": r["target_module"],
+            "upstream_module": r["upstream_module"],
+            "reported_version": r["reported_version"],
+            "log_bundle_id": r["log_bundle_id"],
+            "severity": r["severity"],
+            "status": r["status"],
+            "source": r["source"],
+            "created_by": r["created_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def upsert_project_ticket(
+        self,
+        *,
+        ticket_id: str,
+        tenant_id: str,
+        project_id: str,
+        title: str,
+        symptom: str = "",
+        target_module: str = "",
+        upstream_module: str = "",
+        reported_version: str = "",
+        log_bundle_id: str = "",
+        severity: str = "medium",
+        status: str = "open",
+        source: str = "manual",
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO project_tickets (
+                    ticket_id, tenant_id, project_id, title, symptom, target_module, upstream_module,
+                    reported_version, log_bundle_id, severity, status, source, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(ticket_id) DO UPDATE SET
+                    title = excluded.title,
+                    symptom = excluded.symptom,
+                    target_module = excluded.target_module,
+                    upstream_module = excluded.upstream_module,
+                    reported_version = excluded.reported_version,
+                    log_bundle_id = excluded.log_bundle_id,
+                    severity = excluded.severity,
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                WHERE project_tickets.tenant_id = excluded.tenant_id
+                  AND project_tickets.project_id = excluded.project_id
+                """,
+                (
+                    ticket_id,
+                    tenant_id,
+                    project_id,
+                    title[:160],
+                    symptom[:2000],
+                    target_module[:80],
+                    upstream_module[:80],
+                    reported_version[:64],
+                    log_bundle_id[:80],
+                    severity[:24],
+                    status[:24],
+                    source[:64],
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+        return self.get_project_ticket(ticket_id, tenant_id=tenant_id) or {"ticket_id": ticket_id}
+
+    def get_project_ticket(
+        self, ticket_id: str, *, tenant_id: str = "default", project_id: str | None = None
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            if project_id:
+                row = self._conn.execute(
+                    "SELECT * FROM project_tickets WHERE ticket_id = ? AND tenant_id = ? AND project_id = ?",
+                    (ticket_id, tenant_id, project_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM project_tickets WHERE ticket_id = ? AND tenant_id = ?",
+                    (ticket_id, tenant_id),
+                ).fetchone()
+        return self._row_to_ticket(row) if row else None
+
+    def list_project_tickets(
+        self, *, tenant_id: str = "default", project_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            if project_id:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM project_tickets
+                    WHERE tenant_id = ? AND project_id = ?
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (tenant_id, project_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM project_tickets
+                    WHERE tenant_id = ?
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                    """,
+                    (tenant_id, limit),
+                ).fetchall()
+        return [self._row_to_ticket(r) for r in rows]
+
+    def delete_project_ticket(
+        self, ticket_id: str, *, tenant_id: str = "default", project_id: str
+    ) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM project_tickets WHERE ticket_id = ? AND tenant_id = ? AND project_id = ?",
+                (ticket_id, tenant_id, project_id),
+            )
+            return cur.rowcount > 0
+
+    @staticmethod
+    def _row_to_southbound_conn(
+        r: sqlite3.Row, *, include_secret: bool = False
+    ) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "connection_id": r["connection_id"],
+            "tenant_id": r["tenant_id"],
+            "project_id": r["project_id"],
+            "name": r["name"],
+            "driver_type": r["driver_type"],
+            "host": r["host"],
+            "port": int(r["port"] or 22),
+            "username": r["username"],
+            "auth_kind": r["auth_kind"],
+            "has_secret": bool(r["secret_encrypted"]),
+            "secret_masked": r["secret_masked"],
+            "readonly_whitelist": json.loads(r["readonly_whitelist_json"] or "[]"),
+            "max_sessions": int(r["max_sessions"] or 3),
+            "timeout_sec": float(r["timeout_sec"] or 15.0),
+            "enabled": bool(r["enabled"]),
+            "last_health_status": r["last_health_status"],
+            "last_health_latency_ms": r["last_health_latency_ms"],
+            "last_health_error": r["last_health_error"],
+            "last_checked_at": r["last_checked_at"],
+            "created_by": r["created_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if include_secret:
+            d["secret_encrypted"] = r["secret_encrypted"]
+        return d
+
+    def upsert_southbound_connection(
+        self,
+        *,
+        connection_id: str,
+        tenant_id: str,
+        project_id: str = "",
+        name: str,
+        driver_type: str = "ssh",
+        host: str = "",
+        port: int = 22,
+        username: str = "",
+        auth_kind: str = "private_key",
+        secret_encrypted: str | None = None,
+        secret_masked: str | None = None,
+        readonly_whitelist: list[str] | None = None,
+        max_sessions: int = 3,
+        timeout_sec: float = 15.0,
+        enabled: bool = True,
+        created_by: str = "",
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+        wl_json = json.dumps(list(readonly_whitelist or []), ensure_ascii=False)
+        with self._lock, self._conn:
+            existing = self._conn.execute(
+                "SELECT secret_encrypted, secret_masked FROM southbound_connections WHERE connection_id = ? AND tenant_id = ?",
+                (connection_id, tenant_id),
+            ).fetchone()
+            eff_enc = (
+                secret_encrypted
+                if secret_encrypted is not None
+                else (str(existing["secret_encrypted"]) if existing else "")
+            )
+            eff_mask = (
+                secret_masked
+                if secret_masked is not None
+                else (str(existing["secret_masked"]) if existing else "")
+            )
+            self._conn.execute(
+                """
+                INSERT INTO southbound_connections (
+                    connection_id, tenant_id, project_id, name, driver_type, host, port, username,
+                    auth_kind, secret_encrypted, secret_masked, readonly_whitelist_json,
+                    max_sessions, timeout_sec, enabled, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(connection_id) DO UPDATE SET
+                    project_id = excluded.project_id,
+                    name = excluded.name,
+                    driver_type = excluded.driver_type,
+                    host = excluded.host,
+                    port = excluded.port,
+                    username = excluded.username,
+                    auth_kind = excluded.auth_kind,
+                    secret_encrypted = excluded.secret_encrypted,
+                    secret_masked = excluded.secret_masked,
+                    readonly_whitelist_json = excluded.readonly_whitelist_json,
+                    max_sessions = excluded.max_sessions,
+                    timeout_sec = excluded.timeout_sec,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at
+                WHERE southbound_connections.tenant_id = excluded.tenant_id
+                """,
+                (
+                    connection_id,
+                    tenant_id,
+                    project_id,
+                    name[:80],
+                    driver_type[:32],
+                    host[:255],
+                    int(port),
+                    username[:128],
+                    auth_kind[:32],
+                    eff_enc,
+                    eff_mask,
+                    wl_json,
+                    max(1, min(int(max_sessions), 20)),
+                    max(2.0, min(float(timeout_sec), 120.0)),
+                    1 if enabled else 0,
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+        return self.get_southbound_connection(connection_id, tenant_id=tenant_id) or {
+            "connection_id": connection_id
+        }
+
+    def get_southbound_connection(
+        self,
+        connection_id: str,
+        *,
+        tenant_id: str = "default",
+        include_secret: bool = False,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM southbound_connections WHERE connection_id = ? AND tenant_id = ?",
+                (connection_id, tenant_id),
+            ).fetchone()
+        return self._row_to_southbound_conn(row, include_secret=include_secret) if row else None
+
+    def list_southbound_connections(
+        self,
+        *,
+        tenant_id: str = "default",
+        project_id: str | None = None,
+        include_secret: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            if project_id is not None:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM southbound_connections
+                    WHERE tenant_id = ? AND (project_id = ? OR project_id = '')
+                    ORDER BY updated_at DESC
+                    """,
+                    (tenant_id, project_id),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM southbound_connections
+                    WHERE tenant_id = ?
+                    ORDER BY updated_at DESC
+                    """,
+                    (tenant_id,),
+                ).fetchall()
+        return [self._row_to_southbound_conn(r, include_secret=include_secret) for r in rows]
+
+    def delete_southbound_connection(
+        self, connection_id: str, *, tenant_id: str = "default"
+    ) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM southbound_connections WHERE connection_id = ? AND tenant_id = ?",
+                (connection_id, tenant_id),
+            )
+            return cur.rowcount > 0
+
+    def update_southbound_connection_health(
+        self,
+        connection_id: str,
+        *,
+        tenant_id: str = "default",
+        status: str,
+        latency_ms: float | None = None,
+        error: str = "",
+    ) -> dict[str, Any] | None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE southbound_connections
+                SET last_health_status = ?, last_health_latency_ms = ?, last_health_error = ?,
+                    last_checked_at = ?, updated_at = ?
+                WHERE connection_id = ? AND tenant_id = ?
+                """,
+                (status[:32], latency_ms, error[:500], now, now, connection_id, tenant_id),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_southbound_connection(connection_id, tenant_id=tenant_id)

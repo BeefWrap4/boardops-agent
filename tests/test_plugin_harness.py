@@ -10,14 +10,15 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from boardops.agent.graph import BoardDiagnosisAgent
+from boardops.auth.models import Principal
 from boardops.harness.context import build_context_telemetry, is_context_dependent_query
 from boardops.harness.hooks import HarnessHookRunner
-from boardops.harness.orchestrator import UnifiedChatOrchestrator
+from boardops.harness.loop import UniversalAgentLoop
 from boardops.harness.registry import PluginRegistry
-from boardops.llm.client import LLMResponse
-from boardops.ops.redis_layer import RedisDistributedLayer
-from boardops.ops.security import ACLContext
+from boardops.harness.tool_hub import ToolHub
+from boardops.llm.client import LLMResponse, ToolCallChunk
 from boardops.ops.trace_store import TraceAndMemoryStore
+from boardops.plugins_builtin import register_all_builtin_plugin_adapters
 from boardops.simulator.board_sim import build_builtin_scenarios
 from boardops.tools.mcp_client import MCPHardwareToolClient
 from boardops.tools.mcp_server import set_audit_store
@@ -180,7 +181,7 @@ def test_harness_hooks_rbac_and_citation_grounding() -> None:
 
 
 def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
-    """端到端验证统一对话编排：插件热开关、多轮上下文继承、对话内审批闭环与 /compact 压缩。"""
+    """端到端验证统一微内核 UniversalAgentLoop：插件热开关、确定性位域解码、对话内 HITL 审批闭环与 /compact 压缩。"""
     with tempfile.TemporaryDirectory() as tmp:
         store = TraceAndMemoryStore(Path(tmp) / "harness_v31.db")
         set_audit_store(store)
@@ -192,87 +193,132 @@ def test_unified_chat_multi_turn_plugin_toggle_approval_and_compact() -> None:
                 llm_gateway=stub_llm,  # type: ignore[arg-type]
                 trace_store=store,
             )
-            orch = UnifiedChatOrchestrator(
-                registry=reg,
-                hook_runner=hooks,
-                scenarios=build_builtin_scenarios(),
+            hub = ToolHub()
+            register_all_builtin_plugin_adapters(
+                hub,
                 rag_engine=_StubRAG(),  # type: ignore[arg-type]
                 diagnosis_agent=agent,
-                trace_store=store,
-                redis_layer=RedisDistributedLayer(""),
                 mcp_client=MCPHardwareToolClient(""),
-                llm_gateway=stub_llm,  # type: ignore[arg-type]
+                scenarios=build_builtin_scenarios(),
+                hook_engine=hooks,
             )
 
-            # Turn 1: 独立 RAG 问答 -> 命中 5D 缓存并落盘多轮会话
-            evs1 = list(
-                orch.stream_chat(
+            principal = Principal(
+                user_id="u_oncall",
+                username="oncall_lead",
+                display_name="Oncall Lead",
+                role="oncall_admin",
+                dept="oncall",
+                security_clearance=2,
+                tenant_id="default",
+                scopes=["chat", "rag", "tools:read", "tools:write"],
+            )
+
+            # 1) 插件热开关可见性隔离：关闭 boardops-diagnostics 时无法调用寄存器位域解码器
+            vis_rag_only = {
+                t.full_name
+                for t in hub.list_visible_tools(
+                    principal=principal,
+                    enabled_plugins={"boardops-rag"},
+                    plugin_access_modes={"boardops-rag": "read-only"},
+                )
+            }
+            assert "boardops-rag__search_hardware_datasheet" in vis_rag_only
+            assert "boardops-diagnostics__parse_register_bits" not in vis_rag_only
+
+            # 2) 打开 boardops-diagnostics -> 确定性位域解码 0x01
+            dec_out = hub.invoke(
+                hub.get("boardops-diagnostics__parse_register_bits"),  # type: ignore[arg-type]
+                {"schema_id": "TI_LMK04828_PLL_STATUS", "hex_value": "0x01"},
+                {"principal": principal, "acl": principal.to_acl_context()},
+            )
+            assert dec_out["ok"] is True
+            assert dec_out["registers"][0]["input_hex"] == "0x01"
+
+            # 3) 统一微内核 UniversalAgentLoop：高危写工具挂起 HITL 审批 -> 同会话批准执行回执
+            turn_state = {"calls": 0}
+
+            class _LoopStubLLM(_StubHarnessLLM):
+                def generate_agent_turn_stream(
+                    self, messages: list[dict[str, Any]], **kwargs: Any
+                ):
+                    del messages, kwargs
+                    turn_state["calls"] += 1
+                    if turn_state["calls"] == 1:
+                        yield {
+                            "type": "tool_call",
+                            "call": ToolCallChunk(
+                                call_id="call_write_1",
+                                name="boardops-oam-ops__write_workspace_file",
+                                arguments={"path": "triage.md", "content": "# Triage OK"},
+                            ),
+                        }
+                        yield {
+                            "type": "usage",
+                            "input_tokens": 800,
+                            "output_tokens": 30,
+                            "cached_tokens": 600,
+                            "model": "stub-dpo",
+                            "provider": "local",
+                        }
+                        return
+                    yield {"type": "token", "delta": "已完成受控写入并更新排障结论。"}
+                    yield {
+                        "type": "usage",
+                        "input_tokens": 850,
+                        "output_tokens": 25,
+                        "cached_tokens": 650,
+                        "model": "stub-dpo",
+                        "provider": "local",
+                    }
+
+            loop = UniversalAgentLoop(
+                registry=reg,
+                tool_hub=hub,
+                hook_engine=hooks,
+                llm_gateway=_LoopStubLLM(),  # type: ignore[arg-type]
+                store=store,
+            )
+            evs_write = list(
+                loop.stream_chat(
                     session_id=None,
-                    message="LMK04828 0x182 寄存器位域是什么？",
-                    enabled_plugins=["boardops-rag", "boardops-diagnostics"],
-                    acl_context=ACLContext(
-                        user_dept="oncall", security_clearance=2, role="oncall_admin"
-                    ),
-                )
-            )
-            sid = evs1[0]["session_id"]
-            done1 = [e for e in evs1 if e["event"] == "done"][-1]
-            assert done1["cache_hit"] is True
-
-            # Turn 2: 关闭 diagnostics 后请求解码 -> 必须遵守 no-mental-bitmath 拒绝心算
-            evs_off = list(
-                orch.stream_chat(
-                    session_id=sid,
-                    message="如果它读出 0x01 代表什么？",
-                    enabled_plugins=["boardops-rag"],
-                )
-            )
-            assert (
-                "boardops-diagnostics" in [e for e in evs_off if e["event"] == "done"][-1]["answer"]
-            )
-
-            # Turn 3: 打开 diagnostics -> 多轮承接上文 LMK04828 自动调用确定性位域解码！
-            evs_dec = list(
-                orch.stream_chat(
-                    session_id=sid,
-                    message="如果它读出 0x01 代表什么？",
-                    enabled_plugins=["boardops-rag", "boardops-diagnostics"],
-                )
-            )
-            reg_evs = [e for e in evs_dec if e["event"] == "register_table"]
-            assert len(reg_evs) == 1 and reg_evs[0]["registers"][0]["input_hex"] == "0x01"
-
-            # Turn 4: 启用受控写插件 boardops-oam-ops 发起带修复意图的诊断 -> 对话内弹审批卡片 -> 同会话批准执行回执
-            evs_diag = list(
-                orch.stream_chat(
-                    session_id=sid,
-                    message="帮我排查 spi_bus_lockout 并申请解锁修复",
+                    message="请将排查结论写入工作区 triage.md",
+                    principal=principal,
                     enabled_plugins=["boardops-rag", "boardops-diagnostics", "boardops-oam-ops"],
-                    acl_context=ACLContext(
-                        user_dept="oncall", security_clearance=2, role="oncall_admin"
-                    ),
+                    provider="local",
+                    model="stub-dpo",
                 )
             )
-            appr_evs = [e for e in evs_diag if e["event"] == "approval_required"]
+            sid = evs_write[0]["session_id"]
+            appr_evs = [e for e in evs_write if e.get("event") == "approval_required"]
             assert len(appr_evs) == 1
-            tid = appr_evs[0]["thread_id"]
+            ckpt_id = appr_evs[0]["checkpoint_id"]
 
-            receipt = orch.handle_in_chat_approval(
+            receipt = loop.resume_in_chat_approval(
+                ckpt_id,
                 session_id=sid,
-                thread_id=tid,
+                principal=principal,
                 approved=True,
-                approver="oncall_admin",
+                comment="verified",
             )
             assert receipt["status"] == "completed"
-            assert receipt["remediation_result"]["hardware_audit"]["post_check"] == "PLL_LOCKED"
+            assert receipt["result"]["ok"] is True
+            assert receipt["result"]["path"] == "triage.md"
 
-            # Turn 5: 强依赖上文追问判定 + KV Cache 遥测 + /compact 一键压缩
+            # 4) 强依赖上文追问判定 + KV Cache 遥测 + /compact 一键压缩
             assert is_context_dependent_query("它怎么继续排查？", history_turns_count=4) is True
-            evs_comp = list(orch.stream_chat(session_id=sid, message="/compact"))
-            assert "压缩" in [e for e in evs_comp if e["event"] == "done"][-1]["answer"]
+            evs_comp = list(
+                loop.stream_chat(
+                    session_id=sid,
+                    message="/compact",
+                    principal=principal,
+                    enabled_plugins=["boardops-rag"],
+                    provider="local",
+                    model="stub-dpo",
+                )
+            )
+            assert "压缩" in [e for e in evs_comp if e.get("event") == "done"][-1]["answer"]
 
-            msgs = store.list_chat_messages(sid)
-            assert len(msgs) >= 8
             tel = build_context_telemetry(
                 stable_prefix="sys",
                 stable_prefix_hash="abc123",

@@ -21,11 +21,13 @@ class PgChatRepoMixin:
         model_name: str = "",
         acl: dict[str, Any] | None = None,
         summary_text: str | None = None,
+        project_id: str | None = None,
         tenant_id: str = "default",
         owner_user_id: str = "u_oncall",
         role: str = "viewer",
     ) -> dict[str, Any]:
         now = datetime.now(UTC).isoformat()
+        eff_project = (project_id or "").strip()
         from psycopg import errors as pg_errors
 
         try:
@@ -34,8 +36,8 @@ class PgChatRepoMixin:
                     """
                     INSERT INTO chat_sessions (
                         session_id, tenant_id, owner_user_id, title, enabled_plugins_json,
-                        model_provider, model_name, acl_json, summary_text, message_count, created_at, updated_at
-                    ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, 0, %s, %s)
+                        model_provider, model_name, acl_json, summary_text, project_id, message_count, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s, %s, 0, %s, %s)
                     ON CONFLICT(session_id) DO UPDATE SET
                         title = CASE WHEN chat_sessions.title = '新对话' AND EXCLUDED.title != '新对话'
                                      THEN EXCLUDED.title ELSE chat_sessions.title END,
@@ -44,6 +46,7 @@ class PgChatRepoMixin:
                         model_name = EXCLUDED.model_name,
                         acl_json = EXCLUDED.acl_json,
                         summary_text = COALESCE(%s, chat_sessions.summary_text),
+                        project_id = CASE WHEN EXCLUDED.project_id != '' THEN EXCLUDED.project_id ELSE chat_sessions.project_id END,
                         updated_at = EXCLUDED.updated_at
                     WHERE chat_sessions.tenant_id = EXCLUDED.tenant_id
                       AND (chat_sessions.owner_user_id = EXCLUDED.owner_user_id OR %s = 'platform_admin')
@@ -58,6 +61,7 @@ class PgChatRepoMixin:
                         model_name,
                         json.dumps(acl or {}, ensure_ascii=False),
                         summary_text or "",
+                        eff_project,
                         now,
                         now,
                         summary_text,
@@ -89,6 +93,7 @@ class PgChatRepoMixin:
             "session_id": r["session_id"],
             "tenant_id": r.get("tenant_id", "default"),
             "owner_user_id": r.get("owner_user_id", "u_oncall"),
+            "project_id": str(r.get("project_id") or ""),
             "title": r["title"],
             "enabled_plugins": json.loads(ep) if isinstance(ep, str) else list(ep),
             "model_provider": r["model_provider"],
@@ -156,49 +161,43 @@ class PgChatRepoMixin:
         tenant_id: str | None = None,
         owner_user_id: str | None = None,
         role: str | None = None,
+        project_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        clean_pid = (project_id or "").strip()
         if tenant_id is not None and owner_user_id is not None:
             with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "viewer") as conn:
-                if role == "platform_admin":
-                    rows = conn.execute(
-                        """
-                        SELECT s.*,
-                               (
-                                   SELECT COUNT(*)
-                                   FROM tool_approval_checkpoints c
-                                   WHERE c.session_id = s.session_id
-                                     AND c.tenant_id = s.tenant_id
-                                     AND c.status = 'pending'
-                               ) AS pending_approval_count
-                        FROM chat_sessions s
-                        WHERE s.tenant_id = %s
-                        ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
-                        LIMIT %s
-                        """,
-                        (tenant_id, limit),
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        """
-                        SELECT s.*,
-                               (
-                                   SELECT COUNT(*)
-                                   FROM tool_approval_checkpoints c
-                                   WHERE c.session_id = s.session_id
-                                     AND c.tenant_id = s.tenant_id
-                                     AND c.status = 'pending'
-                               ) AS pending_approval_count
-                        FROM chat_sessions s
-                        WHERE s.tenant_id = %s AND s.owner_user_id = %s
-                        ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
-                        LIMIT %s
-                        """,
-                        (tenant_id, owner_user_id, limit),
-                    ).fetchall()
+                clauses = ["s.tenant_id = %s"]
+                params: list[Any] = [tenant_id]
+                if role != "platform_admin":
+                    clauses.append("s.owner_user_id = %s")
+                    params.append(owner_user_id)
+                if clean_pid:
+                    clauses.append("s.project_id = %s")
+                    params.append(clean_pid)
+                params.append(limit)
+                rows = conn.execute(
+                    f"""
+                    SELECT s.*,
+                           (
+                               SELECT COUNT(*)
+                               FROM tool_approval_checkpoints c
+                               WHERE c.session_id = s.session_id
+                                 AND c.tenant_id = s.tenant_id
+                                 AND c.status = 'pending'
+                           ) AS pending_approval_count
+                    FROM chat_sessions s
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
+                    LIMIT %s
+                    """,
+                    tuple(params),
+                ).fetchall()
             return [self._decode_session_row(r) for r in rows]
         with self._system_lookup_connection() as conn:
+            where_sql = "WHERE s.project_id = %s" if clean_pid else ""
+            params_sys: tuple[Any, ...] = (clean_pid, limit) if clean_pid else (limit,)
             rows = conn.execute(
-                """
+                f"""
                 SELECT s.*,
                        (
                            SELECT COUNT(*)
@@ -208,10 +207,11 @@ class PgChatRepoMixin:
                              AND c.status = 'pending'
                        ) AS pending_approval_count
                 FROM chat_sessions s
+                {where_sql}
                 ORDER BY COALESCE(s.pinned, FALSE) DESC, s.updated_at DESC
                 LIMIT %s
                 """,
-                (limit,),
+                params_sys,
             ).fetchall()
         return [self._decode_session_row(r) for r in rows]
 

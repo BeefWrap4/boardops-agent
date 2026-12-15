@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from pathlib import Path
 from typing import Any
 
 from boardops.auth.rbac import can_use_plugin
@@ -17,6 +18,7 @@ from boardops.simulator.board_sim import aggregate_alarm_storm
 from boardops.tools.fault_tree import query_fault_tree
 from boardops.tools.issue_triage import collect_issue_triage_evidence
 from boardops.tools.log_inspector import inspect_log_bundle
+from boardops.tools.register_loader import register_def_records_to_schemas
 from boardops.tools.register_tools import parse_register_hex
 
 
@@ -148,6 +150,19 @@ def register_boardops_domain_plugins(
                 )
             except FileNotFoundError:
                 hits = rag_engine.retrieve(q, top_k=top_k, use_reranker=False, acl_context=acl)
+            proj_kb_ids = ctx.get("project_kb_collection_ids") or []
+            store = ctx.get("store")
+            principal = ctx.get("principal")
+            if proj_kb_ids and store is not None and principal is not None and hasattr(store, "list_kb_documents"):
+                allowed_sources: set[str] = set()
+                for cid in proj_kb_ids:
+                    for d in store.list_kb_documents(
+                        tenant_id=principal.tenant_id, collection_id=str(cid), limit=500
+                    ):
+                        if d.get("logical_source_file"):
+                            allowed_sources.add(str(d["logical_source_file"]))
+                if allowed_sources:
+                    hits = [h for h in hits if h.source_file in allowed_sources]
             cites = [
                 {
                     "source_file": h.source_file,
@@ -349,12 +364,20 @@ def register_boardops_domain_plugins(
             if not allow_code:
                 res["code_regression_hints"] = []
             return res
+        custom_tickets = {
+            str(t["ticket_id"]).upper(): t
+            for t in (ctx.get("project_tickets") or [])
+            if isinstance(t, dict) and t.get("ticket_id")
+        }
+        repo_override = ctx.get("rd_repo_root")
         return collect_issue_triage_evidence(
             ticket_id=tid or None,
             symptom=symptom or None,
             target_module=mod_id or None,
             log_bundle_id=bid or None,
             include_code_forensics=allow_code,
+            repo_root=Path(str(repo_override)) if repo_override else None,
+            custom_tickets=custom_tickets or None,
         )
 
     tool_hub.register(
@@ -433,17 +456,24 @@ def register_boardops_domain_plugins(
     )
 
     def _parse_reg(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-        _ = ctx
         schema_id = str(args.get("schema_id") or "")
         hex_val = str(args.get("hex_value") or "")
-        if mcp_client is not None and getattr(mcp_client, "is_remote", False):
+        proj_reg_defs = ctx.get("project_register_defs") or []
+        extra_schemas = register_def_records_to_schemas(proj_reg_defs) if proj_reg_defs else None
+        if extra_schemas and schema_id in extra_schemas:
+            parsed = parse_register_hex(
+                schema_id, hex_val, extra_schemas=extra_schemas
+            ).model_dump(mode="json")
+        elif mcp_client is not None and getattr(mcp_client, "is_remote", False):
             parsed = dict(
                 mcp_client.call_tool(
                     "parse_register_bits", {"schema_id": schema_id, "hex_value": hex_val}
                 )
             )
         else:
-            parsed = parse_register_hex(schema_id, hex_val).model_dump(mode="json")
+            parsed = parse_register_hex(
+                schema_id, hex_val, extra_schemas=extra_schemas
+            ).model_dump(mode="json")
         return {"ok": True, "registers": [parsed], "summary": parsed}
 
     tool_hub.register(

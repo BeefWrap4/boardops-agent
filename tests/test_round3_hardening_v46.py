@@ -26,7 +26,6 @@ from boardops.config import Settings, get_settings
 from boardops.harness.cancellation import CancellationRegistry
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.loop import UniversalAgentLoop
-from boardops.harness.orchestrator import UnifiedChatOrchestrator
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.sandbox import (
     DockerSandboxExecutor,
@@ -205,6 +204,10 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                     "kb_collections",
                     "kb_documents",
                     "user_log_bundles",
+                    "projects",
+                    "project_register_defs",
+                    "project_tickets",
+                    "southbound_connections",
                 ]
                 return _FakeCursor(
                     rows=[
@@ -236,6 +239,10 @@ def test_p0_2_pg_rls_transaction_lock_and_fail_closed_probe() -> None:
                     "kb_collections",
                     "kb_documents",
                     "user_log_bundles",
+                    "projects",
+                    "project_register_defs",
+                    "project_tickets",
+                    "southbound_connections",
                 ]
                 return _FakeCursor(rows=[{"tablename": t} for t in all_tables])
             if "from pg_roles" in low:
@@ -822,11 +829,10 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
             payload={"session_id": "sess_other"},
             tenant_id="default",
         )
-        orch_empty = UnifiedChatOrchestrator.__new__(UnifiedChatOrchestrator)
-        orch_empty.store = store
-        orch_empty.agent = _FakeAgent("")  # type: ignore[assignment]
         with pytest.raises(PermissionError, match="未绑定"):
-            orch_empty.handle_in_chat_approval(
+            api_main.resume_langgraph_thread_approval(
+                store=store,
+                agent=_FakeAgent(""),
                 session_id="sess_target",
                 thread_id="th_unbound",
                 approved=True,
@@ -835,11 +841,10 @@ def test_p1_9_to_p1_12_taint_ui_injection_sse_billing_and_sandbox(
                 tenant_id="default",
             )
 
-        orch_mismatch = UnifiedChatOrchestrator.__new__(UnifiedChatOrchestrator)
-        orch_mismatch.store = store
-        orch_mismatch.agent = _FakeAgent("sess_other")  # type: ignore[assignment]
         with pytest.raises(PermissionError, match="跨会话审批"):
-            orch_mismatch.handle_in_chat_approval(
+            api_main.resume_langgraph_thread_approval(
+                store=store,
+                agent=_FakeAgent("sess_other"),
                 session_id="sess_target",
                 thread_id="th_other",
                 approved=True,

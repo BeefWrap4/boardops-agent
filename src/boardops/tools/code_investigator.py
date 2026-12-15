@@ -269,13 +269,18 @@ def audit_register_init_table(
     rel_file_path: str,
     *,
     repo_root: str | Path,
+    extra_readonly_registers: dict[int, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """审校 C 驱动芯片寄存器初始化表：检查只读寄存器误写、SPI 提前加锁顺序冲突与重复覆写隐患。"""
+    """审校 C 驱动芯片寄存器初始化表：检查只读寄存器误写（含项目自定义 SVD/YAML 字典）、SPI 提前加锁顺序冲突与重复覆写隐患。"""
     root = resolve_safe_repo_root(repo_root)
     fpath = _resolve_safe_subpath(root, rel_file_path)
     if not fpath.exists() or not fpath.is_file():
         raise FileNotFoundError(f"初始化源文件不存在: {rel_file_path}")
 
+    readonly_map: dict[int, dict[str, str]] = {
+        **_READ_ONLY_REGISTERS,
+        **(extra_readonly_registers or {}),
+    }
     lines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
     entries: list[dict[str, Any]] = []
     findings: list[dict[str, Any]] = []
@@ -294,9 +299,9 @@ def audit_register_init_table(
             {"line": line_no, "addr": f"0x{addr:03X}", "value": f"0x{val:02X}", "label": label}
         )
 
-        # 规则 1：严禁在初始化表中写入只读状态回读寄存器（如 LMK04828 0x182 / 0x183 / 0x184）
-        if addr in _READ_ONLY_REGISTERS:
-            meta = _READ_ONLY_REGISTERS[addr]
+        # 规则 1：严禁在初始化表中写入只读状态回读寄存器（合并项目自定义 SVD/YAML 与内置规则）
+        if addr in readonly_map:
+            meta = readonly_map[addr]
             findings.append(
                 {
                     "severity": "HIGH",

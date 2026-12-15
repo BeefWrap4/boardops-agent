@@ -582,8 +582,11 @@ REGISTER_SCHEMAS: dict[str, RegisterSchema] = {
 }
 
 
-def list_register_schemas() -> list[dict[str, str | int]]:
-    """列出系统内置的所有寄存器解析模板，方便接口与 Agent 发现可用 Schema。"""
+def list_register_schemas(
+    *, extra_schemas: dict[str, RegisterSchema] | None = None
+) -> list[dict[str, str | int]]:
+    """列出全部可用寄存器解析模板（优先合并当前项目上传的自定义 SVD/YAML 字典）。"""
+    merged: dict[str, RegisterSchema] = {**REGISTER_SCHEMAS, **(extra_schemas or {})}
     return [
         {
             "schema_id": s.schema_id,
@@ -592,17 +595,23 @@ def list_register_schemas() -> list[dict[str, str | int]]:
             "address": s.address,
             "bit_width": s.bit_width,
         }
-        for s in REGISTER_SCHEMAS.values()
+        for s in merged.values()
     ]
 
 
-def parse_register_hex(schema_id: str, hex_value: str) -> RegisterParseResult:
-    """按位宽与位域掩码精确解析十六进制寄存器值（等价于 C 语言中的 (val >> lsb) & mask）。"""
-    if schema_id not in REGISTER_SCHEMAS:
-        known = ", ".join(sorted(REGISTER_SCHEMAS))
+def parse_register_hex(
+    schema_id: str,
+    hex_value: str,
+    *,
+    extra_schemas: dict[str, RegisterSchema] | None = None,
+) -> RegisterParseResult:
+    """按位宽与位域掩码精确解析十六进制寄存器值（支持项目自传 SVD/YAML 字典与内置公开芯片字典）。"""
+    merged: dict[str, RegisterSchema] = {**REGISTER_SCHEMAS, **(extra_schemas or {})}
+    if schema_id not in merged:
+        known = ", ".join(sorted(merged))
         raise ValueError(f"Unknown schema_id '{schema_id}'. Available: {known}")
 
-    schema = REGISTER_SCHEMAS[schema_id]
+    schema = merged[schema_id]
     # 兼容 "0x5C"、"5c"、"0x0000_0103" 等常见十六进制写法
     cleaned = hex_value.strip().lower().replace("_", "")
     try:

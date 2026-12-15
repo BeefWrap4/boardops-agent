@@ -23,7 +23,6 @@ from boardops.config import Settings, get_settings
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.loop import UniversalAgentLoop
 from boardops.harness.mcp_hub import MCPHub
-from boardops.harness.orchestrator import UnifiedChatOrchestrator
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
@@ -585,15 +584,13 @@ def test_p1_8_tool_hub_external_mcp_rbac_builtin_scopes_and_hook_priority() -> N
 
 
 def test_p1_9_orchestrator_ignores_assistant_history_for_scenario() -> None:
-    """[P1-9] 快路径场景提取不得读取染污会话的 assistant 历史内容以防间接提示词注入诱导。"""
-    orch_src = (PROJECT_ROOT / "src" / "boardops" / "harness" / "orchestrator.py").read_text(
+    """[P1-9] 历史正则快路径 orchestrator.py 已彻底退役，且唯一内核 loop.py 对染污历史实施 XML 数据围栏隔离。"""
+    assert not (PROJECT_ROOT / "src" / "boardops" / "harness" / "orchestrator.py").exists()
+    loop_src = (PROJECT_ROOT / "src" / "boardops" / "harness" / "loop.py").read_text(
         encoding="utf-8"
     )
-    assert 'if (not session_tainted or t.role == "user")' in orch_src
-    orch = UnifiedChatOrchestrator.__new__(UnifiedChatOrchestrator)
-    orch.scenarios = {"spi_bus_lockout": object()}
-    assert orch._detect_scenario_id("今天天气怎么样", None, "") is None
-    assert orch._detect_scenario_id("帮我查 spi_bus_lockout 故障", None, "") == "spi_bus_lockout"
+    assert "if session_tainted and turn.role in" in loop_src
+    assert "untrusted_tool_output" in loop_src
 
 
 def test_p2_1_workspace_files_hardening_and_session_cleanup(

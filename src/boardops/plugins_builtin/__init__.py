@@ -29,11 +29,10 @@ def register_all_builtin_plugin_adapters(
         hook_engine=hook_engine,
     )
     register_rd_assist_plugin(tool_hub, settings=settings)
-    if rag_engine is not None or diagnosis_agent is not None or mcp_client is not None:
-        register_boardops_domain_plugins(
-            tool_hub,
-            rag_engine=rag_engine,
-            diagnosis_agent=diagnosis_agent,
-            mcp_client=mcp_client,
-            scenarios=scenarios or {},
-        )
+    register_boardops_domain_plugins(
+        tool_hub,
+        rag_engine=rag_engine,
+        diagnosis_agent=diagnosis_agent,
+        mcp_client=mcp_client,
+        scenarios=scenarios or {},
+    )

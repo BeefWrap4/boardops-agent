@@ -10,6 +10,7 @@ from typing import Any
 
 from boardops.auth.models import Principal
 from boardops.config import Settings, get_settings
+from boardops.drivers.registry import SouthboundDriverRegistry
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
@@ -713,4 +714,120 @@ def register_oam_ops_plugin(
             lab_auto_review_safe=True,
         ),
         _write_file,
+    )
+
+    # ==================== 4. 真实南向驱动 SPI 工具（SSH / HTTP Webhook / 可选沙箱） ====================
+
+    def _sb_list_connections(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        _ = args
+        principal: Principal = ctx["principal"]
+        store = ctx.get("store")
+        if store is None or not hasattr(store, "list_southbound_connections"):
+            return {"ok": True, "connections": []}
+        pid = str(ctx.get("project_id") or "").strip() or None
+        conns = store.list_southbound_connections(
+            tenant_id=principal.tenant_id, project_id=pid
+        )
+        return {"ok": True, "count": len(conns), "connections": conns}
+
+    tool_hub.register(
+        ToolDescriptor(
+            full_name="boardops-oam-ops__southbound_list_connections",
+            plugin="boardops-oam-ops",
+            short_name="southbound_list_connections",
+            description="列出当前租户或项目已配置的真实南向连接（SSH 服务器/实验室单板、HTTP Webhook 网管或可选仿真沙箱）。",
+            input_schema={"type": "object", "properties": {}},
+            risk_level="read",
+            source_kind="local_adapter",
+            is_concurrency_safe=True,
+            timeout_sec=10.0,
+        ),
+        _sb_list_connections,
+    )
+
+    def _sb_run_readonly(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        principal: Principal = ctx["principal"]
+        store = ctx.get("store")
+        conn_id = str(args.get("connection_id") or "").strip()
+        command = str(args.get("command") or "").strip()
+        target = str(args.get("target") or "").strip() or None
+        if not conn_id or not command:
+            return {"ok": False, "error": "缺少 connection_id 或 command 参数。"}
+        if store is None:
+            return {"ok": False, "error": "存储服务不可用。"}
+        reg_drv = SouthboundDriverRegistry(store, cfg)
+        rec, driver = reg_drv.build_driver(conn_id, tenant_id=principal.tenant_id)
+        active_pid = str(ctx.get("project_id") or "").strip()
+        if active_pid and rec.get("project_id") and rec["project_id"] != active_pid:
+            return {"ok": False, "error": "安全拦截：目标南向连接不属于当前项目工作区。"}
+        res = driver.run_readonly_cmd(command, target=target, owner=principal.username)
+        return res.to_dict()
+
+    tool_hub.register(
+        ToolDescriptor(
+            full_name="boardops-oam-ops__southbound_run_readonly",
+            plugin="boardops-oam-ops",
+            short_name="southbound_run_readonly",
+            description="通过已配置的南向驱动（SSH / HTTP Webhook / 沙箱）执行受白名单保护的只读诊断命令（严格防 Shell 注入与会话槽位保护）。",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "connection_id": {"type": "string", "description": "南向连接 ID（可先调用 southbound_list_connections 获取）"},
+                    "command": {"type": "string", "description": "白名单只读命令（如 uptime / df -h / uname -a 或 HTTP 相对路径 /health）"},
+                    "target": {"type": "string", "description": "可选子目标模块或路径"},
+                },
+                "required": ["connection_id", "command"],
+            },
+            risk_level="read",
+            trust_boundary="external",
+            source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=20.0,
+        ),
+        _sb_run_readonly,
+    )
+
+    def _sb_exec_action(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        principal: Principal = ctx["principal"]
+        store = ctx.get("store")
+        approver = str(ctx.get("approved_by") or "").strip()
+        if not approver:
+            raise PermissionError("南向高危写操作必须经过 HITL 人工审批。")
+        conn_id = str(args.get("connection_id") or "").strip()
+        action = str(args.get("action") or "").strip()
+        params = args.get("params") if isinstance(args.get("params"), dict) else {}
+        if not conn_id or not action or store is None:
+            return {"ok": False, "error": "缺少 connection_id 或 action 参数。"}
+        reg_drv = SouthboundDriverRegistry(store, cfg)
+        rec, driver = reg_drv.build_driver(conn_id, tenant_id=principal.tenant_id)
+        active_pid = str(ctx.get("project_id") or "").strip()
+        if active_pid and rec.get("project_id") and rec["project_id"] != active_pid:
+            raise PermissionError("安全拦截：禁止跨项目执行南向写动作。")
+        res = driver.execute_approved_action(
+            action, params, approver=approver, comment=str(args.get("comment") or "")
+        )
+        return res.to_dict()
+
+    tool_hub.register(
+        ToolDescriptor(
+            full_name="boardops-oam-ops__southbound_execute_action",
+            plugin="boardops-oam-ops",
+            short_name="southbound_execute_action",
+            description="经人工 HITL 审批后，在指定南向连接（SSH / HTTP Webhook / 沙箱）上执行受控预审运维动作（如 restart_service / reload_service）。",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "connection_id": {"type": "string", "description": "南向连接 ID"},
+                    "action": {"type": "string", "description": "预审动作名称（如 restart_service / reload_service / sync_clock）"},
+                    "params": {"type": "object", "description": "动作参数（如 {\"service\": \"nginx\"}）"},
+                    "comment": {"type": "string", "description": "变更说明"},
+                },
+                "required": ["connection_id", "action"],
+            },
+            risk_level="destructive",
+            source_kind="local_adapter",
+            is_concurrency_safe=False,
+            timeout_sec=30.0,
+        ),
+        _sb_exec_action,
     )

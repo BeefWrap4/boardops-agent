@@ -386,6 +386,89 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_user_log_bundles_owner ON user_log_bundles(tenant_id, owner_user_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS projects (
+                    project_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    slug TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    repo_path TEXT NOT NULL DEFAULT '',
+                    repo_git_url TEXT NOT NULL DEFAULT '',
+                    kb_collection_ids_json TEXT NOT NULL DEFAULT '[]',
+                    default_plugins_json TEXT NOT NULL DEFAULT '[]',
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, slug)
+                );
+                CREATE INDEX IF NOT EXISTS idx_projects_tenant ON projects(tenant_id, updated_at);
+
+                CREATE TABLE IF NOT EXISTS project_register_defs (
+                    reg_def_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    project_id TEXT NOT NULL,
+                    schema_id TEXT NOT NULL,
+                    device_name TEXT NOT NULL,
+                    register_name TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    bit_width INTEGER NOT NULL DEFAULT 32,
+                    read_only INTEGER NOT NULL DEFAULT 0,
+                    source_format TEXT NOT NULL DEFAULT 'yaml',
+                    source_filename TEXT NOT NULL DEFAULT '',
+                    datasheet_ref TEXT NOT NULL DEFAULT '',
+                    fields_json TEXT NOT NULL DEFAULT '[]',
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(tenant_id, project_id, schema_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_proj_reg_defs_proj ON project_register_defs(tenant_id, project_id);
+
+                CREATE TABLE IF NOT EXISTS project_tickets (
+                    ticket_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    project_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    symptom TEXT NOT NULL DEFAULT '',
+                    target_module TEXT NOT NULL DEFAULT '',
+                    upstream_module TEXT NOT NULL DEFAULT '',
+                    reported_version TEXT NOT NULL DEFAULT '',
+                    log_bundle_id TEXT NOT NULL DEFAULT '',
+                    severity TEXT NOT NULL DEFAULT 'medium',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_proj_tickets_proj ON project_tickets(tenant_id, project_id, updated_at);
+
+                CREATE TABLE IF NOT EXISTS southbound_connections (
+                    connection_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT 'default',
+                    project_id TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL,
+                    driver_type TEXT NOT NULL DEFAULT 'ssh',
+                    host TEXT NOT NULL DEFAULT '',
+                    port INTEGER NOT NULL DEFAULT 22,
+                    username TEXT NOT NULL DEFAULT '',
+                    auth_kind TEXT NOT NULL DEFAULT 'private_key',
+                    secret_encrypted TEXT NOT NULL DEFAULT '',
+                    secret_masked TEXT NOT NULL DEFAULT '',
+                    readonly_whitelist_json TEXT NOT NULL DEFAULT '[]',
+                    max_sessions INTEGER NOT NULL DEFAULT 3,
+                    timeout_sec REAL NOT NULL DEFAULT 15.0,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_health_status TEXT NOT NULL DEFAULT '',
+                    last_health_latency_ms REAL,
+                    last_health_error TEXT NOT NULL DEFAULT '',
+                    last_checked_at TEXT NOT NULL DEFAULT '',
+                    created_by TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_southbound_conn_proj ON southbound_connections(tenant_id, project_id, enabled);
                 """
             )
             # 兼容既有 SQLite 文件：补齐多租户、归属隔离、租约过期与 Outbox 原子认领列
@@ -478,6 +561,10 @@ class TraceAndMemoryStore(SqliteChatRepoMixin, SqliteIamRepoMixin, SqliteHarness
             if "pinned" not in cs_cols:
                 self._conn.execute(
                     "ALTER TABLE chat_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+                )
+            if "project_id" not in cs_cols:
+                self._conn.execute(
+                    "ALTER TABLE chat_sessions ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
                 )
             outbox_cols = {
                 r["name"] for r in self._conn.execute("PRAGMA table_info(outbox_events)").fetchall()

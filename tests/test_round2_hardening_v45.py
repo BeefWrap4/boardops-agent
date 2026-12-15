@@ -786,11 +786,11 @@ def test_loop_parallel_taint_recheck_subagent_taint_and_interrupt_billing(tmp_pa
         ckpt_after = store.get_tool_checkpoint(ckpt_id, tenant_id="t1", role="oncall_admin")
         assert ckpt_after is not None and ckpt_after["status"] == "failed"
 
-        # 3) 确认 orchestrator.py 所有流式 done 帧均携带 message_id（支撑刷新后反馈点赞状态水合）
-        orch_src = (
-            Path(__file__).resolve().parents[1] / "src" / "boardops" / "harness" / "orchestrator.py"
-        ).read_text(encoding="utf-8")
-        assert orch_src.count('"message_id":') >= 7
+        # 3) 确认历史 orchestrator.py 已彻底退役，唯一内核 loop.py 的流式 done 帧均携带 message_id
+        harness_dir = Path(__file__).resolve().parents[1] / "src" / "boardops" / "harness"
+        assert not (harness_dir / "orchestrator.py").exists()
+        loop_src = (harness_dir / "loop.py").read_text(encoding="utf-8")
+        assert '"message_id":' in loop_src
     finally:
         store.close()
 

@@ -21,6 +21,7 @@ from boardops.tools.code_investigator import (
     search_codebase_symbols,
     trace_git_regression,
 )
+from boardops.tools.register_loader import register_def_records_to_readonly_map
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_BSP_REPO_DIR = PROJECT_ROOT / "examples" / "sample_bsp_repo"
@@ -124,7 +125,13 @@ def register_rd_assist_plugin(
 
     def _audit_bringup(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         rel_path = str(args.get("file_path") or "drivers/clock/lmk04828_init.c").strip()
-        res = audit_register_init_table(rel_path, repo_root=_repo(ctx))
+        proj_defs = ctx.get("project_register_defs") or []
+        extra_ro = register_def_records_to_readonly_map(proj_defs) if proj_defs else None
+        res = audit_register_init_table(
+            rel_path,
+            repo_root=_repo(ctx),
+            extra_readonly_registers=extra_ro,
+        )
         return {"ok": True, **res}
 
     tool_hub.register(

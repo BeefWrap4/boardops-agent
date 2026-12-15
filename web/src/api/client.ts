@@ -21,11 +21,17 @@ import type {
   OpsTimeseriesPayload,
   PendingCheckpoint,
   PluginsCatalogPayload,
+  ProjectRecord,
+  ProjectRegisterDef,
+  ProjectsListPayload,
+  ProjectTicketRecord,
   RoleName,
   SessionEventsPayload,
   SessionMessagesPayload,
   SetupInitializePayload,
   SetupStatusPayload,
+  SouthboundConnectionRecord,
+  SouthboundTestResult,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -261,8 +267,13 @@ export const boardopsApi = {
       { method: 'DELETE' },
     ),
 
-  listSessions: (limit = 50) =>
-    apiRequest<ChatSession[]>(`/chat/sessions?limit=${limit}`),
+  listSessions: (limit = 50, projectId?: string) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (projectId) {
+      qs.set('project_id', projectId);
+    }
+    return apiRequest<ChatSession[]>(`/chat/sessions?${qs.toString()}`);
+  },
 
   createSession: (title = '新会话', enabledPlugins?: string[]) =>
     apiRequest<ChatSession>('/chat/sessions', {
@@ -423,4 +434,147 @@ export const boardopsApi = {
       body: JSON.stringify(body),
     });
   },
+
+  // ---- v7.0 Phase 3 项目工作区、SVD/YAML 寄存器、自定义问题单与南向连接 ----
+  listProjects: () => apiRequest<ProjectsListPayload>('/workspace/projects'),
+
+  createProject: (payload: {
+    name: string;
+    description?: string;
+    repo_path?: string;
+    repo_git_url?: string;
+    kb_collection_ids?: string[];
+  }) =>
+    apiRequest<ProjectRecord>('/workspace/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProject: (
+    projectId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      repo_path?: string;
+      repo_git_url?: string;
+      kb_collection_ids?: string[];
+    },
+  ) =>
+    apiRequest<ProjectRecord>(`/workspace/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProject: (projectId: string) =>
+    apiRequest<{ deleted: boolean; project_id: string }>(
+      `/workspace/projects/${encodeURIComponent(projectId)}`,
+      { method: 'DELETE' },
+    ),
+
+  listProjectRegisters: (projectId: string) =>
+    apiRequest<{ project_id: string; registers: ProjectRegisterDef[] }>(
+      `/workspace/projects/${encodeURIComponent(projectId)}/registers`,
+    ),
+
+  uploadProjectRegisterSpec: (projectId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiRequest<{
+      project_id: string;
+      imported_count: number;
+      registers: ProjectRegisterDef[];
+    }>(`/workspace/projects/${encodeURIComponent(projectId)}/registers/upload`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  deleteProjectRegister: (projectId: string, regDefId: string) =>
+    apiRequest<{ deleted: boolean; reg_def_id: string }>(
+      `/workspace/projects/${encodeURIComponent(projectId)}/registers/${encodeURIComponent(regDefId)}`,
+      { method: 'DELETE' },
+    ),
+
+  listProjectTickets: (projectId: string) =>
+    apiRequest<{ project_id: string; tickets: ProjectTicketRecord[] }>(
+      `/workspace/projects/${encodeURIComponent(projectId)}/tickets`,
+    ),
+
+  createProjectTicket: (
+    projectId: string,
+    payload: {
+      ticket_id?: string;
+      title: string;
+      symptom?: string;
+      target_module?: string;
+      reported_version?: string;
+      severity?: 'low' | 'medium' | 'high' | 'critical';
+    },
+  ) =>
+    apiRequest<ProjectTicketRecord>(
+      `/workspace/projects/${encodeURIComponent(projectId)}/tickets`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  updateProjectTicket: (
+    projectId: string,
+    ticketId: string,
+    payload: {
+      status?: 'open' | 'investigating' | 'resolved';
+      severity?: 'low' | 'medium' | 'high' | 'critical';
+    },
+  ) =>
+    apiRequest<ProjectTicketRecord>(
+      `/workspace/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteProjectTicket: (projectId: string, ticketId: string) =>
+    apiRequest<{ deleted: boolean; ticket_id: string }>(
+      `/workspace/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
+      { method: 'DELETE' },
+    ),
+
+  listSouthboundConnections: (projectId?: string) => {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return apiRequest<{ connections: SouthboundConnectionRecord[]; can_manage: boolean }>(
+      `/workspace/projects/connections${qs}`,
+    );
+  },
+
+  createSouthboundConnection: (payload: {
+    project_id: string;
+    name: string;
+    driver_type: 'ssh' | 'http_webhook' | 'simulated_lab';
+    host: string;
+    port: number;
+    username: string;
+    auth_kind: 'private_key' | 'bearer_token' | 'none';
+    secret: string;
+    readonly_whitelist?: string[];
+    max_sessions?: number;
+    timeout_sec?: number;
+  }) =>
+    apiRequest<SouthboundConnectionRecord>('/workspace/projects/connections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSouthboundConnection: (connectionId: string) =>
+    apiRequest<{ deleted: boolean; connection_id: string }>(
+      `/workspace/projects/connections/${encodeURIComponent(connectionId)}`,
+      { method: 'DELETE' },
+    ),
+
+  testSouthboundConnection: (connectionId: string) =>
+    apiRequest<SouthboundTestResult>(
+      `/workspace/projects/connections/${encodeURIComponent(connectionId)}/test`,
+      { method: 'POST' },
+    ),
 };

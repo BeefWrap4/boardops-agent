@@ -426,6 +426,93 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_pg_user_log_bundles_owner ON user_log_bundles(tenant_id, owner_user_id, created_at)",
+            """
+            CREATE TABLE IF NOT EXISTS projects (
+                project_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                slug TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                repo_path TEXT NOT NULL DEFAULT '',
+                repo_git_url TEXT NOT NULL DEFAULT '',
+                kb_collection_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                default_plugins_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(tenant_id, slug)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_projects_tenant ON projects(tenant_id, updated_at)",
+            """
+            CREATE TABLE IF NOT EXISTS project_register_defs (
+                reg_def_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                project_id TEXT NOT NULL,
+                schema_id TEXT NOT NULL,
+                device_name TEXT NOT NULL,
+                register_name TEXT NOT NULL,
+                address TEXT NOT NULL,
+                bit_width INTEGER NOT NULL DEFAULT 32,
+                read_only BOOLEAN NOT NULL DEFAULT FALSE,
+                source_format TEXT NOT NULL DEFAULT 'yaml',
+                source_filename TEXT NOT NULL DEFAULT '',
+                datasheet_ref TEXT NOT NULL DEFAULT '',
+                fields_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(tenant_id, project_id, schema_id)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_proj_reg_defs_proj ON project_register_defs(tenant_id, project_id)",
+            """
+            CREATE TABLE IF NOT EXISTS project_tickets (
+                ticket_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                project_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                symptom TEXT NOT NULL DEFAULT '',
+                target_module TEXT NOT NULL DEFAULT '',
+                upstream_module TEXT NOT NULL DEFAULT '',
+                reported_version TEXT NOT NULL DEFAULT '',
+                log_bundle_id TEXT NOT NULL DEFAULT '',
+                severity TEXT NOT NULL DEFAULT 'medium',
+                status TEXT NOT NULL DEFAULT 'open',
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_proj_tickets_proj ON project_tickets(tenant_id, project_id, updated_at)",
+            """
+            CREATE TABLE IF NOT EXISTS southbound_connections (
+                connection_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                project_id TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                driver_type TEXT NOT NULL DEFAULT 'ssh',
+                host TEXT NOT NULL DEFAULT '',
+                port INTEGER NOT NULL DEFAULT 22,
+                username TEXT NOT NULL DEFAULT '',
+                auth_kind TEXT NOT NULL DEFAULT 'private_key',
+                secret_encrypted TEXT NOT NULL DEFAULT '',
+                secret_masked TEXT NOT NULL DEFAULT '',
+                readonly_whitelist_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                max_sessions INTEGER NOT NULL DEFAULT 3,
+                timeout_sec DOUBLE PRECISION NOT NULL DEFAULT 15.0,
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                last_health_status TEXT NOT NULL DEFAULT '',
+                last_health_latency_ms DOUBLE PRECISION,
+                last_health_error TEXT NOT NULL DEFAULT '',
+                last_checked_at TEXT NOT NULL DEFAULT '',
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_pg_southbound_conn_proj ON southbound_connections(tenant_id, project_id, enabled)",
         ]
         self._can_set_role = True
         with self._pool.connection() as conn:
@@ -450,6 +537,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
                 ("ingest_jobs", "lease_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
                 ("chat_sessions", "tainted", "BOOLEAN NOT NULL DEFAULT FALSE"),
                 ("chat_sessions", "pinned", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("chat_sessions", "project_id", "TEXT NOT NULL DEFAULT ''"),
                 ("outbox_events", "tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
                 ("outbox_events", "locked_until", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
                 ("outbox_events", "attempts", "INTEGER NOT NULL DEFAULT 0"),
@@ -493,7 +581,7 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
         self._init_rls_policies()
 
     def _init_rls_policies(self) -> None:
-        """为全部 22 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
+        """为全部 26 张多租户表启用 PostgreSQL 16 原生 FORCE Row-Level Security，兼容最小权限非超管角色接入。"""
         all_rls_tables = (
             "chat_sessions",
             "chat_messages",
@@ -517,6 +605,10 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             "kb_collections",
             "kb_documents",
             "user_log_bundles",
+            "projects",
+            "project_register_defs",
+            "project_tickets",
+            "southbound_connections",
         )
         rls_stmts = [
             """
@@ -617,6 +709,10 @@ class PostgresTraceStore(PgChatRepoMixin, PgIamRepoMixin, PgHarnessRepoMixin):
             "llm_providers",
             "kb_collections",
             "kb_documents",
+            "projects",
+            "project_register_defs",
+            "project_tickets",
+            "southbound_connections",
         )
         for tbl in tenant_only_tables:
             rls_stmts.extend(

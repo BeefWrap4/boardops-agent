@@ -21,7 +21,6 @@ from fastapi.staticfiles import StaticFiles
 
 from boardops.agent.graph import BoardDiagnosisAgent
 from boardops.agent.state import DiagnosisReport
-from boardops.api.schemas import ChatStreamRequest
 from boardops.auth import (
     AuthService,
     Principal,
@@ -37,7 +36,6 @@ from boardops.harness.cancellation import CancellationRegistry
 from boardops.harness.hooks import HarnessHookRunner, PolicyHookEngine
 from boardops.harness.loop import UniversalAgentLoop
 from boardops.harness.mcp_hub import MCPHub
-from boardops.harness.orchestrator import UnifiedChatOrchestrator
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.sandbox import create_sandbox_executor
 from boardops.harness.tool_hub import ToolHub
@@ -81,7 +79,7 @@ def _shutdown_singletons() -> None:
     """进程退出时优雅释放 DB / Qdrant / Redis / MCP / LLM / AuditSink / Checkpointer / OTel 等持久化资源并清空单例引用。"""
     global _QDRANT_SINGLETON, _LLM_GATEWAY, _RAG_V1_ENGINE, _RAG_V2_ENGINE, _DIAGNOSIS_AGENT
     global _TRACE_STORE, _REDIS_LAYER, _MCP_CLIENT, _CHECKPOINTER_BUNDLE
-    global _PLUGIN_REGISTRY, _HOOK_RUNNER, _CHAT_ORCHESTRATOR, _AUTH_SERVICE
+    global _PLUGIN_REGISTRY, _HOOK_RUNNER, _AUTH_SERVICE
     global _QUOTA_MANAGER, _CANCEL_REGISTRY, _MCP_HUB, _TOOL_HUB
     global _UNIVERSAL_LOOP, _SANDBOX_EXECUTOR, _EVAL_REPORTS_CACHE
 
@@ -123,7 +121,6 @@ def _shutdown_singletons() -> None:
         _CHECKPOINTER_BUNDLE = None
         _PLUGIN_REGISTRY = None
         _HOOK_RUNNER = None
-        _CHAT_ORCHESTRATOR = None
         _AUTH_SERVICE = None
         _QUOTA_MANAGER = None
         _CANCEL_REGISTRY = None
@@ -302,7 +299,6 @@ _MCP_CLIENT: MCPHardwareToolClient | None = None
 _CHECKPOINTER_BUNDLE: tuple[Any | None, Any | None] | None = None
 _PLUGIN_REGISTRY: PluginRegistry | None = None
 _HOOK_RUNNER: PolicyHookEngine | None = None
-_CHAT_ORCHESTRATOR: UnifiedChatOrchestrator | None = None
 _AUTH_SERVICE: AuthService | None = None
 _QUOTA_MANAGER: FinOpsQuotaManager | None = None
 _CANCEL_REGISTRY: CancellationRegistry | None = None
@@ -800,26 +796,6 @@ def get_hook_runner() -> HarnessHookRunner:
     return _HOOK_RUNNER
 
 
-def get_chat_orchestrator() -> UnifiedChatOrchestrator:
-    """获取兼容硬件确定性快速路径的编排器。"""
-    global _CHAT_ORCHESTRATOR
-    if _CHAT_ORCHESTRATOR is None:
-        with _SINGLETON_LOCK:
-            if _CHAT_ORCHESTRATOR is None:
-                _CHAT_ORCHESTRATOR = UnifiedChatOrchestrator(
-                    registry=get_plugin_registry(),
-                    hook_runner=get_hook_runner(),
-                    scenarios=SCENARIOS,
-                    rag_engine=get_rag_v2_engine(),
-                    diagnosis_agent=get_diagnosis_agent(),
-                    trace_store=get_trace_store(),
-                    redis_layer=get_redis_layer(),
-                    mcp_client=get_mcp_client(),
-                    cancel_registry=get_cancel_registry(),
-                )
-    return _CHAT_ORCHESTRATOR
-
-
 def get_auth_service() -> AuthService:
     global _AUTH_SERVICE
     if _AUTH_SERVICE is None:
@@ -882,48 +858,77 @@ def get_tool_hub() -> ToolHub:
     return _TOOL_HUB
 
 
-def _register_chat_orchestrator_delegators(loop: UniversalAgentLoop) -> None:
-    """将硬件确定性快路径与 LangGraph 线程审批收敛注册至 UniversalAgentLoop 统一扩展槽位。"""
-
-    def _hw_fastpath_matcher(ctx: dict[str, Any]) -> bool:
-        extra = ctx.get("extra_payload") or {}
-        req_like = ChatStreamRequest(
-            session_id=ctx.get("session_id"),
-            message=str(ctx.get("message") or ""),
-            scenario_id=extra.get("scenario_id"),
-            preset_diagram_id=extra.get("preset_diagram_id"),
-            image_base64=extra.get("image_base64"),
-            image_mime=str(extra.get("image_mime") or "image/png"),
+def resume_langgraph_thread_approval(
+    *,
+    store: Any,
+    agent: Any,
+    session_id: str,
+    thread_id: str,
+    approved: bool,
+    approver: str,
+    approver_role: str = "oncall_admin",
+    reason: str = "",
+    idempotency_key: str | None = None,
+    tenant_id: str = "default",
+    owner_user_id: str = "u_oncall",
+) -> dict[str, Any]:
+    """统一 LangGraph 诊断线程审批恢复（校验租户归属、防跨会话与未绑定工单劫持，退役历史 Orchestrator）。"""
+    if approver_role not in ("oncall_admin", "platform_admin"):
+        raise PermissionError(
+            f"当前已认证身份角色为 '{approver_role}'，无权审批高危硬件写操作；仅 oncall_admin/platform_admin 可审批。"
         )
-        return _should_use_hardware_fastpath(req_like, list(ctx.get("enabled_plugins") or []))
+    ticket = store.get_approval_ticket(thread_id, tenant_id=tenant_id)
+    if ticket is None:
+        raise KeyError(f"Approval thread '{thread_id}' not found.")
+    if str(ticket.get("tenant_id") or "default") != tenant_id:
+        raise PermissionError("禁止跨租户审批他人诊断工单。")
 
-    def _hw_fastpath_streamer(ctx: dict[str, Any]):
-        principal: Principal = ctx["principal"]
-        extra = ctx.get("extra_payload") or {}
-        return get_chat_orchestrator().stream_chat(
-            session_id=ctx.get("session_id"),
-            message=str(ctx.get("message") or ""),
-            enabled_plugins=list(ctx.get("enabled_plugins") or []),
-            provider=ctx.get("provider"),
-            model=ctx.get("model"),
-            use_cache=bool(ctx.get("use_cache", True)),
-            acl_context=ctx.get("acl"),
-            scenario_id=extra.get("scenario_id"),
-            image_base64=extra.get("image_base64"),
-            image_mime=str(extra.get("image_mime") or "image/png"),
-            preset_diagram_id=extra.get("preset_diagram_id"),
-            run_id=ctx.get("run_id"),
-            tenant_id=principal.tenant_id,
-            owner_user_id=principal.user_id,
+    payload = ticket.get("payload") if isinstance(ticket.get("payload"), dict) else {}
+    bound_sid = str(ticket.get("session_id") or payload.get("session_id") or "").strip()
+    if not bound_sid and hasattr(agent, "get_thread_state"):
+        st = agent.get_thread_state(thread_id)
+        if isinstance(st, dict):
+            vals = st.get("values") if isinstance(st.get("values"), dict) else {}
+            bound_sid = str(vals.get("session_id") or "").strip()
+    if not bound_sid:
+        raise PermissionError(
+            f"审批工单 '{thread_id}' 未绑定会话 ID，禁止通过对话内审批通道越权恢复。"
         )
+    if bound_sid != session_id:
+        raise PermissionError(
+            f"安全拦截：禁止跨会话审批（工单属于 '{bound_sid}'，当前请求会话为 '{session_id}'）。"
+        )
+
+    eff_idem = (idempotency_key or f"chat_appr:{thread_id}:{approver}").strip()
+    res = agent.resume_with_approval(
+        thread_id=thread_id,
+        approved=approved,
+        approver=approver,
+        comment=reason,
+        idempotency_key=eff_idem,
+    )
+    status_label = "已批准执行" if approved else "已拒绝"
+    store.append_chat_message(
+        session_id,
+        "assistant",
+        f"审批工单 `{thread_id}` {status_label}（审批人：`{approver}`）。",
+        blocks=[
+            {"type": "approval_receipt", "thread_id": thread_id, "approved": approved, "result": res}
+        ],
+        tenant_id=tenant_id,
+        owner_user_id=owner_user_id,
+    )
+    return res
+
+
+def _register_langgraph_approval_delegator(loop: UniversalAgentLoop) -> None:
+    """将非 ckpt_* 的 LangGraph 诊断线程审批注册到 UniversalAgentLoop 统一审批槽位（单一执行内核，零双编排）。"""
 
     def _langgraph_approval_handler(ctx: dict[str, Any]) -> dict[str, Any]:
         principal: Principal = ctx["principal"]
-        if principal.role not in ("oncall_admin", "platform_admin"):
-            raise PermissionError(
-                f"当前已认证身份角色为 '{principal.role}'，无权审批高危硬件写操作；仅 oncall_admin/platform_admin 可审批。"
-            )
-        return get_chat_orchestrator().handle_in_chat_approval(
+        return resume_langgraph_thread_approval(
+            store=get_trace_store(),
+            agent=get_diagnosis_agent(),
             session_id=str(ctx["session_id"]),
             thread_id=str(ctx["target_id"]),
             approved=bool(ctx["approved"]),
@@ -935,9 +940,6 @@ def _register_chat_orchestrator_delegators(loop: UniversalAgentLoop) -> None:
             owner_user_id=principal.user_id,
         )
 
-    loop.register_fastpath_delegator(
-        "hardware_fastpath", _hw_fastpath_matcher, _hw_fastpath_streamer
-    )
     loop.register_approval_delegator(
         "langgraph_thread_approval",
         lambda tid: not tid.startswith("ckpt_"),
@@ -960,7 +962,7 @@ def get_universal_loop() -> UniversalAgentLoop:
                     cancel_registry=get_cancel_registry(),
                     settings=get_settings(),
                 )
-                _register_chat_orchestrator_delegators(loop)
+                _register_langgraph_approval_delegator(loop)
                 _UNIVERSAL_LOOP = loop
     return _UNIVERSAL_LOOP
 
@@ -1190,40 +1192,6 @@ def _validate_session_ownership(
 
 
 _validate_image_magic_bytes = validate_image_magic_bytes
-
-
-def _should_use_hardware_fastpath(
-    req: ChatStreamRequest,
-    permitted_plugins: list[str],
-) -> bool:
-    """混合执行分流：显式硬件图纸/场景/斜杠快路径保留 8B DPO 确定性通道，其余所有通用与自然对话交由 UniversalAgentLoop 自主调度。"""
-    msg = req.message.strip()
-    low = msg.lower()
-    if low.startswith(
-        (
-            "/use ",
-            "/plugin ",
-            "/inspect",
-            "/triage",
-            "/oam",
-            "/upgrade",
-            "/code",
-            "/bringup",
-            "/debugpatch",
-        )
-    ):
-        return False
-    if req.preset_diagram_id or req.image_base64 or req.scenario_id:
-        return True
-    if low.startswith(("/diagnose", "/decode", "/multi", "/rag", "/diagram")):
-        return True
-    if not ({"boardops-rag", "boardops-diagnostics"} & set(permitted_plugins)):
-        return False
-    # 明确包含已知单板故障场景 ID 时走确定性 7 节点 LangGraph 通道
-    for sid in SCENARIOS:
-        if sid in low:
-            return True
-    return False
 
 
 def _format_sse(event_name: str, payload: dict[str, Any], *, event_id: str | None = None) -> str:

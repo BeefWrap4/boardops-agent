@@ -399,6 +399,58 @@ class UniversalAgentLoop:
     def _collect_runtime_telemetry_lines(self, active_plugins: list[str]) -> list[str]:
         return self.tool_hub.collect_runtime_telemetry(active_plugins)
 
+    def _load_project_context(
+        self, project_id: str, principal: Principal
+    ) -> dict[str, Any]:
+        """解析租户隔离的项目工作区上下文（绑定的代码仓、关联知识库集合、自定义 SVD/YAML 寄存器、自定义问题单与南向连接）。"""
+        pid = (project_id or "").strip()
+        if not pid or not hasattr(self.store, "get_project"):
+            return {}
+        try:
+            proj = self.store.get_project(pid, tenant_id=principal.tenant_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Project lookup skipped for %s: %s", pid, exc)
+            return {}
+        if not isinstance(proj, dict):
+            return {}
+
+        reg_defs: list[dict[str, Any]] = []
+        tickets: list[dict[str, Any]] = []
+        connections: list[dict[str, Any]] = []
+        if hasattr(self.store, "list_project_register_defs"):
+            try:
+                reg_defs = self.store.list_project_register_defs(
+                    tenant_id=principal.tenant_id, project_id=pid
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Project register defs lookup skipped: %s", exc)
+        if hasattr(self.store, "list_project_tickets"):
+            try:
+                tickets = self.store.list_project_tickets(
+                    tenant_id=principal.tenant_id, project_id=pid, limit=50
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Project tickets lookup skipped: %s", exc)
+        if hasattr(self.store, "list_southbound_connections"):
+            try:
+                connections = self.store.list_southbound_connections(
+                    tenant_id=principal.tenant_id, project_id=pid
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Project southbound connections lookup skipped: %s", exc)
+
+        repo_path = str(proj.get("repo_path") or "").strip()
+        kb_ids = [str(x) for x in (proj.get("kb_collection_ids") or []) if str(x).strip()]
+        return {
+            "project_id": pid,
+            "project": proj,
+            "rd_repo_root": repo_path if repo_path and Path(repo_path).exists() else "",
+            "project_kb_collection_ids": kb_ids,
+            "project_register_defs": reg_defs,
+            "project_tickets": tickets,
+            "project_connections": connections,
+        }
+
     def _resolve_provider_model(
         self,
         provider: ProviderName | None,
@@ -833,7 +885,8 @@ class UniversalAgentLoop:
         }
 
         try:
-            # 1. 初始化/更新持久化会话（绑定 tenant_id + owner_user_id，并读取跨轮次外部污点标记）
+            # 1. 初始化/更新持久化会话（绑定 tenant_id + owner_user_id + project_id，并读取跨轮次外部污点标记）
+            req_project_id = str((extra_payload or {}).get("project_id") or "").strip()
             auto_title = message.strip().splitlines()[0][:36] if message.strip() else "新对话"
             sess_row = self.store.upsert_chat_session(
                 session_id=sid,
@@ -842,10 +895,15 @@ class UniversalAgentLoop:
                 model_provider=active_provider,
                 model_name=active_model,
                 acl=acl.model_dump(),
+                project_id=req_project_id or None,
                 tenant_id=principal.tenant_id,
                 owner_user_id=principal.user_id,
                 role=principal.role,
             )
+            eff_project_id = req_project_id or str(
+                sess_row.get("project_id") or "" if isinstance(sess_row, dict) else ""
+            )
+            project_ctx = self._load_project_context(eff_project_id, principal)
             session_tainted = bool(isinstance(sess_row, dict) and sess_row.get("tainted"))
             self.store.append_chat_message(
                 sid,
@@ -862,6 +920,7 @@ class UniversalAgentLoop:
                 "event": "session",
                 "session_id": sid,
                 "run_id": rid,
+                "project_id": eff_project_id,
                 "enabled_plugins": active_plugins,
                 "provider": active_provider,
                 "model": active_model,
@@ -1031,10 +1090,21 @@ class UniversalAgentLoop:
                 messages.append({"role": role_mapped, "content": content})
 
             # KV-Cache 友好的动态运行态上下文尾差量注入（永不改写 messages[0] 的 L0 稳定前缀）
+            rt_lines = list(self._collect_runtime_telemetry_lines(active_plugins))
+            if project_ctx.get("project"):
+                proj_obj = project_ctx["project"]
+                rt_lines.append(
+                    "project_context: "
+                    f"id={proj_obj['project_id']}, name={proj_obj['name']}, "
+                    f"repo={'configured' if project_ctx.get('rd_repo_root') else 'default'}, "
+                    f"custom_registers={len(project_ctx.get('project_register_defs') or [])}, "
+                    f"tickets={len(project_ctx.get('project_tickets') or [])}, "
+                    f"southbound_connections={len(project_ctx.get('project_connections') or [])}"
+                )
             rt_ctx_text, rt_ctx_hash = build_runtime_context_snapshot(
                 permission_preset=permission_preset,
                 active_plugins=active_plugins,
-                telemetry_lines=self._collect_runtime_telemetry_lines(active_plugins),
+                telemetry_lines=rt_lines,
             )
             prev_rt_hash = self._last_runtime_context_hash(sid, principal)
             rt_ctx_reused = bool(prev_rt_hash and prev_rt_hash == rt_ctx_hash)
@@ -1052,6 +1122,17 @@ class UniversalAgentLoop:
                 user_prompt = (
                     f"[用户显式指派插件: {pinned_plugin}] 请优先利用 `{pinned_plugin}` 的工具与 Skill 处理以下请求：\n"
                     f"{cmd_rest or safe_message}"
+                )
+            if (extra_payload or {}).get("image_base64") or (extra_payload or {}).get(
+                "preset_diagram_id"
+            ):
+                user_prompt += (
+                    "\n\n[系统提示] 本轮用户附带了图像/图表附件，请优先调用已启用的多模态图像分析工具进行解析。"
+                )
+            if (extra_payload or {}).get("scenario_id"):
+                user_prompt += (
+                    f"\n\n[系统提示] 本轮指定了场景 ID `{extra_payload['scenario_id']}`，"
+                    "可优先调用已启用的诊断工具执行确定性分析。"
                 )
             messages.append({"role": "user", "content": user_prompt})
             usage_acc["est_in"] = sum(len(str(m.get("content") or "")) for m in messages) // 4
@@ -1080,6 +1161,7 @@ class UniversalAgentLoop:
                 runtime_context_reused=rt_ctx_reused,
                 disabled_tools=disabled_tools_set,
                 plugin_configs=user_plugin_configs,
+                project_context=project_ctx,
             )
         finally:
             self._flush_unbilled_usage(principal, usage_acc)
@@ -1140,6 +1222,7 @@ class UniversalAgentLoop:
         runtime_context_reused: bool = True,
         disabled_tools: set[str] | None = None,
         plugin_configs: dict[str, Any] | None = None,
+        project_context: dict[str, Any] | None = None,
     ) -> Iterator[dict[str, Any]]:
         if usage_acc is None:
             usage_acc = {
@@ -1678,6 +1761,7 @@ class UniversalAgentLoop:
                         "plugin_configs": eff_plugin_configs,
                         "emit_event": local_events.append,
                         "subagent_runner": _tracked_subagent,
+                        **(project_context or {}),
                     }
                     res = self.tool_hub.invoke(d, c.arguments, ctx_obj)
                     return (
@@ -2701,6 +2785,21 @@ class UniversalAgentLoop:
                             resumed_plugin_cfgs = saved_ps["plugin_configs"]
                     except Exception:  # noqa: BLE001
                         resumed_plugin_cfgs = {}
+                resumed_proj_ctx: dict[str, Any] = {}
+                if hasattr(self.store, "get_chat_session"):
+                    try:
+                        sess_for_proj = self.store.get_chat_session(
+                            sid,
+                            tenant_id=ckpt["tenant_id"],
+                            owner_user_id=ckpt["owner_user_id"],
+                            role=requester_principal.role,
+                        )
+                        if isinstance(sess_for_proj, dict) and sess_for_proj.get("project_id"):
+                            resumed_proj_ctx = self._load_project_context(
+                                str(sess_for_proj["project_id"]), requester_principal
+                            )
+                    except Exception:  # noqa: BLE001
+                        resumed_proj_ctx = {}
                 tool_res = self.tool_hub.invoke(
                     desc,
                     ckpt_args,
@@ -2717,6 +2816,7 @@ class UniversalAgentLoop:
                         "approval_thread_id": checkpoint_id,
                         "approval_token": approval_tok,
                         "idempotency_key": idem_key,
+                        **resumed_proj_ctx,
                     },
                 )
         except Exception as exc:

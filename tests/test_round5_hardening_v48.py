@@ -23,7 +23,6 @@ from boardops.harness.builtins import register_builtin_primitives
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.loop import UniversalAgentLoop
 from boardops.harness.mcp_hub import MCPHub
-from boardops.harness.orchestrator import UnifiedChatOrchestrator
 from boardops.harness.registry import PluginRegistry
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.llm.client import LLMGateway
@@ -224,59 +223,48 @@ def test_r5_p1_2_nat64_local_offsets_dns_fail_closed_and_pinned_client_required(
 
 
 def test_r5_p1_3_multi_fastpath_respects_rag_scope(tmp_path: Path) -> None:
-    """[R5-P1-3] 无 rag Scope 的受限 API Key（不启用 boardops-rag）触发 /multi 快路径时，禁止调用共享 rag_engine。"""
+    """[R5-P1-3] 无 rag Scope / 未启用 boardops-rag 时，唯一微内核 ToolHub 严禁暴露或调用共享 rag_engine。"""
     from boardops.harness.hooks import HarnessHookRunner
-    from boardops.ops.redis_layer import RedisDistributedLayer
-    from boardops.ops.security import ACLContext
+    from boardops.plugins_builtin import register_all_builtin_plugin_adapters
     from boardops.simulator.board_sim import build_builtin_scenarios
-    from boardops.simulator.board_sim_v2 import build_v2_enterprise_scenarios
     from boardops.tools.mcp_client import MCPHardwareToolClient
 
     store = TraceAndMemoryStore(tmp_path / "r5_multi_scope.db")
 
     class _BoomRAG:
-        def search(self, *args: Any, **kwargs: Any) -> Any:
+        def retrieve(self, *args: Any, **kwargs: Any) -> Any:
             raise AssertionError(
                 "RAG must NOT be invoked when boardops-rag is disabled / principal lacks rag scope"
             )
 
-        def query(self, *args: Any, **kwargs: Any) -> Any:
-            raise AssertionError(
-                "RAG must NOT be invoked when boardops-rag is disabled / principal lacks rag scope"
-            )
-
-    shared_agent = BoardDiagnosisAgent(
-        llm_gateway=_StubHighRiskLLM(),  # type: ignore[arg-type]
-        rag_engine=_BoomRAG(),  # type: ignore[arg-type]
-        trace_store=store,
-    )
     reg = PluginRegistry()
-    all_scenarios = {**build_builtin_scenarios(), **build_v2_enterprise_scenarios()}
-    orch = UnifiedChatOrchestrator(
-        registry=reg,
-        hook_runner=HarnessHookRunner(reg),
-        scenarios=all_scenarios,
+    hub = ToolHub()
+    register_all_builtin_plugin_adapters(
+        hub,
         rag_engine=_BoomRAG(),  # type: ignore[arg-type]
-        diagnosis_agent=shared_agent,
-        trace_store=store,
-        redis_layer=RedisDistributedLayer(""),
+        diagnosis_agent=None,
         mcp_client=MCPHardwareToolClient(),
-        llm_gateway=_StubHighRiskLLM(),  # type: ignore[arg-type]
+        scenarios=build_builtin_scenarios(),
+        hook_engine=HarnessHookRunner(reg),
     )
-    events = list(
-        orch.stream_chat(
-            session_id="sess_r5_norag",
-            message="/multi",
-            enabled_plugins=["boardops-diagnostics"],
-            use_cache=False,
-            acl_context=ACLContext(
-                tenant_id="default", role="engineer", dept="rf_hw", clearance_level=1
-            ),
-            tenant_id="default",
-            owner_user_id="u_key_norag",
-        )
+    no_rag_principal = Principal(
+        user_id="u_key_norag",
+        username="norag_key",
+        display_name="NoRag",
+        role="engineer",
+        dept="rf_hw",
+        security_clearance=1,
+        tenant_id="default",
+        scopes=["chat", "tools:read"],
     )
-    assert any(ev.get("event") == "done" for ev in events)
+    visible = hub.list_visible_tools(
+        principal=no_rag_principal,
+        enabled_plugins={"boardops-diagnostics", "boardops-rag"},
+        plugin_access_modes={"boardops-diagnostics": "read-only", "boardops-rag": "read-only"},
+        store=store,
+    )
+    assert not any(t.plugin == "boardops-rag" for t in visible)
+    store.close()
 
 
 def test_r5_p1_4_p3_4_quota_atomic_inflight_midnight_and_tenant_eviction() -> None:

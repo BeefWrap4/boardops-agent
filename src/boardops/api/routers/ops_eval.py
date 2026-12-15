@@ -164,6 +164,7 @@ def check_guardrail(req: GuardrailTestRequest, request: Request) -> GuardrailChe
 @router.get("/admin", include_in_schema=False)
 @router.get("/studio", include_in_schema=False)
 @router.get("/setup", include_in_schema=False)
+@router.get("/projects", include_in_schema=False)
 @router.get("/knowledge", include_in_schema=False)
 @router.get("/logs", include_in_schema=False)
 @router.get("/integrations", include_in_schema=False)

@@ -988,17 +988,17 @@ def test_v62_ollama_qwen35_vision_disables_reasoning_effort(
 
 
 def test_v62_explicit_rag_slash_command_not_hijacked_by_diagnostics(tmp_path: Path) -> None:
-    """显式 /rag 命令即使包含 I2C 死锁等诊断关键词，也不应被演示诊断场景劫持。"""
-    import types
-
+    """显式 /rag 命令即使包含 I2C 死锁等诊断关键词，唯一微内核也会将其精确锁定至 boardops-rag，绝不被诊断插件劫持。"""
+    from boardops.auth.models import Principal
     from boardops.harness.hooks import HarnessHookRunner
-    from boardops.harness.orchestrator import UnifiedChatOrchestrator
+    from boardops.harness.loop import UniversalAgentLoop
     from boardops.harness.registry import PluginRegistry
-    from boardops.ops.redis_layer import RedisDistributedLayer
-    from boardops.ops.security import ACLContext
+    from boardops.harness.tool_hub import ToolHub
+    from boardops.llm.client import ToolCallChunk
     from boardops.ops.trace_store import TraceAndMemoryStore
+    from boardops.plugins_builtin import register_all_builtin_plugin_adapters
+    from boardops.rag.hybrid_v2 import HybridRetrievedChunk
     from boardops.simulator.board_sim import build_builtin_scenarios
-    from boardops.tools.mcp_client import MCPHardwareToolClient
 
     store = TraceAndMemoryStore(tmp_path / "rag_route.db")
     reg = PluginRegistry()
@@ -1006,61 +1006,83 @@ def test_v62_explicit_rag_slash_command_not_hijacked_by_diagnostics(tmp_path: Pa
     rag_called: list[str] = []
 
     class _FakeRag:
-        rag_backend = "elasticsearch"
-        reranker = None
-
-        def query_stream(self, q: str, **_kwargs: Any):
+        def retrieve(self, q: str, **_kwargs: Any) -> list[HybridRetrievedChunk]:
             rag_called.append(q)
-            yield {
-                "event": "citations",
-                "citations": [
-                    {
-                        "source_file": "telecom_sops/ti_scpa069_i2c_stuck_bus_sop.pdf",
-                        "page": 3,
-                        "score": 0.91,
-                        "text": "Send 9 SCL clock pulses and a STOP condition.",
-                    }
-                ],
-                "retrieve_ms": 12.3,
-                "cache_hit": False,
-                "cache_similarity": 0.0,
-            }
-            yield {"event": "token", "delta": "按 TI SCPA069 发送 9 个 SCL 脉冲与 STOP 信号恢复。"}
-            yield {
-                "event": "done",
-                "provider": "local",
-                "model": "qwen3.6:35b-a3b",
-                "ttft_ms": 20.0,
-                "generate_ms": 50.0,
-            }
+            return [
+                HybridRetrievedChunk(
+                    source_file="telecom_sops/ti_scpa069_i2c_stuck_bus_sop.pdf",
+                    page=3,
+                    score=0.91,
+                    child_text="Send 9 SCL clock pulses and a STOP condition.",
+                    parent_text="Send 9 SCL clock pulses and a STOP condition.",
+                )
+            ]
 
-    fake_agent = types.SimpleNamespace(
-        run=lambda *_a, **_kw: (_ for _ in ()).throw(
-            AssertionError("Diagnostics must not hijack /rag")
-        )
-    )
-    orch = UnifiedChatOrchestrator(
-        registry=reg,
-        hook_runner=hooks,
+    hub = ToolHub()
+    register_all_builtin_plugin_adapters(
+        hub,
+        rag_engine=_FakeRag(),
+        diagnosis_agent=None,
+        mcp_client=None,
         scenarios=build_builtin_scenarios(),
-        rag_engine=_FakeRag(),  # type: ignore[arg-type]
-        diagnosis_agent=fake_agent,  # type: ignore[arg-type]
-        trace_store=store,
-        redis_layer=RedisDistributedLayer(""),
-        mcp_client=MCPHardwareToolClient(""),
+        hook_engine=hooks,
+    )
+
+    seen_tools: list[list[str]] = []
+    turn = {"n": 0}
+
+    class _FakeLLM:
+        def generate_agent_turn_stream(self, messages: list[dict[str, Any]], **kwargs: Any):
+            del messages
+            tools = kwargs.get("tools") or []
+            seen_tools.append([t["function"]["name"] for t in tools])
+            turn["n"] += 1
+            if turn["n"] == 1:
+                yield {
+                    "type": "tool_call",
+                    "call": ToolCallChunk(
+                        call_id="c_rag_1",
+                        name="boardops-rag__search_hardware_datasheet",
+                        arguments={"query": "TI SCPA069 I2C stuck bus"},
+                    ),
+                }
+                yield {"type": "usage", "input_tokens": 100, "output_tokens": 20, "model": "stub"}
+                return
+            yield {"type": "token", "delta": "按 TI SCPA069 发送 9 个 SCL 脉冲与 STOP 信号恢复。"}
+            yield {"type": "usage", "input_tokens": 120, "output_tokens": 25, "model": "stub"}
+
+    loop = UniversalAgentLoop(
+        registry=reg,
+        tool_hub=hub,
+        hook_engine=hooks,
+        llm_gateway=_FakeLLM(),  # type: ignore[arg-type]
+        store=store,
+    )
+    principal = Principal(
+        user_id="u_admin",
+        username="admin",
+        display_name="Admin",
+        role="platform_admin",
+        dept="admin",
+        security_clearance=2,
+        tenant_id="default",
+        scopes=["chat", "rag", "tools:read", "tools:write"],
     )
     events = list(
-        orch.stream_chat(
+        loop.stream_chat(
             session_id="s-rag-explicit",
             message="/rag I2C 总线 SDA 拉低导致 Stuck Bus 死锁时，TI SCPA069 建议如何恢复？",
-            acl_context=ACLContext(user_dept="admin", security_clearance=2, role="platform_admin"),
+            principal=principal,
+            enabled_plugins=["boardops-rag", "boardops-diagnostics"],
         )
     )
     assert len(rag_called) == 1
     assert "SCPA069" in rag_called[0]
+    assert not any(name.startswith("boardops-diagnostics__") for name in seen_tools[0])
     assert any(
         ev.get("event") == "done" and "SCPA069" in str(ev.get("answer", "")) for ev in events
     )
+    store.close()
 
 
 def test_v62_minimax_m4_1m_context_thinking_floor_and_multimodal(

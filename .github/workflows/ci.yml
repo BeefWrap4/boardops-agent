@@ -65,6 +65,7 @@ jobs:
               assert c.get('/admin').status_code == 200
               assert c.get('/knowledge').status_code == 200
               assert c.get('/logs').status_code == 200
+              assert c.get('/projects').status_code == 200
               assert c.get('/integrations').status_code == 200
               assert c.get('/setup').status_code == 200
               assert c.post('/auth/demo-switch', json={'username': 'admin'}).status_code == 400

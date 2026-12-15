@@ -22,19 +22,21 @@ class SqliteChatRepoMixin:
         model_name: str = "",
         acl: dict[str, Any] | None = None,
         summary_text: str | None = None,
+        project_id: str | None = None,
         tenant_id: str = "default",
         owner_user_id: str = "u_oncall",
         role: str | None = None,
     ) -> dict[str, Any]:
         _ = role
         now = datetime.now(UTC).isoformat()
+        eff_project = (project_id or "").strip()
         with self._lock, self._conn:
             cur = self._conn.execute(
                 """
                 INSERT INTO chat_sessions (
                     session_id, tenant_id, owner_user_id, title, enabled_plugins_json,
-                    model_provider, model_name, acl_json, summary_text, message_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    model_provider, model_name, acl_json, summary_text, project_id, message_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
                     title = CASE WHEN chat_sessions.title = '新对话' AND excluded.title != '新对话'
                                  THEN excluded.title ELSE chat_sessions.title END,
@@ -43,6 +45,7 @@ class SqliteChatRepoMixin:
                     model_name = excluded.model_name,
                     acl_json = excluded.acl_json,
                     summary_text = COALESCE(?, chat_sessions.summary_text),
+                    project_id = CASE WHEN excluded.project_id != '' THEN excluded.project_id ELSE chat_sessions.project_id END,
                     updated_at = excluded.updated_at
                 WHERE chat_sessions.tenant_id = excluded.tenant_id
                   AND (chat_sessions.owner_user_id = excluded.owner_user_id OR ? = 'platform_admin')
@@ -57,6 +60,7 @@ class SqliteChatRepoMixin:
                     model_name,
                     json.dumps(acl or {}, ensure_ascii=False),
                     summary_text or "",
+                    eff_project,
                     now,
                     now,
                     summary_text,
@@ -78,10 +82,12 @@ class SqliteChatRepoMixin:
 
     @staticmethod
     def _row_to_session(r: sqlite3.Row) -> dict[str, Any]:
+        col_names = set(r.keys())
         return {
             "session_id": r["session_id"],
             "tenant_id": r["tenant_id"],
             "owner_user_id": r["owner_user_id"],
+            "project_id": str(r["project_id"] or "") if "project_id" in col_names else "",
             "title": r["title"],
             "enabled_plugins": json.loads(r["enabled_plugins_json"]),
             "model_provider": r["model_provider"],
@@ -89,10 +95,10 @@ class SqliteChatRepoMixin:
             "acl": json.loads(r["acl_json"]),
             "summary_text": r["summary_text"],
             "message_count": int(r["message_count"]),
-            "tainted": bool(r["tainted"]) if "tainted" in r.keys() else False,  # noqa: SIM118
-            "pinned": bool(r["pinned"]) if "pinned" in r.keys() else False,  # noqa: SIM118
+            "tainted": bool(r["tainted"]) if "tainted" in col_names else False,
+            "pinned": bool(r["pinned"]) if "pinned" in col_names else False,
             "pending_approval_count": int(r["pending_approval_count"])
-            if "pending_approval_count" in r.keys()  # noqa: SIM118
+            if "pending_approval_count" in col_names
             else 0,
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
@@ -147,15 +153,19 @@ class SqliteChatRepoMixin:
         tenant_id: str | None = None,
         owner_user_id: str | None = None,
         role: str | None = None,
+        project_id: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
         if tenant_id is not None:
-            clauses.append("tenant_id = ?")
+            clauses.append("s.tenant_id = ?")
             params.append(tenant_id)
         if owner_user_id is not None and role != "platform_admin":
-            clauses.append("owner_user_id = ?")
+            clauses.append("s.owner_user_id = ?")
             params.append(owner_user_id)
+        if project_id is not None and project_id.strip():
+            clauses.append("s.project_id = ?")
+            params.append(project_id.strip())
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
         with self._lock:
@@ -170,7 +180,7 @@ class SqliteChatRepoMixin:
                              AND c.status = 'pending'
                        ) AS pending_approval_count
                 FROM chat_sessions s
-                {where.replace("tenant_id", "s.tenant_id").replace("owner_user_id", "s.owner_user_id")}
+                {where}
                 ORDER BY COALESCE(s.pinned, 0) DESC, s.updated_at DESC
                 LIMIT ?
                 """,

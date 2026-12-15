@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+import re
+import uuid
+from pathlib import Path
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+import anyio
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 
 from boardops.api import main as _api
 from boardops.api.schemas import (
     ModelProviderCreateRequest,
     ModelProviderUpdateRequest,
+    ProjectCreateRequest,
+    ProjectTicketCreateRequest,
+    ProjectTicketUpdateRequest,
+    ProjectUpdateRequest,
     RuntimeMCPConnectRequest,
+    SouthboundConnectionCreateRequest,
     UserPluginSettingsUpdateRequest,
 )
 from boardops.auth import (
@@ -21,6 +30,8 @@ from boardops.auth import (
     get_role_policy,
     has_scope,
 )
+from boardops.drivers.base import DEFAULT_HTTP_READONLY_PATHS, DEFAULT_SSH_READONLY_WHITELIST
+from boardops.drivers.registry import SouthboundDriverRegistry
 from boardops.harness.plugin_settings import (
     BUILTIN_CONFIG_SCHEMAS,
     PLUGIN_CONFIG_SCHEMAS,
@@ -30,6 +41,8 @@ from boardops.llm.client import list_available_models
 from boardops.llm.provider_registry import PROVIDER_PRESETS, ModelProviderRegistry
 from boardops.ops.audit_sink import get_audit_sink
 from boardops.ops.net_guard import sanitize_url_for_log
+from boardops.rag.kb_service import slugify_collection
+from boardops.tools.register_loader import parse_register_spec_upload
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["plugins-mcp-models"])
@@ -460,3 +473,421 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
         "settings_revision": int(saved_settings.get("revision") or 0),
         "runtime_mcp_servers": runtime_mcps,
     }
+
+
+# ==================== v7.0 Phase 3 一等项目工作区、SVD/YAML 寄存器、自定义问题单与南向驱动 API ====================
+
+_SAFE_TICKET_ID_RE = re.compile(r"^[A-Za-z0-9._-]{2,48}$")
+
+
+def _validate_project_repo_path(raw_path: str) -> str:
+    clean = (raw_path or "").strip()
+    if not clean:
+        return ""
+    if "\x00" in clean or len(clean) > 512:
+        raise HTTPException(status_code=400, detail="非法本地代码仓路径。")
+    p = Path(clean).resolve()
+    if not p.exists() or not p.is_dir():
+        raise HTTPException(status_code=400, detail=f"绑定的本地代码仓目录不存在：{clean}")
+    return str(p)
+
+
+@router.get("/workspace/projects")
+def list_workspace_projects(request: Request) -> dict[str, Any]:
+    """列出当前租户的全部项目工作区（携带自定义寄存器/问题单/南向连接统计）。"""
+    principal = _api._resolve_principal(request)
+    projects = _api.get_trace_store().list_projects(tenant_id=principal.tenant_id)
+    can_write = (
+        principal.role in ("engineer", "oncall_admin", "platform_admin")
+        and has_scope(principal, "tools:write")
+    )
+    return {
+        "projects": projects,
+        "can_write": can_write,
+        "can_manage_connections": can_manage_iam(principal),
+        "default_ssh_whitelist": list(DEFAULT_SSH_READONLY_WHITELIST),
+        "default_http_paths": list(DEFAULT_HTTP_READONLY_PATHS),
+    }
+
+
+@router.post("/workspace/projects")
+def create_workspace_project(req: ProjectCreateRequest, request: Request) -> dict[str, Any]:
+    """创建新项目工作区（隔离绑定代码仓、知识库集合、寄存器字典与南向连接）。"""
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail=f"角色 '{principal.role}' 无权创建项目工作区。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+
+    eff_repo = _validate_project_repo_path(req.repo_path) if req.repo_path.strip() else ""
+    store = _api.get_trace_store()
+    raw_slug = (req.slug or "").strip() or req.name.strip()
+    slug = slugify_collection(raw_slug)
+    if store.get_project_by_slug(slug, tenant_id=principal.tenant_id) is not None:
+        slug = f"{slug[:38]}-{uuid.uuid4().hex[:6]}"
+
+    pid = f"proj_{uuid.uuid4().hex[:10]}"
+    return store.upsert_project(
+        project_id=pid,
+        tenant_id=principal.tenant_id,
+        slug=slug,
+        name=req.name.strip(),
+        description=req.description.strip(),
+        repo_path=eff_repo,
+        repo_git_url=req.repo_git_url.strip(),
+        kb_collection_ids=[c.strip() for c in req.kb_collection_ids if c.strip()],
+        default_plugins=[p.strip() for p in req.default_plugins if p.strip()],
+        created_by=principal.user_id,
+    )
+
+
+@router.get("/workspace/projects/connections")
+def list_southbound_connections(
+    request: Request,
+    project_id: str | None = None,
+) -> dict[str, Any]:
+    """列出当前租户（或指定项目）已配置的南向连接（凭据严格脱敏，永不回显密文/明文）。"""
+    principal = _api._resolve_principal(request)
+    if principal.role == "guest":
+        raise HTTPException(status_code=403, detail="访客角色无权查看南向设备连接。")
+    conns = _api.get_trace_store().list_southbound_connections(
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+    )
+    return {"connections": conns, "can_manage": can_manage_iam(principal)}
+
+
+@router.post("/workspace/projects/connections")
+def create_southbound_connection(
+    req: SouthboundConnectionCreateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """新增真实南向设备/服务器连接（SSH / HTTP Webhook / 可选沙箱），凭据经 AES-GCM 信封加密落库。"""
+    principal = _api._require_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    if (
+        req.project_id.strip()
+        and store.get_project(req.project_id.strip(), tenant_id=principal.tenant_id) is None
+    ):
+        raise HTTPException(status_code=404, detail=f"Project '{req.project_id}' not found.")
+    reg_drv = SouthboundDriverRegistry(store, _api.get_settings())
+    try:
+        created = reg_drv.create_connection(
+            tenant_id=principal.tenant_id,
+            project_id=req.project_id.strip(),
+            name=req.name,
+            driver_type=req.driver_type,
+            host=req.host,
+            port=req.port,
+            username=req.username,
+            auth_kind=req.auth_kind,
+            secret_plaintext=req.secret,
+            readonly_whitelist=req.readonly_whitelist,
+            max_sessions=req.max_sessions,
+            timeout_sec=req.timeout_sec,
+            created_by=principal.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    store.record_iam_audit(
+        actor_user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        action="southbound_connection_create",
+        target_id=str(created["connection_id"]),
+        detail={"driver_type": req.driver_type, "project_id": req.project_id.strip()},
+    )
+    return created
+
+
+@router.delete("/workspace/projects/connections/{connection_id}")
+def delete_southbound_connection(connection_id: str, request: Request) -> dict[str, Any]:
+    principal = _api._require_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    deleted = _api.get_trace_store().delete_southbound_connection(
+        connection_id, tenant_id=principal.tenant_id
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Connection '{connection_id}' not found.")
+    return {"deleted": True, "connection_id": connection_id}
+
+
+@router.post("/workspace/projects/connections/{connection_id}/test")
+def test_southbound_connection(connection_id: str, request: Request) -> dict[str, Any]:
+    """对指定南向连接执行只读连通性健康探针（SSH uname -a / HTTP GET / 沙箱 DSP TOPO）。"""
+    principal = _api._require_admin(request)
+    _api._enforce_demo_rate_limit(request)
+    reg_drv = SouthboundDriverRegistry(_api.get_trace_store(), _api.get_settings())
+    try:
+        return reg_drv.test_connection(connection_id, tenant_id=principal.tenant_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/workspace/projects/{project_id}")
+def get_workspace_project(project_id: str, request: Request) -> dict[str, Any]:
+    principal = _api._resolve_principal(request)
+    proj = _api.get_trace_store().get_project(project_id, tenant_id=principal.tenant_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    return proj
+
+
+@router.patch("/workspace/projects/{project_id}")
+def update_workspace_project(
+    project_id: str,
+    req: ProjectUpdateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权修改项目工作区配置。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    existing = store.get_project(project_id, tenant_id=principal.tenant_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    eff_repo = (
+        _validate_project_repo_path(req.repo_path)
+        if req.repo_path is not None and req.repo_path.strip()
+        else ("" if req.repo_path == "" else str(existing.get("repo_path") or ""))
+    )
+    return store.upsert_project(
+        project_id=project_id,
+        tenant_id=principal.tenant_id,
+        slug=str(existing["slug"]),
+        name=(req.name.strip() if req.name is not None else str(existing["name"])),
+        description=(
+            req.description.strip()
+            if req.description is not None
+            else str(existing.get("description") or "")
+        ),
+        repo_path=eff_repo,
+        repo_git_url=(
+            req.repo_git_url.strip()
+            if req.repo_git_url is not None
+            else str(existing.get("repo_git_url") or "")
+        ),
+        kb_collection_ids=(
+            [c.strip() for c in req.kb_collection_ids if c.strip()]
+            if req.kb_collection_ids is not None
+            else list(existing.get("kb_collection_ids") or [])
+        ),
+        default_plugins=(
+            [p.strip() for p in req.default_plugins if p.strip()]
+            if req.default_plugins is not None
+            else list(existing.get("default_plugins") or [])
+        ),
+        created_by=str(existing.get("created_by") or principal.user_id),
+    )
+
+
+@router.delete("/workspace/projects/{project_id}")
+def delete_workspace_project(project_id: str, request: Request) -> dict[str, Any]:
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权删除项目工作区。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    existing = store.get_project(project_id, tenant_id=principal.tenant_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    if principal.role == "engineer" and existing.get("created_by") != principal.user_id:
+        raise HTTPException(status_code=403, detail="仅项目创建者或管理员可删除该项目工作区。")
+    store.delete_project(project_id, tenant_id=principal.tenant_id)
+    return {"deleted": True, "project_id": project_id}
+
+
+@router.get("/workspace/projects/{project_id}/registers")
+def list_project_registers(project_id: str, request: Request) -> dict[str, Any]:
+    """列出当前项目上传的自定义 CMSIS-SVD / YAML 寄存器位域字典。"""
+    principal = _api._resolve_principal(request)
+    store = _api.get_trace_store()
+    if store.get_project(project_id, tenant_id=principal.tenant_id) is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    regs = store.list_project_register_defs(tenant_id=principal.tenant_id, project_id=project_id)
+    return {"project_id": project_id, "registers": regs}
+
+
+@router.post("/workspace/projects/{project_id}/registers/upload")
+async def upload_project_register_spec(
+    project_id: str,
+    request: Request,
+    file: Annotated[UploadFile, File()],
+) -> dict[str, Any]:
+    """上传标准 ARM CMSIS-SVD (.svd/.xml) 或 YAML (.yaml/.yml) 寄存器字典并立即生效于本项目解码与 Bring-up 审校。"""
+    principal = await anyio.to_thread.run_sync(_api._resolve_principal, request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权上传项目寄存器字典。")
+    _api._require_scope(principal, "tools:write")
+    await anyio.to_thread.run_sync(_api._enforce_demo_rate_limit, request)
+
+    raw_bytes = await _api._read_upload_bounded(file)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="上传文件为空。")
+    orig_name = Path(file.filename or "registers.yaml").name
+
+    def _parse_and_store() -> dict[str, Any]:
+        store = _api.get_trace_store()
+        if store.get_project(project_id, tenant_id=principal.tenant_id) is None:
+            raise KeyError(f"Project '{project_id}' not found.")
+        parsed_defs = parse_register_spec_upload(orig_name, raw_bytes)
+        saved: list[dict[str, Any]] = []
+        for item in parsed_defs:
+            rec = store.upsert_project_register_def(
+                reg_def_id=f"reg_{uuid.uuid4().hex[:10]}",
+                tenant_id=principal.tenant_id,
+                project_id=project_id,
+                schema_id=item["schema_id"],
+                device_name=item["device_name"],
+                register_name=item["register_name"],
+                address=item["address"],
+                bit_width=item["bit_width"],
+                read_only=item["read_only"],
+                source_format=item["source_format"],
+                source_filename=item["source_filename"],
+                datasheet_ref=item["datasheet_ref"],
+                fields=item["fields"],
+                created_by=principal.user_id,
+            )
+            saved.append(rec)
+        return {"project_id": project_id, "imported_count": len(saved), "registers": saved}
+
+    try:
+        return await anyio.to_thread.run_sync(_parse_and_store)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/workspace/projects/{project_id}/registers/{reg_def_id}")
+def delete_project_register_def(
+    project_id: str,
+    reg_def_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权删除项目寄存器字典。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+    deleted = _api.get_trace_store().delete_project_register_def(
+        reg_def_id, tenant_id=principal.tenant_id, project_id=project_id
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Register def '{reg_def_id}' not found.")
+    return {"deleted": True, "reg_def_id": reg_def_id}
+
+
+@router.get("/workspace/projects/{project_id}/tickets")
+def list_project_tickets(project_id: str, request: Request) -> dict[str, Any]:
+    """列出当前项目维护的真实自定义问题单清单。"""
+    principal = _api._resolve_principal(request)
+    store = _api.get_trace_store()
+    if store.get_project(project_id, tenant_id=principal.tenant_id) is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    tickets = store.list_project_tickets(tenant_id=principal.tenant_id, project_id=project_id)
+    return {"project_id": project_id, "tickets": tickets}
+
+
+@router.post("/workspace/projects/{project_id}/tickets")
+def create_project_ticket(
+    project_id: str,
+    req: ProjectTicketCreateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """在指定项目工作区内创建真实问题单（自动接入 issue_triage 工具链路）。"""
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权创建项目问题单。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    if store.get_project(project_id, tenant_id=principal.tenant_id) is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+
+    raw_tid = (req.ticket_id or "").strip().upper()
+    if raw_tid:
+        if not _SAFE_TICKET_ID_RE.fullmatch(raw_tid):
+            raise HTTPException(status_code=400, detail="问题单号仅允许字母、数字及 . _ - 字符。")
+        tid = raw_tid
+    else:
+        tid = f"TKT-{uuid.uuid4().hex[:6].upper()}"
+    return store.upsert_project_ticket(
+        ticket_id=tid,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+        title=req.title.strip(),
+        symptom=req.symptom.strip(),
+        target_module=req.target_module.strip(),
+        upstream_module=req.upstream_module.strip(),
+        reported_version=req.reported_version.strip(),
+        log_bundle_id=req.log_bundle_id.strip(),
+        severity=req.severity,
+        status="open",
+        source=req.source.strip() or "manual",
+        created_by=principal.user_id,
+    )
+
+
+@router.patch("/workspace/projects/{project_id}/tickets/{ticket_id}")
+def update_project_ticket(
+    project_id: str,
+    ticket_id: str,
+    req: ProjectTicketUpdateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权更新项目问题单。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+    store = _api.get_trace_store()
+    existing = store.get_project_ticket(
+        ticket_id, tenant_id=principal.tenant_id, project_id=project_id
+    )
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
+    return store.upsert_project_ticket(
+        ticket_id=ticket_id,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+        title=req.title.strip() if req.title is not None else str(existing["title"]),
+        symptom=req.symptom.strip() if req.symptom is not None else str(existing["symptom"]),
+        target_module=str(existing.get("target_module") or ""),
+        upstream_module=str(existing.get("upstream_module") or ""),
+        reported_version=str(existing.get("reported_version") or ""),
+        log_bundle_id=(
+            req.log_bundle_id.strip()
+            if req.log_bundle_id is not None
+            else str(existing.get("log_bundle_id") or "")
+        ),
+        severity=req.severity or str(existing.get("severity") or "medium"),
+        status=req.status or str(existing.get("status") or "open"),
+        source=str(existing.get("source") or "manual"),
+        created_by=str(existing.get("created_by") or principal.user_id),
+    )
+
+
+@router.delete("/workspace/projects/{project_id}/tickets/{ticket_id}")
+def delete_project_ticket(
+    project_id: str,
+    ticket_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    principal = _api._resolve_principal(request)
+    if principal.role not in ("engineer", "oncall_admin", "platform_admin"):
+        raise HTTPException(status_code=403, detail="无权删除项目问题单。")
+    _api._require_scope(principal, "tools:write")
+    _api._enforce_demo_rate_limit(request)
+    deleted = _api.get_trace_store().delete_project_ticket(
+        ticket_id, tenant_id=principal.tenant_id, project_id=project_id
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
+    return {"deleted": True, "ticket_id": ticket_id}
