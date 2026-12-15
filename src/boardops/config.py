@@ -60,6 +60,7 @@ class Settings(BaseSettings):
 
     # 向量库与数据目录配置（优先连 Docker Qdrant；未启动 Docker 时自动降级为 D 盘本地模式）
     qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: str = ""
     qdrant_local_path: Path = Path("./.local_data/qdrant_local")
     qdrant_collection: str = "hardware_datasheets_v1"
     qdrant_collection_v2: str = "hardware_datasheets_v2"
@@ -134,6 +135,7 @@ class Settings(BaseSettings):
     agent_max_tool_calls: int = 24
     agent_max_turn_tokens: int = 200_000
     workspace_sandbox_dir: Path = Path("./.local_data/workspaces")
+    rd_codebase_dir: Path | None = None
     oidc_issuer_url: str = ""
     oidc_default_tenant_id: str = "default"
     oidc_allowed_tenants: str = ""
@@ -169,7 +171,7 @@ class Settings(BaseSettings):
         if provider == "minimax":
             return self.minimax_model
         if provider == "openai_compat":
-            return self.cloud_llm_model or self.minimax_model
+            return self.cloud_llm_model.strip() or self.local_llm_model
         return self.local_llm_model
 
     def validate_production_security(self) -> None:
@@ -202,6 +204,33 @@ class Settings(BaseSettings):
             "boardops-v4-dev-envelope-key-32b",
             "boardops-v3-hmac-prod-secret",
         }
+        from urllib.parse import urlparse
+
+        for url_name, url_val in (
+            ("LOCAL_LLM_BASE_URL", self.local_llm_base_url),
+            ("OLLAMA_BASE_URL", self.ollama_base_url),
+            ("MINIMAX_BASE_URL", self.minimax_base_url),
+            ("CLOUD_LLM_BASE_URL", self.cloud_llm_base_url),
+            ("EMBED_BASE_URL", self.embed_base_url),
+            ("ES_URL", self.es_url),
+            ("QDRANT_URL", self.qdrant_url),
+        ):
+            raw_u = (url_val or "").strip()
+            if not raw_u:
+                continue
+            parsed_u = urlparse(raw_u)
+            if parsed_u.scheme not in ("http", "https") or not parsed_u.hostname:
+                raise RuntimeError(f"安全配置拦截：{url_name} 必须为合法 http/https URL。")
+        if self.mcp_tools_url.strip() and len(self.mcp_auth_token.strip()) < 32:
+            raise RuntimeError(
+                "安全配置拦截：启用远程 MCP_TOOLS_URL 时必须配置至少 32 字符的 MCP_AUTH_TOKEN 进行服务间鉴权。"
+            )
+        try:
+            import cryptography  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(
+                "安全配置拦截：生产环境必须安装 cryptography 库以启用标准 AES-256-GCM 凭据加密。"
+            ) from exc
         if self.demo_mode:
             # DEMO_MODE 下严禁沿用公开仓库默认占位密钥，未显式配置时自动生成进程级随机高熵临时密钥
             import logging as _logging
@@ -229,16 +258,6 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     f"安全配置拦截：{name} 必须配置为至少 32 字符的随机高熵密钥，严禁使用仓库默认占位值（本地开发请设置 ALLOW_DEV_DEFAULTS=true）。"
                 )
-        if self.mcp_tools_url.strip() and len(self.mcp_auth_token.strip()) < 32:
-            raise RuntimeError(
-                "安全配置拦截：启用远程 MCP_TOOLS_URL 时必须配置至少 32 字符的 MCP_AUTH_TOKEN 进行服务间鉴权。"
-            )
-        try:
-            import cryptography  # noqa: F401
-        except ImportError as exc:
-            raise RuntimeError(
-                "安全配置拦截：生产环境必须安装 cryptography 库以启用标准 AES-256-GCM 凭据加密。"
-            ) from exc
 
 
 @lru_cache

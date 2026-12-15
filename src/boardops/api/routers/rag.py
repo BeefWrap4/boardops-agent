@@ -21,6 +21,7 @@ from boardops.api.schemas import (
     RagV2QueryRequest,
 )
 from boardops.auth import can_manage_iam, has_scope
+from boardops.llm.client import is_cloud_provider
 from boardops.ops.guardrails import run_input_guardrail
 from boardops.ops.quota import QuotaExceededError
 from boardops.ops.security import infer_document_acl
@@ -53,7 +54,7 @@ def rag_query(req: RagQueryRequest, request: Request) -> RagAnswer:
     _api._require_scope(principal, "rag")
     _api._enforce_demo_rate_limit(request)
     eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
-    guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
+    guard = run_input_guardrail(req.question, redact_for_cloud=is_cloud_provider(eff_provider))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, max(256, len(guard.redacted_text) // 3 + 256)):
@@ -243,7 +244,7 @@ def rag_v2_query(req: RagV2QueryRequest, request: Request) -> RagAnswer:
     _api._require_scope(principal, "rag")
     _api._enforce_demo_rate_limit(request)
     eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
-    guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
+    guard = run_input_guardrail(req.question, redact_for_cloud=is_cloud_provider(eff_provider))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     safe_q = guard.redacted_text
@@ -314,7 +315,7 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
         safe_q = req.question
     else:
         eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
-        guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
+        guard = run_input_guardrail(req.question, redact_for_cloud=is_cloud_provider(eff_provider))
         if guard.blocked:
             raise HTTPException(status_code=400, detail=guard.reason)
         safe_q = guard.redacted_text
@@ -436,8 +437,12 @@ def rag_v2_query_stream(req: RagV2QueryRequest, request: Request) -> StreamingRe
     return _api._ManagedStreamingResponse(
         _event_gen(),
         on_close=_release_slot,
-        on_disconnect=lambda: _api.get_cancel_registry().cancel(
-            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id, is_admin=True
+        on_disconnect=(
+            None
+            if is_replay
+            else lambda: _api.get_cancel_registry().cancel(
+                run_id, tenant_id=principal.tenant_id, user_id=principal.user_id, is_admin=True
+            )
         ),
         media_type="text/event-stream",
         headers={
@@ -471,8 +476,29 @@ def replay_sse_stream(
     events = redis_layer.replay_sse_events(run_id, last_event_id=cursor)
 
     def _replay_gen():
+        cur_id = cursor
+        saw_terminal = False
         for frame in events:
+            cur_id = str(frame.get("id") or cur_id)
+            if frame.get("event") in ("done", "error"):
+                saw_terminal = True
             yield _api._format_sse(frame["event"], frame["data"], event_id=frame["id"])
+        # 若流尚未到达终态且在跑，短窗追尾后续新发布帧，支持真实断线续传
+        if not saw_terminal and redis_layer.enabled and _api.get_cancel_registry().get(run_id) is not None:
+            deadline = time.monotonic() + 12.0
+            idle_since = time.monotonic()
+            while time.monotonic() < deadline and not saw_terminal:
+                time.sleep(0.25)
+                more = redis_layer.replay_sse_events(run_id, last_event_id=cur_id)
+                if more:
+                    idle_since = time.monotonic()
+                    for frame in more:
+                        cur_id = str(frame.get("id") or cur_id)
+                        if frame.get("event") in ("done", "error"):
+                            saw_terminal = True
+                        yield _api._format_sse(frame["event"], frame["data"], event_id=frame["id"])
+                elif _api.get_cancel_registry().get(run_id) is None or (time.monotonic() - idle_since) > 3.0:
+                    break
 
     return StreamingResponse(
         _replay_gen(),

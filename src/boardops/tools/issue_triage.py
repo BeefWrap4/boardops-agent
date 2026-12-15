@@ -64,6 +64,8 @@ def collect_issue_triage_evidence(
     target_module: str | None = None,
     log_bundle_id: str | None = None,
     oam_gateway: StationOAMGateway | None = None,
+    include_code_forensics: bool = True,
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
     """针对测试/现网问题单执行确定性多源取证（日志 + OAM 只读脚本 + 主备版本 + 位域解码 + 故障树）。"""
     gw = oam_gateway or get_station_oam_gateway()
@@ -102,9 +104,15 @@ def collect_issue_triage_evidence(
         ft = query_fault_tree("PLL_LMK04828", "PLL_UNLOCKED", anomalies)
         fault_tree_hints.append(ft.model_dump(mode="json") if hasattr(ft, "model_dump") else ft)
 
-    # 4. 第 5 路取证：若本地脱敏 BSP C 代码仓就绪，自动关联告警/缺陷关键字至 C 源码行号与最近回归 Git Commit
+    # 4. 第 5 路取证：仅当调用方具备 R&D 源码权限（include_code_forensics=True）且代码仓就绪时执行，防 ops/viewer/guest 越权探测源码
     code_regression_hints: list[dict[str, Any]] = []
-    if _DEFAULT_BSP_REPO.exists() and (_DEFAULT_BSP_REPO / ".git").exists():
+    eff_repo = repo_root
+    if eff_repo is None:
+        from boardops.config import get_settings
+
+        cfg_repo = getattr(get_settings(), "rd_codebase_dir", None)
+        eff_repo = Path(cfg_repo) if cfg_repo and Path(cfg_repo).exists() else _DEFAULT_BSP_REPO
+    if include_code_forensics and eff_repo.exists() and (eff_repo / ".git").exists():
         probe_symbols: list[str] = []
         if "memleak" in eff_bundle.lower() or "内存" in eff_symptom:
             probe_symbols.append("ALM_CPRI_FRAME_LOSS")
@@ -112,10 +120,10 @@ def collect_issue_triage_evidence(
             probe_symbols.append("ALM_PLL1_UNLOCK")
         for sym in probe_symbols[:2]:
             try:
-                loc = locate_c_code_by_log_or_symbol(sym, repo_root=_DEFAULT_BSP_REPO, max_matches=3)
+                loc = locate_c_code_by_log_or_symbol(sym, repo_root=eff_repo, max_matches=3)
                 if loc["match_count"] > 0:
                     top_file = loc["matches"][0]["file"]
-                    git_res = trace_git_regression(top_file, repo_root=_DEFAULT_BSP_REPO, max_commits=2)
+                    git_res = trace_git_regression(top_file, repo_root=eff_repo, max_commits=2)
                     code_regression_hints.append(
                         {
                             "symbol": sym,

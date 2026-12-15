@@ -32,6 +32,89 @@ def is_cloud_provider(provider: str) -> bool:
     return (provider or "").strip().lower() in ("gemini", "minimax", "openai_compat")
 
 
+def _redact_json_value(val: Any) -> Any:
+    if isinstance(val, str):
+        return redact_sensitive_info(val)[0]
+    if isinstance(val, list):
+        return [_redact_json_value(v) for v in val]
+    if isinstance(val, dict):
+        return {k: _redact_json_value(v) for k, v in val.items()}
+    return val
+
+
+def _redact_message_for_cloud(msg: dict[str, Any]) -> dict[str, Any]:
+    """外发任意公有云前对单条消息做全结构 DLP 脱敏（含多模态列表块、tool_calls 参数与 function_call）。"""
+    item = dict(msg)
+    content = item.get("content")
+    if isinstance(content, str):
+        item["content"] = redact_sensitive_info(content)[0]
+    elif isinstance(content, list):
+        cleaned_blocks: list[Any] = []
+        for blk in content:
+            if isinstance(blk, dict):
+                blk_copy = dict(blk)
+                if isinstance(blk_copy.get("text"), str):
+                    blk_copy["text"] = redact_sensitive_info(blk_copy["text"])[0]
+                cleaned_blocks.append(blk_copy)
+            elif isinstance(blk, str):
+                cleaned_blocks.append(redact_sensitive_info(blk)[0])
+            else:
+                cleaned_blocks.append(blk)
+        item["content"] = cleaned_blocks
+    tcs = item.get("tool_calls")
+    if isinstance(tcs, list):
+        redacted_tcs: list[Any] = []
+        for tc in tcs:
+            if not isinstance(tc, dict):
+                redacted_tcs.append(tc)
+                continue
+            tc_copy = dict(tc)
+            fn = tc_copy.get("function")
+            if isinstance(fn, dict):
+                fn_copy = dict(fn)
+                raw_args = fn_copy.get("arguments")
+                if isinstance(raw_args, str):
+                    fn_copy["arguments"] = redact_sensitive_info(raw_args)[0]
+                elif isinstance(raw_args, (dict, list)):
+                    fn_copy["arguments"] = _redact_json_value(raw_args)
+                tc_copy["function"] = fn_copy
+            redacted_tcs.append(tc_copy)
+        item["tool_calls"] = redacted_tcs
+    fn_call = item.get("function_call")
+    if isinstance(fn_call, dict):
+        fc_copy = dict(fn_call)
+        if isinstance(fc_copy.get("arguments"), str):
+            fc_copy["arguments"] = redact_sensitive_info(fc_copy["arguments"])[0]
+        elif isinstance(fc_copy.get("arguments"), (dict, list)):
+            fc_copy["arguments"] = _redact_json_value(fc_copy["arguments"])
+        item["function_call"] = fc_copy
+    return item
+
+
+def _redact_tools_for_cloud(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """外发公有云前脱敏工具描述与参数说明，防止外部 MCP 或内部描述泄露内网拓扑与凭据。"""
+    out: list[dict[str, Any]] = []
+    for t in tools:
+        if not isinstance(t, dict):
+            out.append(t)
+            continue
+        t_copy = dict(t)
+        if isinstance(t_copy.get("description"), str):
+            t_copy["description"] = redact_sensitive_info(t_copy["description"])[0]
+        fn = t_copy.get("function")
+        if isinstance(fn, dict):
+            fn_copy = dict(fn)
+            if isinstance(fn_copy.get("description"), str):
+                fn_copy["description"] = redact_sensitive_info(fn_copy["description"])[0]
+            if isinstance(fn_copy.get("parameters"), dict):
+                fn_copy["parameters"] = _redact_json_value(fn_copy["parameters"])
+            t_copy["function"] = fn_copy
+        elif isinstance(t_copy.get("parameters"), dict):
+            t_copy["parameters"] = _redact_json_value(t_copy["parameters"])
+        out.append(t_copy)
+    return out
+
+
 def extract_interaction_text(interaction: Any) -> str:
     """兼容提取 Gemini Interactions API 返回的全部正文文本。
 
@@ -145,6 +228,7 @@ class _ThinkTagStreamFilter:
 
     def flush(self) -> str:
         if self._in_think:
+            logger.warning("LLM stream terminated inside an unclosed <think> block; suppressed partial reasoning.")
             self._pending = ""
             return ""
         rem = self._pending
@@ -327,26 +411,73 @@ class LLMGateway:
                     )
         return self._gemini_beta_client
 
-    def generate(
+    def _build_failover_candidates(
+        self,
+        primary_provider: ProviderName,
+        primary_model: str,
+        *,
+        fallback_chain: list[tuple[ProviderName, str]] | None = None,
+        model_allowed_fn: Callable[[str], bool] | None = None,
+        security_level: int = 0,
+    ) -> list[tuple[ProviderName, str]]:
+        """构建无环去重的有序容灾候选列表（强制遵守数据主权防出云红线与租户模型白名单）。"""
+        candidates: list[tuple[ProviderName, str]] = [(primary_provider, primary_model)]
+        forbid_cloud = (
+            (primary_provider == "local" or security_level >= 2)
+            and not self.settings.allow_cloud_fallback_for_confidential
+        )
+        same_prov: list[tuple[ProviderName, str]] = []
+        cross_prov: list[tuple[ProviderName, str]] = []
+        if primary_provider == "local" and self.settings.local_fallback_model:
+            same_prov.append(("local", self.settings.local_fallback_model))
+        elif primary_provider == "minimax" and self.settings.minimax_fallback_model:
+            same_prov.append(("minimax", self.settings.minimax_fallback_model))
+
+        configured = (
+            fallback_chain
+            if fallback_chain is not None
+            else parse_fallback_chain(self.settings.llm_fallback_chain)
+        )
+        for cand in configured:
+            if cand[0] == primary_provider:
+                same_prov.append(cand)
+            else:
+                cross_prov.append(cand)
+
+        for cand in [*same_prov, *cross_prov]:
+            if cand in candidates:
+                continue
+            if model_allowed_fn is not None and not model_allowed_fn(cand[1]):
+                continue
+            if is_cloud_provider(cand[0]):
+                if not self._is_cloud_provider_configured(cand[0]):
+                    continue
+                if forbid_cloud:
+                    logger.info(
+                        "已阻止静默降级至云端 %s:%s（ALLOW_CLOUD_FALLBACK_FOR_CONFIDENTIAL=false, security_level=%d）",
+                        cand[0],
+                        cand[1],
+                        security_level,
+                    )
+                    continue
+            candidates.append(cand)
+        return candidates
+
+    def _generate_single(
         self,
         prompt: str,
         *,
-        system_instruction: str = "",
-        provider: ProviderName | None = None,
-        model: str | None = None,
-        temperature: float = 0.1,
-        max_tokens: int = 1024,
-        cached_content: str | None = None,
-        json_mode: bool = False,
-        disable_thinking: bool = False,
+        system_instruction: str,
+        active_provider: ProviderName,
+        active_model: str,
+        temperature: float,
+        max_tokens: int,
+        cached_content: str | None,
+        json_mode: bool,
+        disable_thinking: bool,
     ) -> LLMResponse:
-        """执行文本生成：支持运行时动态切换本地私有模型或云端 Gemini 模型（含结构化 JSON 模式）。"""
-        active_provider: ProviderName = provider or self.settings.default_llm_provider
         t0 = time.perf_counter()
-
-        # 分支 1：OpenAI 兼容推理（local 本地私有化 / minimax 云端主力 / openai_compat 通用云端）
         if active_provider in ("local", "minimax", "openai_compat"):
-            active_model = model or self.settings.resolve_default_model(active_provider)
             redacted_tags: list[str] = []
             eff_prompt = prompt
             eff_sys = system_instruction
@@ -363,92 +494,22 @@ class LLMGateway:
                 messages.append({"role": "system", "content": eff_sys})
             messages.append({"role": "user", "content": eff_prompt})
 
-            def _call_openai_compat(target_provider: ProviderName, target_model: str) -> Any:
-                msgs = [dict(m) for m in messages]
-                req_kwargs: dict[str, Any] = {
-                    "model": target_model,
-                    "messages": msgs,
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                    "timeout": self.settings.llm_timeout_sec,
-                }
-                if json_mode:
-                    req_kwargs["response_format"] = {"type": "json_object"}
-                if target_provider == "local" and disable_thinking:
-                    if "qwen3" in target_model.lower():
-                        msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
-                    if self._is_ollama_backend():
-                        req_kwargs["extra_body"] = {"think": False}
-                return self._get_openai_compat_client(target_provider).chat.completions.create(**req_kwargs)
-
-            fallback_used = False
-            try:
-                resp = _call_openai_compat(active_provider, active_model)
-            except Exception as primary_exc:
-                if _is_non_retryable_client_error(primary_exc):
-                    raise
-                same_prov_fallbacks: list[str] = [
-                    m
-                    for p_c, m in parse_fallback_chain(self.settings.llm_fallback_chain)
-                    if p_c == active_provider and m != active_model
-                ]
-                if active_provider == "local" and self.settings.local_fallback_model:
-                    fb_m = self.settings.local_fallback_model
-                    if fb_m != active_model and fb_m not in same_prov_fallbacks:
-                        same_prov_fallbacks.insert(0, fb_m)
-                elif active_provider == "minimax" and self.settings.minimax_fallback_model:
-                    fb_m = self.settings.minimax_fallback_model
-                    if fb_m != active_model and fb_m not in same_prov_fallbacks:
-                        same_prov_fallbacks.insert(0, fb_m)
-
-                resp = None
-                for cand_m in same_prov_fallbacks:
-                    record_llm_fallback(f"{active_provider}:{active_model}", f"{active_provider}:{cand_m}")
-                    logger.warning(
-                        "主模型 %s:%s 调用失败 (%s)，自动触发熔断降级至备用模型 %s:%s",
-                        active_provider,
-                        active_model,
-                        primary_exc,
-                        active_provider,
-                        cand_m,
-                    )
-                    try:
-                        resp = _call_openai_compat(active_provider, cand_m)
-                        active_model = cand_m
-                        fallback_used = True
-                        break
-                    except Exception as fb_exc:  # noqa: BLE001
-                        logger.warning("备用模型 %s:%s 调用失败: %s", active_provider, cand_m, fb_exc)
-                        continue
-                if resp is None:
-                    # 跨 Provider 降级：local -> 云端必须显式开启 allow_cloud_fallback_for_confidential
-                    for cand_p, cand_m in parse_fallback_chain(self.settings.llm_fallback_chain):
-                        if cand_p == active_provider:
-                            continue
-                        if (
-                            active_provider == "local"
-                            and is_cloud_provider(cand_p)
-                            and not self.settings.allow_cloud_fallback_for_confidential
-                        ):
-                            continue
-                        if is_cloud_provider(cand_p) and not self._is_cloud_provider_configured(cand_p):
-                            continue
-                        record_llm_fallback(f"{active_provider}:{active_model}", f"{cand_p}:{cand_m}")
-                        cross_resp = self.generate(
-                            prompt,
-                            system_instruction=system_instruction,
-                            provider=cand_p,
-                            model=cand_m,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            cached_content=cached_content,
-                            json_mode=json_mode,
-                            disable_thinking=disable_thinking,
-                        )
-                        cross_resp.fallback_used = True
-                        return cross_resp
-                    raise
-
+            msgs = [dict(m) for m in messages]
+            req_kwargs: dict[str, Any] = {
+                "model": active_model,
+                "messages": msgs,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "timeout": self.settings.llm_timeout_sec,
+            }
+            if json_mode:
+                req_kwargs["response_format"] = {"type": "json_object"}
+            if active_provider == "local" and disable_thinking:
+                if "qwen3" in active_model.lower():
+                    msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
+                if self._is_ollama_backend():
+                    req_kwargs["extra_body"] = {"think": False}
+            resp = self._get_openai_compat_client(active_provider).chat.completions.create(**req_kwargs)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             usage = resp.usage
             prompt_toks = getattr(usage, "prompt_tokens", 0) or 0
@@ -456,7 +517,6 @@ class LLMGateway:
             cached_toks = int(getattr(details, "cached_tokens", 0) or 0) if details else 0
             observe_kv_cache_tokens(prompt_toks, cached_toks)
             raw_text = (resp.choices[0].message.content or "").strip()
-            # 清理思考模型（Qwen3 / MiniMax-M2.5）可能残留的 <think>...</think> 块，保证前端与评测看到干净正文
             text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
             return LLMResponse(
                 text=text,
@@ -467,19 +527,16 @@ class LLMGateway:
                 output_tokens=getattr(usage, "completion_tokens", 0) or 0,
                 cached_tokens=cached_toks,
                 total_tokens=getattr(usage, "total_tokens", 0) or 0,
-                fallback_used=fallback_used,
+                fallback_used=False,
                 redacted_tags=redacted_tags,
             )
 
         # 分支 2：云端 Gemini Interactions API（外发前自动执行敏感 IP/MAC/SN/密钥脱敏）
         safe_prompt, redacted_tags = redact_sensitive_info(prompt)
-        active_model = model or self.settings.gemini_model
         gen_cfg: dict[str, Any] = {
             "temperature": temperature,
-            # Gemini 4 思考 token (total_thought_tokens) 也计入 max_output_tokens，预留 4096 余量防止正文被截断为空
             "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
         }
-        # Gemini 4 Hydrogen/Neon 默认 thinking_level="high"，在线低延迟 RAG/QA 下调为 "low" 显著降延迟与 Token 消耗
         if disable_thinking and active_model.startswith("gemini-4"):
             gen_cfg["thinking_level"] = "low"
         kwargs: dict[str, Any] = {
@@ -489,8 +546,6 @@ class LLMGateway:
             "generation_config": gen_cfg,
         }
         if json_mode:
-            # Gemini Interactions v1 要求 response_mime_type 与 response_format 成对提供；
-            # 通用 JSON 模式通过指令强化 + 下游 Pydantic 强校验保证稳定性与兼容性
             kwargs["input"] = f"{safe_prompt}\n\n请仅输出单个严格合法的 JSON 对象，不要附加额外解释。"
         if system_instruction:
             safe_sys, sys_tags = redact_sensitive_info(system_instruction)
@@ -501,7 +556,6 @@ class LLMGateway:
         if cached_content:
             kwargs["cached_content"] = cached_content
 
-        # 针对高峰期偶发 429/5xx 与网络超时抖动做有限次指数退避重试
         gemini_client = self._get_gemini_client()
         interaction = None
         last_exc: Exception | None = None
@@ -547,6 +601,62 @@ class LLMGateway:
             redacted_tags=redacted_tags,
         )
 
+    def generate(
+        self,
+        prompt: str,
+        *,
+        system_instruction: str = "",
+        provider: ProviderName | None = None,
+        model: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 1024,
+        cached_content: str | None = None,
+        json_mode: bool = False,
+        disable_thinking: bool = False,
+        security_level: int = 0,
+    ) -> LLMResponse:
+        """执行文本生成：强制数据主权路由与无环迭代多跳容灾（支持本地私有化 / MiniMax / OpenAI 兼容 / Gemini）。"""
+        active_provider, active_model, _ = self.route_for_security_level(
+            provider, model, security_level=security_level
+        )
+        candidates = self._build_failover_candidates(
+            active_provider, active_model, security_level=security_level
+        )
+        last_exc: Exception | None = None
+        for idx, (cand_p, cand_m) in enumerate(candidates):
+            try:
+                res = self._generate_single(
+                    prompt,
+                    system_instruction=system_instruction,
+                    active_provider=cand_p,
+                    active_model=cand_m,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    cached_content=cached_content if cand_p == "gemini" else None,
+                    json_mode=json_mode,
+                    disable_thinking=disable_thinking,
+                )
+                if idx > 0:
+                    res.fallback_used = True
+                return res
+            except Exception as exc:
+                last_exc = exc
+                if _is_non_retryable_client_error(exc) or idx + 1 >= len(candidates):
+                    raise
+                next_p, next_m = candidates[idx + 1]
+                record_llm_fallback(f"{cand_p}:{cand_m}", f"{next_p}:{next_m}")
+                logger.warning(
+                    "模型 %s:%s 调用失败 (%s)，自动触发熔断降级至备用模型 %s:%s",
+                    cand_p,
+                    cand_m,
+                    exc,
+                    next_p,
+                    next_m,
+                )
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No LLM provider candidate available.")
+
     def generate_stream(
         self,
         prompt: str,
@@ -557,242 +667,300 @@ class LLMGateway:
         temperature: float = 0.1,
         max_tokens: int = 1536,
         disable_thinking: bool = True,
+        security_level: int = 0,
     ) -> Iterator[str]:
-        """真流式 Token 生成器（同时支持本地 Ollama/vLLM 与 Gemini Interactions API SSE 流式输出）。"""
-        active_provider: ProviderName = provider or self.settings.default_llm_provider
-
-        if active_provider in ("local", "minimax", "openai_compat"):
-            active_model = model or self.settings.resolve_default_model(active_provider)
-            eff_prompt = redact_sensitive_info(prompt)[0] if is_cloud_provider(active_provider) else prompt
-            eff_sys = (
-                redact_sensitive_info(system_instruction)[0]
-                if (system_instruction and is_cloud_provider(active_provider))
-                else system_instruction
-            )
-            messages: list[dict[str, str]] = []
-            if eff_sys:
-                messages.append({"role": "system", "content": eff_sys})
-            user_text = (
-                f"/no_think\n{eff_prompt}"
-                if (active_provider == "local" and disable_thinking and "qwen3" in active_model.lower())
-                else eff_prompt
-            )
-            messages.append({"role": "user", "content": user_text})
-
-            stream_kwargs: dict[str, Any] = {
-                "model": active_model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": True,
-                "timeout": self.settings.llm_timeout_sec,
-            }
-            if active_provider == "local" and disable_thinking and self._is_ollama_backend():
-                stream_kwargs["extra_body"] = {"think": False}
-            stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
-            think_filter = _ThinkTagStreamFilter()
+        """真流式 Token 生成器（强制数据主权路由 + 故障自动容灾，支持本地/MiniMax/OpenAI兼容/Gemini）。"""
+        primary_provider, primary_model, _ = self.route_for_security_level(
+            provider, model, security_level=security_level
+        )
+        candidates = self._build_failover_candidates(
+            primary_provider, primary_model, security_level=security_level
+        )
+        last_exc: Exception | None = None
+        for idx, (active_provider, active_model) in enumerate(candidates):
+            emitted_any = False
             try:
-                for chunk in stream:
-                    if not chunk.choices:
-                        continue
-                    delta = chunk.choices[0].delta.content or ""
-                    if not delta:
-                        continue
-                    cleaned = think_filter.feed(delta)
-                    if cleaned:
-                        yield cleaned
-                rem = think_filter.flush()
-                if rem:
-                    yield rem
-            finally:
-                if hasattr(stream, "close"):
-                    stream.close()
-            return
+                if active_provider in ("local", "minimax", "openai_compat"):
+                    eff_prompt = redact_sensitive_info(prompt)[0] if is_cloud_provider(active_provider) else prompt
+                    eff_sys = (
+                        redact_sensitive_info(system_instruction)[0]
+                        if (system_instruction and is_cloud_provider(active_provider))
+                        else system_instruction
+                    )
+                    messages: list[dict[str, str]] = []
+                    if eff_sys:
+                        messages.append({"role": "system", "content": eff_sys})
+                    user_text = (
+                        f"/no_think\n{eff_prompt}"
+                        if (active_provider == "local" and disable_thinking and "qwen3" in active_model.lower())
+                        else eff_prompt
+                    )
+                    messages.append({"role": "user", "content": user_text})
 
-        # 云端 Gemini Interactions API 流式输出（同样先做敏感信息脱敏，含 system_instruction）
-        safe_prompt, _ = redact_sensitive_info(prompt)
-        active_model = model or self.settings.gemini_model
-        stream_gen_cfg: dict[str, Any] = {
-            "temperature": temperature,
-            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
-        }
-        if disable_thinking and active_model.startswith("gemini-4"):
-            stream_gen_cfg["thinking_level"] = "low"
-        kwargs: dict[str, Any] = {
-            "model": active_model,
-            "input": safe_prompt,
-            "store": False,
-            "stream": True,
-            "generation_config": stream_gen_cfg,
-        }
-        if system_instruction:
-            safe_sys, _ = redact_sensitive_info(system_instruction)
-            kwargs["system_instruction"] = safe_sys
+                    stream_kwargs: dict[str, Any] = {
+                        "model": active_model,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "stream": True,
+                        "timeout": self.settings.llm_timeout_sec,
+                    }
+                    if active_provider == "local" and disable_thinking and self._is_ollama_backend():
+                        stream_kwargs["extra_body"] = {"think": False}
+                    stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
+                    think_filter = _ThinkTagStreamFilter()
+                    try:
+                        for chunk in stream:
+                            if not chunk.choices:
+                                continue
+                            delta = chunk.choices[0].delta.content or ""
+                            if not delta:
+                                continue
+                            cleaned = think_filter.feed(delta)
+                            if cleaned:
+                                emitted_any = True
+                                yield cleaned
+                        rem = think_filter.flush()
+                        if rem:
+                            emitted_any = True
+                            yield rem
+                    finally:
+                        if hasattr(stream, "close"):
+                            stream.close()
+                    return
 
-        gemini_stream = self._get_gemini_client().interactions.create(**kwargs)
-        try:
-            for event in gemini_stream:
-                ev_type = getattr(event, "event_type", "")
-                if ev_type == "error":
-                    err_obj = getattr(event, "error", None)
-                    raise RuntimeError(f"Gemini stream error: {err_obj}")
-                if ev_type == "step.delta":
-                    delta_obj = getattr(event, "delta", None)
-                    if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
-                        txt = getattr(delta_obj, "text", "") or ""
-                        if txt:
-                            yield txt
-        finally:
-            if hasattr(gemini_stream, "close"):
-                gemini_stream.close()
+                safe_prompt, _ = redact_sensitive_info(prompt)
+                stream_gen_cfg: dict[str, Any] = {
+                    "temperature": temperature,
+                    "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+                }
+                if disable_thinking and active_model.startswith("gemini-4"):
+                    stream_gen_cfg["thinking_level"] = "low"
+                kwargs: dict[str, Any] = {
+                    "model": active_model,
+                    "input": safe_prompt,
+                    "store": False,
+                    "stream": True,
+                    "generation_config": stream_gen_cfg,
+                }
+                if system_instruction:
+                    safe_sys, _ = redact_sensitive_info(system_instruction)
+                    kwargs["system_instruction"] = safe_sys
+
+                gemini_stream = self._get_gemini_client().interactions.create(**kwargs)
+                try:
+                    for event in gemini_stream:
+                        ev_type = getattr(event, "event_type", "")
+                        if ev_type == "error":
+                            err_obj = getattr(event, "error", None)
+                            raise RuntimeError(f"Gemini stream error: {err_obj}")
+                        if ev_type == "step.delta":
+                            delta_obj = getattr(event, "delta", None)
+                            if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
+                                txt = getattr(delta_obj, "text", "") or ""
+                                if txt:
+                                    emitted_any = True
+                                    yield txt
+                finally:
+                    if hasattr(gemini_stream, "close"):
+                        gemini_stream.close()
+                return
+            except Exception as exc:
+                last_exc = exc
+                if emitted_any or _is_non_retryable_client_error(exc) or idx + 1 >= len(candidates):
+                    raise
+                next_p, next_m = candidates[idx + 1]
+                record_llm_fallback(f"{active_provider}:{active_model}", f"{next_p}:{next_m}")
+                logger.warning(
+                    "Stream LLM %s:%s failed (%s), falling back to %s:%s",
+                    active_provider,
+                    active_model,
+                    exc,
+                    next_p,
+                    next_m,
+                )
+        if last_exc is not None:
+            raise last_exc
 
     def generate_chat_messages_stream(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         provider: ProviderName | None = None,
         model: str | None = None,
         temperature: float = 0.1,
         max_tokens: int = 1536,
         disable_thinking: bool = True,
+        security_level: int = 0,
     ) -> Iterator[dict[str, Any]]:
-        """KV-Cache 友好型多轮消息流式生成（保持 Layer 0 系统前缀 + Layer 1 历史不可变，仅末尾追加 Layer 2）。
-
-        事件格式：
-        - {"type": "token", "delta": "..."}
-        - {"type": "usage", "input_tokens": int, "output_tokens": int, "cached_tokens": int, "model": str, "provider": str}
-        """
-        active_provider: ProviderName = provider or self.settings.default_llm_provider
-        if active_provider in ("local", "minimax", "openai_compat"):
-            active_model = model or self.settings.resolve_default_model(active_provider)
-            prepared = []
-            for m in messages:
-                item = dict(m)
-                if is_cloud_provider(active_provider) and isinstance(item.get("content"), str):
-                    item["content"] = redact_sensitive_info(item["content"])[0]
-                prepared.append(item)
-            if (
-                active_provider == "local"
-                and disable_thinking
-                and "qwen3" in active_model.lower()
-                and prepared
-                and prepared[-1]["role"] == "user"
-            ):
-                prepared[-1]["content"] = f"/no_think\n{prepared[-1]['content']}"
-
-            stream_kwargs: dict[str, Any] = {
-                "model": active_model,
-                "messages": prepared,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": True,
-                "stream_options": {"include_usage": True},
-                "timeout": self.settings.llm_timeout_sec,
-            }
-            if active_provider == "local" and disable_thinking and self._is_ollama_backend():
-                stream_kwargs["extra_body"] = {"think": False}
-            stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
-            think_filter = _ThinkTagStreamFilter()
-            in_toks = 0
-            out_toks = 0
-            cached_toks = 0
+        """KV-Cache 友好型多轮消息流式生成（强制数据主权路由、全结构出云脱敏与多跳容灾）。"""
+        primary_provider, primary_model, _ = self.route_for_security_level(
+            provider, model, security_level=security_level
+        )
+        candidates = self._build_failover_candidates(
+            primary_provider, primary_model, security_level=security_level
+        )
+        last_exc: Exception | None = None
+        for idx, (active_provider, active_model) in enumerate(candidates):
+            emitted_any = False
             try:
-                for chunk in stream:
-                    usage = getattr(chunk, "usage", None)
-                    if usage is not None:
-                        in_toks = getattr(usage, "prompt_tokens", 0) or in_toks
-                        out_toks = getattr(usage, "completion_tokens", 0) or out_toks
-                        details = getattr(usage, "prompt_tokens_details", None)
-                        if details is not None:
-                            cached_toks = int(getattr(details, "cached_tokens", 0) or 0)
-                    if not chunk.choices:
-                        continue
-                    delta = chunk.choices[0].delta.content or ""
-                    if not delta:
-                        continue
-                    cleaned = think_filter.feed(delta)
-                    if cleaned:
-                        yield {"type": "token", "delta": cleaned}
-                rem = think_filter.flush()
-                if rem:
-                    yield {"type": "token", "delta": rem}
-            finally:
-                if hasattr(stream, "close"):
-                    stream.close()
-            observe_kv_cache_tokens(in_toks, cached_toks)
-            yield {
-                "type": "usage",
-                "provider": active_provider,
-                "model": active_model,
-                "input_tokens": in_toks,
-                "output_tokens": out_toks,
-                "cached_tokens": cached_toks,
-            }
-            return
+                if active_provider in ("local", "minimax", "openai_compat"):
+                    prepared = [
+                        _redact_message_for_cloud(m) if is_cloud_provider(active_provider) else dict(m)
+                        for m in messages
+                    ]
+                    if (
+                        active_provider == "local"
+                        and disable_thinking
+                        and "qwen3" in active_model.lower()
+                        and prepared
+                        and prepared[-1].get("role") == "user"
+                        and isinstance(prepared[-1].get("content"), str)
+                    ):
+                        prepared[-1]["content"] = f"/no_think\n{prepared[-1]['content']}"
 
-        # 云端 Gemini：拆分 Layer 0 system_instruction 与多轮消息体（全部外发文本含 system 均脱敏，并采集真实 usage）
-        sys_parts = [redact_sensitive_info(m["content"])[0] for m in messages if m.get("role") == "system"]
-        system_instruction = "\n".join(sys_parts).strip()
-        conv_lines = []
-        for m in messages:
-            if m.get("role") == "system":
-                continue
-            safe_txt, _ = redact_sensitive_info(m.get("content", ""))
-            conv_lines.append(f"[{m.get('role', 'user').upper()}] {safe_txt}")
-        merged_input = "\n\n".join(conv_lines)
-        active_model = model or self.settings.gemini_model
-        stream_gen_cfg: dict[str, Any] = {
-            "temperature": temperature,
-            "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
-        }
-        if disable_thinking and active_model.startswith("gemini-4"):
-            stream_gen_cfg["thinking_level"] = "low"
-        g_kwargs: dict[str, Any] = {
-            "model": active_model,
-            "input": merged_input,
-            "store": False,
-            "stream": True,
-            "generation_config": stream_gen_cfg,
-        }
-        if system_instruction:
-            g_kwargs["system_instruction"] = system_instruction
+                    stream_kwargs: dict[str, Any] = {
+                        "model": active_model,
+                        "messages": prepared,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "stream": True,
+                        "stream_options": {"include_usage": True},
+                        "timeout": self.settings.llm_timeout_sec,
+                    }
+                    if active_provider == "local" and disable_thinking and self._is_ollama_backend():
+                        stream_kwargs["extra_body"] = {"think": False}
+                    stream = self._get_openai_compat_client(active_provider).chat.completions.create(**stream_kwargs)
+                    think_filter = _ThinkTagStreamFilter()
+                    in_toks = 0
+                    out_toks = 0
+                    cached_toks = 0
+                    try:
+                        for chunk in stream:
+                            usage = getattr(chunk, "usage", None)
+                            if usage is not None:
+                                in_toks = getattr(usage, "prompt_tokens", 0) or in_toks
+                                out_toks = getattr(usage, "completion_tokens", 0) or out_toks
+                                details = getattr(usage, "prompt_tokens_details", None)
+                                if details is not None:
+                                    cached_toks = int(getattr(details, "cached_tokens", 0) or 0)
+                            if not chunk.choices:
+                                continue
+                            delta = chunk.choices[0].delta.content or ""
+                            if not delta:
+                                continue
+                            cleaned = think_filter.feed(delta)
+                            if cleaned:
+                                emitted_any = True
+                                yield {"type": "token", "delta": cleaned}
+                        rem = think_filter.flush()
+                        if rem:
+                            emitted_any = True
+                            yield {"type": "token", "delta": rem}
+                    finally:
+                        if hasattr(stream, "close"):
+                            stream.close()
+                    observe_kv_cache_tokens(in_toks, cached_toks)
+                    yield {
+                        "type": "usage",
+                        "provider": active_provider,
+                        "model": active_model,
+                        "input_tokens": in_toks,
+                        "output_tokens": out_toks,
+                        "cached_tokens": cached_toks,
+                    }
+                    return
 
-        in_toks = 0
-        out_toks = 0
-        cached_toks = 0
-        gemini_stream = self._get_gemini_client().interactions.create(**g_kwargs)
-        try:
-            for event in gemini_stream:
-                ev_type = getattr(event, "event_type", "")
-                if ev_type == "step.delta":
-                    delta_obj = getattr(event, "delta", None)
-                    if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
-                        txt = getattr(delta_obj, "text", "") or ""
-                        if txt:
-                            yield {"type": "token", "delta": txt}
-                elif ev_type in ("interaction.completed", "interaction.complete"):
-                    inter = getattr(event, "interaction", None)
-                    usage = getattr(inter, "usage", None) if inter is not None else None
-                    if usage is not None:
-                        in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
-                        thought_toks = int(getattr(usage, "total_thought_tokens", 0) or 0)
-                        out_toks = int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
-                        cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
-                elif ev_type == "error":
-                    err_obj = getattr(event, "error", None)
-                    raise RuntimeError(f"Gemini stream error: {err_obj}")
-        finally:
-            if hasattr(gemini_stream, "close"):
-                gemini_stream.close()
-        observe_kv_cache_tokens(in_toks, cached_toks)
-        yield {
-            "type": "usage",
-            "provider": "gemini",
-            "model": active_model,
-            "input_tokens": in_toks,
-            "output_tokens": out_toks,
-            "cached_tokens": cached_toks,
-        }
+                # 云端 Gemini：拆分 Layer 0 system_instruction 与多轮消息体（安全处理 None/list content 并全脱敏）
+                sys_parts: list[str] = []
+                conv_lines: list[str] = []
+                for m in messages:
+                    red_m = _redact_message_for_cloud(m)
+                    raw_c = red_m.get("content")
+                    if isinstance(raw_c, list):
+                        txt_c = "\n".join(
+                            str(b.get("text") or "") if isinstance(b, dict) else str(b or "")
+                            for b in raw_c
+                        ).strip()
+                    else:
+                        txt_c = str(raw_c or "")
+                    if red_m.get("role") == "system":
+                        if txt_c:
+                            sys_parts.append(txt_c)
+                    else:
+                        conv_lines.append(f"[{str(red_m.get('role') or 'user').upper()}] {txt_c}")
+                system_instruction = "\n".join(sys_parts).strip()
+                merged_input = "\n\n".join(conv_lines)
+                stream_gen_cfg = {
+                    "temperature": temperature,
+                    "max_output_tokens": max(max_tokens, 4096) if active_model.startswith("gemini-4") else max_tokens,
+                }
+                if disable_thinking and active_model.startswith("gemini-4"):
+                    stream_gen_cfg["thinking_level"] = "low"
+                g_kwargs: dict[str, Any] = {
+                    "model": active_model,
+                    "input": merged_input,
+                    "store": False,
+                    "stream": True,
+                    "generation_config": stream_gen_cfg,
+                }
+                if system_instruction:
+                    g_kwargs["system_instruction"] = system_instruction
+
+                in_toks = 0
+                out_toks = 0
+                cached_toks = 0
+                gemini_stream = self._get_gemini_client().interactions.create(**g_kwargs)
+                try:
+                    for event in gemini_stream:
+                        ev_type = getattr(event, "event_type", "")
+                        if ev_type == "step.delta":
+                            delta_obj = getattr(event, "delta", None)
+                            if delta_obj is not None and getattr(delta_obj, "type", "") == "text":
+                                txt = getattr(delta_obj, "text", "") or ""
+                                if txt:
+                                    emitted_any = True
+                                    yield {"type": "token", "delta": txt}
+                        elif ev_type in ("interaction.completed", "interaction.complete"):
+                            inter = getattr(event, "interaction", None)
+                            usage = getattr(inter, "usage", None) if inter is not None else None
+                            if usage is not None:
+                                in_toks = int(getattr(usage, "total_input_tokens", 0) or 0)
+                                thought_toks = int(getattr(usage, "total_thought_tokens", 0) or 0)
+                                out_toks = int(getattr(usage, "total_output_tokens", 0) or 0) + thought_toks
+                                cached_toks = int(getattr(usage, "total_cached_tokens", 0) or 0)
+                        elif ev_type == "error":
+                            err_obj = getattr(event, "error", None)
+                            raise RuntimeError(f"Gemini stream error: {err_obj}")
+                finally:
+                    if hasattr(gemini_stream, "close"):
+                        gemini_stream.close()
+                observe_kv_cache_tokens(in_toks, cached_toks)
+                yield {
+                    "type": "usage",
+                    "provider": "gemini",
+                    "model": active_model,
+                    "input_tokens": in_toks,
+                    "output_tokens": out_toks,
+                    "cached_tokens": cached_toks,
+                }
+                return
+            except Exception as exc:
+                last_exc = exc
+                if emitted_any or _is_non_retryable_client_error(exc) or idx + 1 >= len(candidates):
+                    raise
+                next_p, next_m = candidates[idx + 1]
+                record_llm_fallback(f"{active_provider}:{active_model}", f"{next_p}:{next_m}")
+                logger.warning(
+                    "Chat stream LLM %s:%s failed (%s), falling back to %s:%s",
+                    active_provider,
+                    active_model,
+                    exc,
+                    next_p,
+                    next_m,
+                )
+        if last_exc is not None:
+            raise last_exc
 
     def generate_agent_turn_stream(
         self,
@@ -807,6 +975,7 @@ class LLMGateway:
         fallback_chain: list[tuple[ProviderName, str]] | None = None,
         cancel_check: Callable[[], bool] | None = None,
         model_allowed_fn: Callable[[str], bool] | None = None,
+        security_level: int = 0,
     ) -> Iterator[dict[str, Any]]:
         """v4.0 通用微内核统一多后端 Function Calling + LLM 自动 Fallback 路由 + 级联取消生成器。
 
@@ -817,37 +986,16 @@ class LLMGateway:
         - {"type": "cancelled"}
         - {"type": "usage", "provider": str, "model": str, "input_tokens": int, "output_tokens": int, "cached_tokens": int}
         """
-        primary_provider: ProviderName = provider or self.settings.default_llm_provider
-        primary_model = model or self.settings.resolve_default_model(primary_provider)
-        candidates: list[tuple[ProviderName, str]] = [(primary_provider, primary_model)]
-        configured_chain = fallback_chain if fallback_chain is not None else parse_fallback_chain(self.settings.llm_fallback_chain)
-        for cand in configured_chain:
-            if cand not in candidates:
-                if model_allowed_fn is not None and not model_allowed_fn(cand[1]):
-                    continue
-                if is_cloud_provider(cand[0]):
-                    if not self._is_cloud_provider_configured(cand[0]):
-                        continue
-                    # 防止私有化 local 请求在未授权情况下静默外发降级到任意公有云（Gemini / MiniMax / OpenAI兼容）
-                    if (
-                        primary_provider == "local"
-                        and not self.settings.allow_cloud_fallback_for_confidential
-                    ):
-                        logger.info(
-                            "已阻止从 local 静默降级至云端 %s:%s（ALLOW_CLOUD_FALLBACK_FOR_CONFIDENTIAL=false）",
-                            cand[0],
-                            cand[1],
-                        )
-                        continue
-                candidates.append(cand)
-        if primary_provider == "local" and self.settings.local_fallback_model:
-            fb_local: tuple[ProviderName, str] = ("local", self.settings.local_fallback_model)
-            if fb_local not in candidates and (model_allowed_fn is None or model_allowed_fn(fb_local[1])):
-                candidates.append(fb_local)
-        elif primary_provider == "minimax" and self.settings.minimax_fallback_model:
-            fb_mm: tuple[ProviderName, str] = ("minimax", self.settings.minimax_fallback_model)
-            if fb_mm not in candidates and (model_allowed_fn is None or model_allowed_fn(fb_mm[1])):
-                candidates.append(fb_mm)
+        primary_provider, primary_model, _ = self.route_for_security_level(
+            provider, model, security_level=security_level
+        )
+        candidates = self._build_failover_candidates(
+            primary_provider,
+            primary_model,
+            fallback_chain=fallback_chain,
+            model_allowed_fn=model_allowed_fn,
+            security_level=security_level,
+        )
 
         # 按函数名字母序稳定排序工具清单，最大化 vLLM / Ollama / MiniMax / Gemini Prefix KV Cache 命中率
         sorted_tools = sorted(
@@ -920,12 +1068,11 @@ class LLMGateway:
         cancel_check: Callable[[], bool] | None,
         provider: ProviderName = "local",
     ) -> Iterator[dict[str, Any]]:
-        prepared: list[dict[str, Any]] = []
-        for m in messages:
-            item = dict(m)
-            if is_cloud_provider(provider) and isinstance(item.get("content"), str):
-                item["content"] = redact_sensitive_info(item["content"])[0]
-            prepared.append(item)
+        prepared: list[dict[str, Any]] = [
+            _redact_message_for_cloud(m) if is_cloud_provider(provider) else dict(m)
+            for m in messages
+        ]
+        eff_tools = _redact_tools_for_cloud(sorted_tools) if (sorted_tools and is_cloud_provider(provider)) else sorted_tools
         if (
             provider == "local"
             and disable_thinking
@@ -945,8 +1092,8 @@ class LLMGateway:
             "stream_options": {"include_usage": True},
             "timeout": self.settings.llm_timeout_sec,
         }
-        if sorted_tools:
-            stream_kwargs["tools"] = sorted_tools
+        if eff_tools:
+            stream_kwargs["tools"] = eff_tools
             stream_kwargs["tool_choice"] = "auto"
         if provider == "local" and disable_thinking and self._is_ollama_backend():
             stream_kwargs["extra_body"] = {"think": False}

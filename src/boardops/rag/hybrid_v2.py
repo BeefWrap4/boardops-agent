@@ -495,6 +495,7 @@ class LocalBgeReranker:
     def __init__(self, model_path: Path) -> None:
         self.model_path = model_path
         self._load_lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._tokenizer: Any = None
         self._model: Any = None
         self._device: str = "cpu"
@@ -543,15 +544,14 @@ class LocalBgeReranker:
         import torch
 
         pairs = [(query, str(c["child_text"])[:1600]) for c in candidates]
-        inputs = self._tokenizer(
-            pairs,
-            padding=True,
-            truncation=True,
-            max_length=512,
-            return_tensors="pt",
-        ).to(self._device)
-
-        with torch.inference_mode():
+        with self._infer_lock, torch.inference_mode():
+            inputs = self._tokenizer(
+                pairs,
+                padding=True,
+                truncation=True,
+                max_length=512,
+                return_tensors="pt",
+            ).to(self._device)
             logits = self._model(**inputs).logits.view(-1).float()
             scores = torch.sigmoid(logits).cpu().tolist()
 
@@ -575,7 +575,7 @@ class HybridRetrievedChunk(BaseModel):
     security_level: int = 0
     parse_tier: str = "tier1_text"
     image_ref: str = ""
-    doc_domain: str = ""
+    doc_domain: str = "general"
 
 
 class IncrementalSyncReport(BaseModel):
@@ -797,18 +797,19 @@ class HybridRAGv2:
         """异步 Ingest Worker 单文件增量入库入口：解析 -> 向量化 -> 写时复制 Qdrant (含租户+ACL) -> 递增 kb_version。"""
         t0 = time.perf_counter()
         eff_source = (logical_source_file or file_path.name).strip() or file_path.name
+        eff_tenant = (tenant_id or "default").strip() or "default"
+        safe_tenant_dir = re.sub(r"[^A-Za-z0-9._-]+", "_", eff_tenant)[:48] or "default"
         page_cnt, chunks = parse_file_to_chunks(
             file_path,
             max_chunk_chars=max_chunk_chars,
             max_table_chars=max_table_chars,
             logical_source_file=eff_source,
             enable_cascading_pdf=self.settings.enable_cascading_multimodal_ingest,
-            image_output_dir=self.settings.multimodal_crops_dir,
+            image_output_dir=self.settings.multimodal_crops_dir / safe_tenant_dir,
         )
         if not chunks:
             raise ValueError(f"文档 '{eff_source}' 解析后未产出有效文本切片，判定为损坏或空文档")
 
-        eff_tenant = (tenant_id or "default").strip() or "default"
         for c in chunks:
             c.source_file = eff_source
             c.chunk_id = str(
@@ -920,17 +921,11 @@ class HybridRAGv2:
         )
         vector_dim = len(vectors[0])
 
-        exists = self.qdrant.collection_exists(self.collection)
-        if recreate and exists:
-            self.qdrant.delete_collection(self.collection)
-        self._ensure_collection(vector_dim)
-
-        points = [
-            self._build_point_struct(c, vec)
-            for c, vec in zip(all_chunks, vectors, strict=True)
-        ]
-        for i in range(0, len(points), 128):
-            self.qdrant.upsert(collection_name=self.collection, points=points[i : i + 128])
+        ret_store = self._get_retrieval_store()
+        if recreate and ret_store.index_exists():
+            ret_store.delete_index()
+        ret_store.ensure_index(vector_dim)
+        ret_store.upsert_chunks(all_chunks, list(vectors), batch_size=128)
 
         return IngestReport(
             qdrant_mode=self.qdrant_mode,
@@ -1229,6 +1224,9 @@ class HybridRAGv2:
                         subsystem=str(doc.get("subsystem", "general")),
                         source_locator=str(doc.get("source_locator", f"P.{doc.get('page', 1)}")),
                         security_level=int(doc.get("security_level", 0) or 0),
+                        parse_tier=str(doc.get("parse_tier", "tier1_text") or "tier1_text"),
+                        image_ref=str(doc.get("image_ref", "") or ""),
+                        doc_domain=str(doc.get("doc_domain", "general") or "general"),
                     )
                     for doc, score in final_pairs
                 ]
@@ -1237,10 +1235,13 @@ class HybridRAGv2:
             dense_ids: list[str] = []
             payload_cache: dict[str, dict[str, Any]] = {}
             dense_available = False
-            if not self.settings.demo_mode:
+            if not self.settings.demo_mode and self.qdrant is not None:
                 try:
                     if self.qdrant.collection_exists(self.collection):
-                        q_vec = query_vector if query_vector is not None else self.embedder.embed_batch([expanded_query], batch_size=1)[0]
+                        if query_vector is not None:
+                            q_vec = query_vector
+                        else:
+                            q_vec = self._embed_query(expanded_query)
                         dense_resp = self.qdrant.query_points(
                             collection_name=self.collection,
                             query=q_vec,
@@ -1298,8 +1299,8 @@ class HybridRAGv2:
                         doc_acl["tenant_id"] = doc_acl.get("tenant_id") or ("__shared__" if lvl == 0 else "default")
                     if not chunk_allowed_for_acl(doc_acl, acl_context):
                         continue
-                    boost = _compute_multisource_boost(question, doc)
-                    candidates.append((doc, rrf_score * boost))
+                    boost = _compute_multisource_boost(question, doc_acl)
+                    candidates.append((doc_acl, rrf_score * boost))
             candidates.sort(key=lambda x: x[1], reverse=True)
             candidates = candidates[: max(rerank_pool, top_k)]
 
@@ -1325,9 +1326,19 @@ class HybridRAGv2:
                     subsystem=str(doc.get("subsystem", "general")),
                     source_locator=str(doc.get("source_locator", f"P.{doc.get('page', 1)}")),
                     security_level=int(doc.get("security_level", 0) or 0),
+                    parse_tier=str(doc.get("parse_tier", "tier1_text") or "tier1_text"),
+                    image_ref=str(doc.get("image_ref", "") or ""),
+                    doc_domain=str(doc.get("doc_domain", "general") or "general"),
                 )
                 for doc, score in final_pairs
             ]
+
+    def _embed_query(self, text: str) -> list[float]:
+        """统一查询侧向量化：优先以 is_query=True 启用 Qwen3 非对称指令前缀，兼容旧版 Embedder。"""
+        try:
+            return self.embedder.embed_batch([text], batch_size=1, is_query=True)[0]
+        except TypeError:
+            return self.embedder.embed_batch([text], batch_size=1)[0]
 
     def _build_rag_prompt(self, question: str, hits: list[HybridRetrievedChunk]) -> str:
         """Parent-Child 去重拼装完整父页上下文，并用随机 nonce 不可信数据围栏隔离全部检索文本防间接注入。"""
@@ -1405,10 +1416,10 @@ class HybridRAGv2:
 
         # 1B. 二级缓存：Qdrant 5 维 + 硬件实体双重门控语义缓存
         query_vec: list[float] | None = None
-        if effective_cache and not self.settings.demo_mode:
+        if effective_cache and not self.settings.demo_mode and self.semantic_cache.enabled:
             try:
                 expanded = expand_hardware_query(question)
-                query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
+                query_vec = self._embed_query(expanded)
                 cached, sim = self.semantic_cache.lookup(
                     question,
                     query_vec,
@@ -1567,10 +1578,10 @@ class HybridRAGv2:
                 return
 
         query_vec: list[float] | None = None
-        if effective_cache and not self.settings.demo_mode:
+        if effective_cache and not self.settings.demo_mode and self.semantic_cache.enabled:
             try:
                 expanded = expand_hardware_query(question)
-                query_vec = self.embedder.embed_batch([expanded], batch_size=1)[0]
+                query_vec = self._embed_query(expanded)
                 cached, sim = self.semantic_cache.lookup(
                     question,
                     query_vec,

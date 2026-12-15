@@ -74,20 +74,24 @@ class QdrantRetrievalStore:
         self.enable_payload_indexes = bool(enable_payload_indexes)
         self._owns_client = owns_client
         self._payload_indexes_ready = False
+        self._index_ready = False
 
     def index_exists(self) -> bool:
-        return bool(self.client.collection_exists(self.collection_name))
+        exists = bool(self.client.collection_exists(self.collection_name))
+        self._index_ready = exists
+        return exists
 
     def ensure_payload_indexes(self) -> None:
         """为高选择率 ACL 与过滤字段建立 Payload Index（12 万切片过滤加速；本地 :memory: 模式静默跳过）。"""
         if not self.enable_payload_indexes or self._payload_indexes_ready:
             return
-        if not self.index_exists():
+        if not self._index_ready and not self.index_exists():
             return
         # 本地 :memory: / QdrantLocal 客户端不支持非全文 Payload Index，静默跳过避免无意义 UserWarning
         if getattr(self.client, "_client", None).__class__.__name__ == "QdrantLocal":
             self._payload_indexes_ready = True
             return
+        all_ok = True
         for field_name, schema_type in _PAYLOAD_INDEX_SCHEMA:
             try:
                 self.client.create_payload_index(
@@ -96,11 +100,12 @@ class QdrantRetrievalStore:
                     field_schema=schema_type,
                 )
             except Exception as exc:  # noqa: BLE001
-                logger.debug("Qdrant payload index '%s' skipped: %s", field_name, exc)
-        self._payload_indexes_ready = True
+                all_ok = False
+                logger.warning("Qdrant payload index '%s' creation deferred: %s", field_name, exc)
+        self._payload_indexes_ready = all_ok
 
     def ensure_index(self, vector_dim: int) -> None:
-        if self.index_exists():
+        if self._index_ready or self.index_exists():
             self.ensure_payload_indexes()
             return
         quant_cfg = (
@@ -136,12 +141,14 @@ class QdrantRetrievalStore:
                 vectors_config=vec_params,
                 **kwargs,
             )
+        self._index_ready = True
         self._payload_indexes_ready = False
         self.ensure_payload_indexes()
 
     def delete_index(self) -> None:
         if self.index_exists():
             self.client.delete_collection(self.collection_name)
+        self._index_ready = False
         self._payload_indexes_ready = False
 
     def build_point_struct(
@@ -296,7 +303,7 @@ class QdrantRetrievalStore:
         chip_models: list[str] | None = None,
         has_exact_reg: bool = False,
     ) -> list[RetrievedDocument]:
-        if not self.index_exists():
+        if not self._index_ready and not self.index_exists():
             raise RuntimeError(
                 f"Qdrant 集合 '{self.collection_name}' 尚未初始化，请先执行入库同步。"
             )

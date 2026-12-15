@@ -538,6 +538,24 @@ class SqliteChatRepoMixin:
                     now,
                 ),
             )
+            # 克隆压缩后的 system_context 锚点行，防止分叉会话丢失历史上下文锚点
+            anchor_rows = self._conn.execute(
+                """
+                SELECT role, content, created_at
+                FROM conversation_turns
+                WHERE session_id = ? AND tenant_id = ? AND role = 'system_context'
+                ORDER BY id ASC
+                """,
+                (source_session_id, tenant_id),
+            ).fetchall()
+            for a_row in anchor_rows:
+                self._conn.execute(
+                    """
+                    INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (new_sid, tenant_id, eff_owner, a_row["role"], str(a_row["content"])[:2000], a_row["created_at"] or now),
+                )
             for m in src_msgs:
                 self._conn.execute(
                     """

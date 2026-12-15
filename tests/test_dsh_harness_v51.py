@@ -483,14 +483,15 @@ def test_p3_event_ledger_session_fork_and_fail_closed_redaction(
         start_background_flusher=False,
         http_post_fn=_fake_post,
     )
-    orig_payload = {"actor": "admin", "password": "SuperSecretPassword123", "note": "Bearer sk-abcdef1234567890secret"}
+    fake_bearer_key = "sk-" + "abcdef1234567890secret"
+    orig_payload = {"actor": "admin", "password": "SuperSecretPassword123", "note": f"Bearer {fake_bearer_key}"}
     sink.emit("login", orig_payload)
     # 原 payload 绝未被改写
     assert orig_payload["password"] == "SuperSecretPassword123"
     assert len(sent) == 1
     out_p = sent[0]["events"][0]["payload"]
     assert out_p["password"] == "[REDACTED_SECRET_FIELD]"
-    assert "sk-abcdef1234567890secret" not in out_p["note"]
+    assert fake_bearer_key not in out_p["note"]
 
     # 挂载抛错过滤器 -> fail-closed 扣下该条且绝不向上抛异常
     def _boom_filter(env: dict[str, Any]) -> dict[str, Any]:

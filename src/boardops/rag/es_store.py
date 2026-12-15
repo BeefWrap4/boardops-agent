@@ -58,6 +58,7 @@ class ElasticsearchRetrievalStore:
         self.number_of_replicas = max(0, int(number_of_replicas))
         self.refresh_on_write = refresh_on_write
         self._owns_client = http_client is None
+        self._index_ready = False
 
         if http_client is not None:
             self._client = http_client
@@ -160,10 +161,12 @@ class ElasticsearchRetrievalStore:
 
     def index_exists(self) -> bool:
         resp = self._client.head(f"/{self.collection_name}")
-        return resp.status_code == 200
+        exists = resp.status_code == 200
+        self._index_ready = exists
+        return exists
 
     def ensure_index(self, vector_dim: int) -> None:
-        if self.index_exists():
+        if self._index_ready or self.index_exists():
             return
         ik_ok = self._detect_ik_available()
         if self.use_ik_analyzer and not ik_ok:
@@ -176,10 +179,13 @@ class ElasticsearchRetrievalStore:
         if resp.status_code not in (200, 201):
             # 并发创建场景下容忍 resource_already_exists_exception
             if resp.status_code == 400 and "resource_already_exists_exception" in resp.text:
+                self._index_ready = True
                 return
             raise RuntimeError(f"ES 创建索引 '{self.collection_name}' 失败 ({resp.status_code}): {resp.text[:400]}")
+        self._index_ready = True
 
     def delete_index(self) -> None:
+        self._index_ready = False
         resp = self._client.delete(f"/{self.collection_name}")
         if resp.status_code not in (200, 404):
             raise RuntimeError(f"ES 删除索引 '{self.collection_name}' 失败 ({resp.status_code}): {resp.text[:400]}")
@@ -351,7 +357,7 @@ class ElasticsearchRetrievalStore:
         has_exact_reg: bool = False,
     ) -> list[RetrievedDocument]:
         """执行 ES 8.x 双路混合检索：单次 `_msearch` 并发执行 BM25 + 前置 ACL HNSW kNN，应用层 RRF 融合。"""
-        if not self.index_exists():
+        if not self._index_ready and not self.index_exists():
             raise RuntimeError(
                 f"Elasticsearch 索引 '{self.collection_name}' 尚未初始化，请先执行入库同步。"
             )
@@ -361,13 +367,16 @@ class ElasticsearchRetrievalStore:
             subsystems=subsystems,
             chip_models=chip_models,
         )
-        hw_tok_str = " ".join(hardware_tokenize(query_text))
+        # 限制查询侧词元上限（<=128 去重词元）避免超长问句触发 ES 8.x max_clause_count=1024 导致 HTTP 400
+        dedup_hw_toks = list(dict.fromkeys(hardware_tokenize(query_text)))[:128]
+        hw_tok_str = " ".join(dedup_hw_toks)
+        safe_bm25_query = query_text[:1200]
         bm25_size = max(recall_k + (10 if has_exact_reg else 0), top_k)
 
         bm25_should: list[dict[str, Any]] = [
             {
                 "multi_match": {
-                    "query": query_text,
+                    "query": safe_bm25_query,
                     "fields": ["child_text^2.0", "section_title^1.6", "registers^4.0"],
                     "type": "best_fields",
                 }

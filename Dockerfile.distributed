@@ -12,7 +12,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git && \
+    rm -rf /var/lib/apt/lists/* && \
+    pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
 
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --extra agent --extra distributed --no-install-project
@@ -22,6 +25,7 @@ COPY plugins ./plugins
 COPY ui ./ui
 COPY eval ./eval
 COPY data ./data
+COPY examples ./examples
 
 RUN uv sync --frozen --no-dev --extra agent --extra distributed && \
     groupadd --system boardops && \

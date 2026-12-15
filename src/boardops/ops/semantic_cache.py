@@ -76,7 +76,7 @@ class HardwareSemanticCache:
 
     def __init__(
         self,
-        qdrant_client: QdrantClient,
+        qdrant_client: QdrantClient | None,
         *,
         collection_name: str = "semantic_cache_v2",
         similarity_threshold: float = 0.94,
@@ -87,7 +87,13 @@ class HardwareSemanticCache:
         self.similarity_threshold = similarity_threshold
         self.ttl_seconds = ttl_seconds
 
+    @property
+    def enabled(self) -> bool:
+        return self.qdrant is not None
+
     def _ensure_collection(self, vector_dim: int) -> None:
+        if self.qdrant is None:
+            return
         if not self.qdrant.collection_exists(self.collection):
             self.qdrant.create_collection(
                 collection_name=self.collection,
@@ -96,11 +102,15 @@ class HardwareSemanticCache:
 
     def clear(self) -> None:
         """清空缓存集合内所有条目（避免 Windows 本地 Qdrant 模式 delete_collection 后 SQLite 文件残留）。"""
+        if self.qdrant is None:
+            return
         if self.qdrant.collection_exists(self.collection):
             self.qdrant.delete(collection_name=self.collection, points_selector=Filter())
 
     def prune_stale(self, *, current_kb_version: int) -> None:
         """清理低于当前 kb_version 或已过 TTL 的旧缓存条目，防止语义缓存无限膨胀。"""
+        if self.qdrant is None:
+            return
         if not self.qdrant.collection_exists(self.collection):
             return
         try:
@@ -131,7 +141,7 @@ class HardwareSemanticCache:
         top_k: int = 5,
     ) -> tuple[dict[str, Any] | None, float]:
         """查询 5 维隔离语义缓存，命中返回 (缓存响应字典, 相似度)；未命中或门控拦截返回 (None, 0.0)。"""
-        if not self.qdrant.collection_exists(self.collection):
+        if self.qdrant is None or not self.qdrant.collection_exists(self.collection):
             record_cache_lookup("semantic", hit=False)
             return None, 0.0
 
@@ -201,6 +211,8 @@ class HardwareSemanticCache:
         top_k: int = 5,
     ) -> None:
         """将问答结果写入语义缓存并附带多维隔离指纹（租户/ACL/知识库版本/模型/top_k/硬件实体）。"""
+        if self.qdrant is None:
+            return
         self._ensure_collection(len(query_vector))
         entities = extract_cache_entity_signature(question)
         point_id = str(

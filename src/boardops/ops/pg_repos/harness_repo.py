@@ -698,6 +698,6 @@ class PgHarnessRepoMixin:
             "active_sessions": int(sess_cnt["cnt"] or 0) if sess_cnt else 0,
             "active_users": int(users_cnt["cnt"] or 0) if users_cnt else 0,
             "runtime_mcp_count": int(mcp_cnt["cnt"] or 0) if mcp_cnt else 0,
-            "feedback": self.get_feedback_summary(tenant_id=tenant_id or "default"),
+            "feedback": self.get_feedback_summary(tenant_id=tenant_id),
             "pg_rls_enabled": bool(getattr(self, "rls_enabled", False)),
         }

@@ -512,6 +512,7 @@ class BoardDiagnosisAgent:
             role=role or acl.role,
         )
         extra_docs: list[dict[str, Any]] = []
+        max_hit_sec = 0
         if self._rag_engine is not None:
             try:
                 hits = self._rag_engine.retrieve(
@@ -520,6 +521,7 @@ class BoardDiagnosisAgent:
                     use_reranker=False,
                     acl_context=acl,
                 )
+                max_hit_sec = max((int(getattr(h, "security_level", 0) or 0) for h in hits), default=0)
                 extra_docs = [
                     {
                         "source": f"[{h.source_file} P.{h.page}]",
@@ -549,6 +551,7 @@ class BoardDiagnosisAgent:
             temperature=0.1,
             max_tokens=1024,
             disable_thinking=True,
+            security_level=max_hit_sec,
         )
         memory_store.append_turn(
             session_id, "user", question, tenant_id=acl.tenant_id, owner_user_id=owner_user_id

@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
+import math
 import re
 import time
 import uuid
@@ -180,9 +182,24 @@ def classify_pdf_page(page: pymupdf.Page, page_num: int) -> PageProbeResult:
                 max_img_ratio = ratio
                 primary_bbox = [round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1)]
 
-    # 避免调用 page.get_drawings() 在超密矢量相噪曲线页上 CPU 卡死：改用内容流字节数做 O(1) 矢量复杂度估算
+    # 避免调用 page.get_drawings() 或解压超大内容流引发 OOM：先按压缩流元数据估算，超限跳过全量解压
+    stream_bytes = 0
     try:
-        stream_bytes = len(page.read_contents() or b"")
+        doc_ref = getattr(page, "parent", None)
+        xrefs = page.get_contents() if hasattr(page, "get_contents") else []
+        if doc_ref is not None and xrefs:
+            raw_len_total = 0
+            for xref in xrefs[:16]:
+                try:
+                    raw_len_total += int(doc_ref.xref_stream_length(xref) or 0)
+                except Exception:  # noqa: BLE001
+                    raw_len_total += 0
+            if raw_len_total > 2 * 1024 * 1024:
+                stream_bytes = raw_len_total
+            else:
+                stream_bytes = len(page.read_contents() or b"")
+        else:
+            stream_bytes = len(page.read_contents() or b"")
     except Exception:  # noqa: BLE001
         stream_bytes = 0
     drawing_count = stream_bytes // 64
@@ -290,22 +307,35 @@ def _crop_and_save_diagram(
     source_stem: str,
     page_num: int,
     dpi: int = 150,
+    unique_seed: str = "",
 ) -> tuple[bytes, str]:
-    """按 bbox 裁剪（或整页渲染）高清 PNG 并落盘，返回 (png_bytes, image_ref)。"""
+    """按 bbox 裁剪（或整页渲染）有界像素上限的高清 PNG 并落盘，防超大 MediaBox OOM 与跨文档同名覆写。"""
     output_dir.mkdir(parents=True, exist_ok=True)
-    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", source_stem)[:60]
-    out_file = output_dir / f"{safe_stem}_p{page_num}.png"
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", source_stem)[:50] or "diagram"
+    suffix_hash = hashlib.sha256(f"{unique_seed}:{source_stem}:{page_num}".encode("utf-8", errors="ignore")).hexdigest()[:8]
+    out_file = output_dir / f"{safe_stem}_{suffix_hash}_p{page_num}.png"
+    pr = page.rect
     clip = None
+    target_rect = pr
     if len(bbox) == 4 and bbox[2] > bbox[0] + 20 and bbox[3] > bbox[1] + 20:
         # 适当向外留白 16pt 以保留坐标轴与引脚标注
-        pr = page.rect
         clip = pymupdf.Rect(
             max(pr.x0, bbox[0] - 16),
             max(pr.y0, bbox[1] - 16),
             min(pr.x1, bbox[2] + 16),
             min(pr.y1, bbox[3] + 16),
         )
-    pix = page.get_pixmap(dpi=dpi, clip=clip)
+        target_rect = clip
+    # 强约束输出像素上限（<=2400px 边长、<=4M 像素），防止恶意超大 MediaBox PDF 触发单页 >1GB OOM
+    req_scale = max(0.1, float(dpi) / 72.0)
+    w_pt = max(1.0, float(target_rect.width))
+    h_pt = max(1.0, float(target_rect.height))
+    max_dim = 2400.0
+    max_pixels = 4_000_000.0
+    dim_scale = min(max_dim / w_pt, max_dim / h_pt)
+    area_scale = math.sqrt(max_pixels / (w_pt * h_pt))
+    eff_scale = max(0.05, min(req_scale, dim_scale, area_scale))
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(eff_scale, eff_scale), clip=clip)
     png_bytes = pix.tobytes("png")
     out_file.write_bytes(png_bytes)
     return png_bytes, str(out_file.as_posix())
@@ -426,6 +456,7 @@ class CascadingMultimodalParser:
                                 source_stem=Path(eff_source).stem,
                                 page_num=page_num,
                                 dpi=110,
+                                unique_seed=str(pdf_path.resolve()),
                             )
                             stats.crops_saved += 1
                         except Exception as crop_exc:  # noqa: BLE001

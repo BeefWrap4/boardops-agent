@@ -166,6 +166,8 @@ export function startNewSession() {
   thread.innerHTML = '';
   welcome.classList.remove('hidden');
   thread.appendChild(welcome);
+  const scrollBtn = document.getElementById('scroll-bottom-btn');
+  if (scrollBtn) scrollBtn.hidden = true;
   switchSessionSubtab('chat');
   switchMainView('chat');
   syncChatEmptyLayout();
@@ -245,12 +247,12 @@ export async function loadSession(sid) {
     document.getElementById('toggle-sidebar-btn')?.setAttribute('aria-expanded', 'false');
   }
 
-  // 恢复该会话持久化的插件勾选集合（与当前角色允许集合取交集）
+  // 恢复该会话持久化的插件勾选集合（与当前角色允许集合取交集；支持恢复 0 插件纯对话会话）
   const sessMeta = data.session || {};
-  if (Array.isArray(sessMeta.enabled_plugins) && sessMeta.enabled_plugins.length) {
+  if (Array.isArray(sessMeta.enabled_plugins)) {
     const permittedNames = new Set(STATE.plugins.filter(p => p.permitted !== false).map(p => p.name));
     const restored = sessMeta.enabled_plugins.filter(n => permittedNames.has(n));
-    if (restored.length) {
+    if (restored.length > 0 || sessMeta.enabled_plugins.length === 0) {
       STATE.enabledPlugins = restored;
       renderPlugins();
       renderToolsSummaryBadges();
@@ -499,6 +501,15 @@ export function formatHumanEventEntry(ev) {
   const type = String(ev.event_type || 'event');
   const p = ev.payload || {};
   const callId = String(p.call_id || p.checkpoint_id || '');
+  const isApproved = p.approved === true || p.outcome === 'approved';
+  const freedChars = p.saved_chars ?? p.freed_chars ?? Math.max(0, Number(p.chars_before || 0) - Number(p.chars_after || 0));
+  const forkSource = p.parent_session_id || p.source_session_id || '上一会话';
+  const forkCount = p.inherited_messages ?? p.copied_messages;
+  const forkEntry = {
+    label: '分支创建',
+    tone: 'bg-slate-100 text-slate-700',
+    summary: `源自 ${forkSource}${forkCount != null ? `（继承 ${forkCount} 条消息）` : ''}`,
+  };
   const map = {
     'turn/start': {
       label: '开始轮次',
@@ -523,7 +534,7 @@ export function formatHumanEventEntry(ev) {
     'tool/result': {
       label: p.status === 'error' ? '工具异常' : '工具返回',
       tone: p.status === 'error' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700',
-      summary: `${p.tool || p.tool_name || 'tool'}${p.latency_ms != null ? ` (${p.latency_ms}ms)` : ''}${p.truncated ? ' · 已溢出落盘' : ''}${p.tainted ? ' · 外源隔离' : ''}`,
+      summary: `${p.tool || p.tool_name || 'tool'}${p.latency_ms != null ? ` (${p.latency_ms}ms)` : ''}${p.truncated ? ' · 已溢出落盘' : ''}${p.tainted ? ' · 外源隔离' : ''}${p.status === 'error' && p.error ? ` · ${String(p.error).slice(0, 100)}` : ''}`,
     },
     'approval/asked': {
       label: '触发审批',
@@ -531,14 +542,14 @@ export function formatHumanEventEntry(ev) {
       summary: `${p.tool || p.tool_name || 'write_tool'}${p.target_device ? ` → ${p.target_device}` : ''}${p.tainted ? ' · 含外源日志污点' : ''}`,
     },
     'approval/decided': {
-      label: p.approved ? '审批批准' : '审批拒绝',
-      tone: p.approved ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-700',
-      summary: `${p.tool || p.checkpoint_id || ''} · ${p.approved ? '允许一次' : '拒绝执行'}${p.reason ? `（${String(p.reason).slice(0, 80)}）` : ''}`,
+      label: isApproved ? '审批批准' : '审批拒绝',
+      tone: isApproved ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-700',
+      summary: `${p.tool || p.checkpoint_id || ''} · ${isApproved ? '允许一次' : '拒绝执行'}${p.reason ? `（${String(p.reason).slice(0, 80)}）` : ''}`,
     },
     'compaction/auto': {
       label: '自动压缩',
       tone: 'bg-violet-50 text-violet-700',
-      summary: `阶段 ${p.stage || 'auto'} · 释放 ${p.saved_chars || p.freed_chars || 0} 字符预算`,
+      summary: `阶段 ${p.stage || 'auto'} · 释放 ${freedChars} 字符预算`,
     },
     'compaction/overflow_recovery': {
       label: '溢出恢复压缩',
@@ -550,11 +561,8 @@ export function formatHumanEventEntry(ev) {
       tone: 'bg-rose-50 text-rose-700',
       summary: String(p.error || p.reason || p.status || '模型推理发生中断或重试').slice(0, 120),
     },
-    session_forked: {
-      label: '分支创建',
-      tone: 'bg-slate-100 text-slate-700',
-      summary: `源自 ${p.source_session_id || '上一会话'}${p.copied_messages != null ? `（继承 ${p.copied_messages} 条消息）` : ''}`,
-    },
+    'session/forked': forkEntry,
+    session_forked: forkEntry,
   };
   const entry = map[type] || {
     label: type,

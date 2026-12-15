@@ -24,7 +24,7 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from boardops.config import Settings, get_settings
-from boardops.llm.client import ProviderName, extract_interaction_text
+from boardops.llm.client import ProviderName, extract_interaction_text, is_cloud_provider
 from boardops.ops.guardrails import redact_sensitive_info
 
 MULTIMODAL_SYSTEM_PROMPT = """你是资深硬件与嵌入式系统工程师（擅长 FPGA、锁相环 PLL、SPI/I2C 时序、电源上电时序与示波器波形分析）。
@@ -154,25 +154,32 @@ class MultimodalHardwareAnalyzer:
             raise ValueError("上传图片大小超过 10 MiB 安全上限，已拒绝解析。")
         if not validate_image_magic_bytes(image_bytes, mime_type):
             raise ValueError(f"上传图片二进制魔数与声明 MIME 类型 '{mime_type}' 不匹配，已拒绝解析。")
+        cloud_allowed = (
+            self.settings.demo_mode
+            or is_cloud_provider(self.settings.default_llm_provider)
+            or self.settings.allow_cloud_fallback_for_confidential
+        )
         if provider is not None:
             active_provider: ProviderName = provider
-        elif self.settings.gemini_api_key and (
-            self.settings.demo_mode
-            or self.settings.default_llm_provider == "gemini"
-            or self.settings.allow_cloud_fallback_for_confidential
-        ):
+        elif self.settings.gemini_api_key and cloud_allowed:
             active_provider = "gemini"
         else:
             active_provider = "local"
+
+        # MiniMax / 通用文本 OpenAI 兼容通道不直接支持图像理解：若已配置且允许 Gemini 则自动切至 Gemini 视觉，否则显式报错避免误发本地 Ollama
+        if active_provider in ("minimax", "openai_compat"):
+            if self.settings.gemini_api_key and cloud_allowed:
+                active_provider = "gemini"
+                model = self.settings.gemini_model
+            else:
+                raise ValueError(
+                    f"模型后端 '{active_provider}' 当前不支持多模态图像分析，请切换为 Gemini 视觉模型或本地视觉模型（如 llava）。"
+                )
         b64_data = base64.b64encode(image_bytes).decode("ascii")
         t0 = time.perf_counter()
 
         if active_provider == "gemini":
-            if not (
-                self.settings.demo_mode
-                or self.settings.default_llm_provider == "gemini"
-                or self.settings.allow_cloud_fallback_for_confidential
-            ):
+            if not cloud_allowed:
                 raise ValueError(
                     "当前环境启用了本地数据驻留策略（allow_cloud_fallback_for_confidential=false），"
                     "禁止将图像发送至云端 Gemini API，请改用本地视觉模型。"
@@ -231,8 +238,15 @@ class MultimodalHardwareAnalyzer:
                 warnings=warnings_out,
             )
 
-        # 本地私有化视觉路径：通过 Ollama OpenAI 兼容多模态接口调用 llava（本机已安装）
-        active_model = model or "llava:latest"
+        # 本地私有化视觉路径：通过 Ollama OpenAI 兼容多模态接口调用视觉模型（避免纯文本默认模型覆盖 llava）
+        cand_local_m = (model or "").strip()
+        if not cand_local_m or (
+            cand_local_m == self.settings.local_llm_model
+            and not any(tag in cand_local_m.lower() for tag in ("llava", "-vl", "vision", "minicpm-v", "gemma3"))
+        ):
+            active_model = "llava:latest"
+        else:
+            active_model = cand_local_m
         client = OpenAI(
             base_url=self.settings.local_llm_base_url,
             api_key=self.settings.local_llm_api_key,

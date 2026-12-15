@@ -11,6 +11,7 @@ from __future__ import annotations
 import difflib
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -55,9 +56,36 @@ def resolve_safe_repo_root(repo_root: str | Path) -> Path:
     return root
 
 
+def _is_safe_repo_file(root: Path, candidate: Path) -> bool:
+    """确认候选文件自身与路径链均非符号链接且解析后仍严格落在授权代码仓内。"""
+    try:
+        if candidate.is_symlink():
+            return False
+        cur = root
+        rel_parts = candidate.relative_to(root).parts
+        for part in rel_parts:
+            cur = cur / part
+            if cur.is_symlink():
+                return False
+        resolved = candidate.resolve()
+        return resolved.is_relative_to(root) and resolved.is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def _resolve_safe_subpath(repo_root: Path, rel_path: str) -> Path:
     if not rel_path or "\x00" in rel_path:
         raise ValueError("文件路径非法")
+    p_rel = Path(rel_path)
+    if p_rel.is_absolute():
+        raise PermissionError(f"路径越界拦截：'{rel_path}' 不允许使用绝对路径")
+    cur = repo_root
+    for part in p_rel.parts:
+        if part in ("", "."):
+            continue
+        cur = cur / part
+        if cur.is_symlink():
+            raise PermissionError(f"符号链接越狱拦截：'{rel_path}' 包含符号链接组件")
     candidate = (repo_root / rel_path).resolve()
     if not candidate.is_relative_to(repo_root):
         raise PermissionError(f"路径越界拦截：'{rel_path}' 超出授权代码仓边界")
@@ -92,7 +120,13 @@ def locate_c_code_by_log_or_symbol(
     matches: list[dict[str, Any]] = []
     files_scanned = 0
     source_files = sorted(
-        (p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in _C_EXTENSIONS and ".git" not in p.parts),
+        (
+            p
+            for p in root.rglob("*")
+            if p.suffix.lower() in _C_EXTENSIONS
+            and ".git" not in p.parts
+            and _is_safe_repo_file(root, p)
+        ),
         key=lambda p: (0 if p.suffix.lower() in {".c", ".cc", ".cpp"} else 1, p.relative_to(root).as_posix()),
     )
     for fpath in source_files:
@@ -146,21 +180,28 @@ def trace_git_regression(
     if not (root / ".git").exists():
         raise ValueError(f"目录未初始化为 Git 仓库: {root}")
 
-    limit = max(1, min(15, int(max_commits)))
-    # 判断是仓库内相对路径还是代码符号（-S pickaxe 精准找引入/修改该符号的提交）
-    cand = _resolve_safe_subpath(root, token)
-    is_file = cand.exists() and cand.is_file()
+    limit = max(1, min(10, int(max_commits)))
+    # 判断是仓库内相对路径还是代码符号（非法路径语法或非文件符号自动降级为 -G 符号追溯，避免合法查询误抛越界）
+    is_file = False
+    rel_posix = ""
+    try:
+        cand = _resolve_safe_subpath(root, token)
+        if cand.exists() and cand.is_file():
+            is_file = True
+            rel_posix = cand.relative_to(root).as_posix()
+    except (PermissionError, ValueError):
+        is_file = False
 
     fmt = "%H%x1f%ad%x1f%an%x1f%s"
     if is_file:
-        rel_posix = Path(token).as_posix()
         cmd = ["git", "log", f"-n{limit}", "--date=short", f"--format={fmt}", "--", rel_posix]
         mode = "file_history"
     else:
         cmd = ["git", "log", f"-n{limit}", "--date=short", f"--format={fmt}", "-G", re.escape(token)]
         mode = "symbol_diff_grep"
 
-    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, check=False, timeout=15)
+    deadline = time.monotonic() + 14.0
+    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, check=False, timeout=8)
     if proc.returncode != 0:
         raise RuntimeError(f"git log 执行失败: {proc.stderr.strip()[:300]}")
 
@@ -170,11 +211,24 @@ def trace_git_regression(
         if len(parts) != 4:
             continue
         commit_hash, cdate, author, subject = parts
-        show_cmd = ["git", "show", "--stat", "--patch", "-U2", commit_hash]
-        if is_file:
-            show_cmd.extend(["--", Path(token).as_posix()])
-        show_proc = subprocess.run(show_cmd, cwd=str(root), capture_output=True, text=True, check=False, timeout=15)
-        diff_excerpt = show_proc.stdout[:1800].strip() if show_proc.returncode == 0 else ""
+        remaining = deadline - time.monotonic()
+        diff_excerpt = ""
+        if remaining >= 0.5:
+            show_cmd = ["git", "show", "--stat", "--patch", "-U2", commit_hash]
+            if is_file:
+                show_cmd.extend(["--", rel_posix])
+            try:
+                show_proc = subprocess.run(
+                    show_cmd,
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=min(4.0, remaining),
+                )
+                diff_excerpt = show_proc.stdout[:1800].strip() if show_proc.returncode == 0 else ""
+            except subprocess.TimeoutExpired:
+                diff_excerpt = "(diff truncated due to timeout budget)"
         commits.append(
             {
                 "commit": commit_hash[:10],
@@ -310,7 +364,11 @@ def generate_debug_cli_patch(
         safe_desc = cut if len(cut) >= 40 else raw_desc[:160].strip()
     else:
         safe_desc = raw_desc
-    safe_fields = [re.sub(r"[^A-Za-z0-9_.:-]", "", str(f)) for f in (query_fields or ["status"]) if str(f).strip()][:8]
+    safe_fields = [
+        cleaned
+        for f in (query_fields or ["status"])
+        if (cleaned := re.sub(r"[^A-Za-z0-9_.:-]", "", str(f)).strip())
+    ][:8]
     if not safe_fields:
         safe_fields = ["status"]
 
@@ -333,8 +391,9 @@ def generate_debug_cli_patch(
         raise ValueError(f"未在 {target_file} 中找到 g_debug_cmds 注册数组锚点")
 
     updated = orig_text.replace(anchor_arr, new_fn_block + anchor_arr, 1)
-    # 在数组结束 "};" 前插入注册行
-    closing_idx = updated.rfind("};")
+    # 精准定位 g_debug_cmds[] 自身结束符 "};"（而非文件末尾其他结构体结束符）
+    arr_pos = updated.find(anchor_arr)
+    closing_idx = updated.find("};", arr_pos) if arr_pos >= 0 else -1
     if closing_idx < 0:
         raise ValueError(f"未在 {target_file} 中找到注册数组结束符")
     updated = updated[:closing_idx] + reg_line + updated[closing_idx:]
@@ -372,7 +431,7 @@ def search_codebase_symbols(
 
     modules: list[dict[str, Any]] = []
     for fpath in sorted(root.rglob("*")):
-        if not fpath.is_file() or fpath.suffix.lower() not in _C_EXTENSIONS or ".git" in fpath.parts:
+        if fpath.suffix.lower() not in _C_EXTENSIONS or ".git" in fpath.parts or not _is_safe_repo_file(root, fpath):
             continue
         rel = fpath.relative_to(root).as_posix()
         if flt and flt not in rel.lower():

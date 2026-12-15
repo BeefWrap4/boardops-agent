@@ -21,8 +21,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from boardops.ops.net_guard import validate_and_resolve_url
-
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 FIRMWARE_CATALOG_PATH = _PROJECT_ROOT / "data" / "oam" / "firmware_catalog.json"
 
@@ -416,28 +414,40 @@ class StationOAMGateway:
                 parsed = urlparse(portal_url.strip())
                 host = (parsed.hostname or "").lower()
                 if parsed.scheme not in ("https", "http") or host not in allow_hosts:
-                    # 非白名单域名同时走 SSRF 检测，阻断外部/云元数据/私网任意地址
-                    ok_url, reason, _ = validate_and_resolve_url(portal_url.strip(), allow_private=False)
+                    # 严格本地白名单拦截，严禁对非白名单外域触发同步 DNS 解析造成带外探测或阻塞
                     return {
                         "ok": False,
                         "verified": False,
                         "blocked_reason": "PORTAL_URL_NOT_IN_ALLOWLIST",
                         "error": (
-                            f"制品库 URL '{portal_url}' 不在企业白名单域名 {sorted(allow_hosts)} 中"
-                            f"（SSRF 校验：{reason if not ok_url else '未授权外域'}），已阻断拉取。"
+                            f"制品库 URL '{portal_url}' 不在企业白名单域名 {sorted(allow_hosts)} 中，已阻断拉取。"
                         ),
                     }
             matched = None
-            for pkg in packages:
-                if package_id and pkg.get("package_id") == package_id:
-                    matched = pkg
-                    break
-                if portal_url and pkg.get("portal_url") == portal_url.strip():
-                    matched = pkg
-                    break
-                if version and pkg.get("version") == version.strip() and pkg.get("module_type") == expected_type:
-                    matched = pkg
-                    break
+            if package_id:
+                matched = next((p for p in packages if p.get("package_id") == package_id.strip()), None)
+            elif portal_url:
+                matched = next((p for p in packages if p.get("portal_url") == portal_url.strip()), None)
+            elif version:
+                matched = next(
+                    (p for p in packages if p.get("version") == version.strip() and p.get("module_type") == expected_type),
+                    None,
+                )
+            if matched is not None:
+                if portal_url and matched.get("portal_url") != portal_url.strip():
+                    return {
+                        "ok": False,
+                        "verified": False,
+                        "blocked_reason": "PACKAGE_SELECTOR_MISMATCH",
+                        "error": f"制品参数冲突：package_id='{matched['package_id']}' 与 portal_url='{portal_url}' 不一致。",
+                    }
+                if version and matched.get("version") != version.strip():
+                    return {
+                        "ok": False,
+                        "verified": False,
+                        "blocked_reason": "PACKAGE_SELECTOR_MISMATCH",
+                        "error": f"制品参数冲突：package_id='{matched['package_id']}' 版本为 {matched['version']}，与请求的 version='{version}' 不一致。",
+                    }
             if matched is None:
                 return {
                     "ok": False,
@@ -575,13 +585,13 @@ class StationOAMGateway:
         pkg = verify_res["package"]
         origin = str(verify_res["origin"])
 
-        # 防变砖硬红线 3：未签名开发者自打包严禁进入生产环境
-        if origin == "dev_unverified" and env_norm == "production":
+        # 防变砖硬红线 3：未签名开发者自打包严格采用环境白名单，仅允许 lab/staging，禁止其他一切环境（含 production/prod/live）
+        if origin == "dev_unverified" and env_norm not in ("lab", "staging"):
             return {
                 "ok": False,
                 "executed": False,
                 "blocked_reason": "UNSIGNED_DEV_BUNDLE_FORBIDDEN_IN_PROD",
-                "error": f"安全策略拦截：开发者未签名自打包 '{pkg['filename']}' 仅允许在 lab/staging 测试台架使用，严禁在 production 生产环境执行换包！",
+                "error": f"安全策略拦截：开发者未签名自打包 '{pkg['filename']}' 仅允许在 lab/staging 测试台架使用，严禁在 '{env_norm}' 环境执行换包！",
             }
 
         # 独占申请 OAM 维护会话，执行刷备区 -> 切区重启 -> 健康自检 -> 异常自动回滚
@@ -598,6 +608,21 @@ class StationOAMGateway:
                 mod = self._modules[mod_key]
                 prev_active_bank = mod["active_bank"]
                 standby_bank = "B" if prev_active_bank == "A" else "A"
+                # 独占锁内二次校验 target_bank，消除并发倒换造成的 Active-Bank TOCTOU 竞态
+                if req_bank == "active" or req_bank.upper() == prev_active_bank:
+                    return {
+                        "ok": False,
+                        "executed": False,
+                        "blocked_reason": "ACTIVE_BANK_WRITE_FORBIDDEN",
+                        "error": f"安全红线拦截（锁内复核）：{mod_key} 当前运行主区已变更为 Bank {prev_active_bank}，已中止覆盖写入！",
+                    }
+                if req_bank not in ("standby", standby_bank.lower()):
+                    return {
+                        "ok": False,
+                        "executed": False,
+                        "blocked_reason": "STALE_TARGET_BANK",
+                        "error": f"并发状态变更拦截：目标分区 '{target_bank}' 不再是 {mod_key} 当前备区（Bank {standby_bank}）。",
+                    }
                 prev_active_version = mod["banks"][prev_active_bank]["version"]
                 new_version = str(pkg["version"])
 

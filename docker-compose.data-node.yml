@@ -1,14 +1,16 @@
 # BoardOps-Agent v6.0 双机物理分离架构 — 数据与中间件节点编排（部署在独立 32GB 笔记本/服务器节点）
 #
 # 典型双机拓扑：
-#   - 算力与应用节点（台式机 RTX 5090 D, 如 192.168.31.71）:
+#   - 算力与应用节点（台式机 RTX 5090 D, 如 <COMPUTE_NODE_LAN_IP>）:
 #       FastAPI + UniversalAgentLoop + Qwen3-Embedding + BGE-Reranker + 私有 8B-DPO + 云端 MiniMax API
-#   - 数据与观测节点（笔记本 32GB RAM, 如 192.168.31.202）:
-#       Elasticsearch 8.17.4 (:9200) + Qdrant v1.13.4 (:6333) + PostgreSQL 16 (:5432)
+#   - 数据与观测节点（笔记本 32GB RAM, 如 <DATA_NODE_LAN_IP>）:
+#       Elasticsearch 8.17.4 (:9200, Security ON) + Qdrant v1.13.4 (:6333, API Key ON) + PostgreSQL 16 (:5432)
 #       + Redis 8 (:6379) + Apache Kafka 3.9 KRaft (:19092) + Jaeger (:16686/:4317) + Prometheus (:9090) + Grafana (:3000)
 #
-# 启动示例（在数据节点运行）：
-#   $env:DATA_NODE_IP='192.168.31.202'; $env:POSTGRES_PASSWORD='BoardOps#Pg2026!'; $env:REDIS_PASSWORD='BoardOps#Redis2026!'; $env:GRAFANA_ADMIN_PASSWORD='BoardOps#Graf2026!'
+# 启动示例（在数据节点运行，强制绑定内网网卡 IP 并开启 ES/Qdrant 鉴权）：
+#   $env:DATA_NODE_BIND_IP='<DATA_NODE_LAN_IP>'; $env:DATA_NODE_IP='<DATA_NODE_LAN_IP>'; $env:COMPUTE_NODE_IP='<COMPUTE_NODE_LAN_IP>'
+#   $env:ES_PASSWORD='<STRONG_ES_PASSWORD>'; $env:QDRANT_API_KEY='<STRONG_QDRANT_API_KEY>'
+#   $env:POSTGRES_PASSWORD='<STRONG_PG_PASSWORD>'; $env:REDIS_PASSWORD='<STRONG_REDIS_PASSWORD>'; $env:GRAFANA_ADMIN_PASSWORD='<STRONG_GRAFANA_PASSWORD>'
 #   docker compose -f docker-compose.data-node.yml up -d
 
 services:
@@ -16,11 +18,15 @@ services:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.4
     container_name: boardops-node-es
     mem_limit: ${ES_MEM_LIMIT:-4g}
+    security_opt:
+      - no-new-privileges:true
     environment:
       - node.name=boardops-node-es
       - discovery.type=single-node
-      - xpack.security.enabled=false
-      - xpack.security.http.ssl.enabled=false
+      - ES_SECURITY_ENABLED=${ES_SECURITY_ENABLED:-true}
+      - xpack.security.enabled=${ES_SECURITY_ENABLED:-true}
+      - xpack.security.http.ssl.enabled=${ES_HTTP_SSL_ENABLED:-false}
+      - ELASTIC_PASSWORD=${ES_PASSWORD:?Set ES_PASSWORD}
       - xpack.ml.enabled=false
       - ES_JAVA_OPTS=${ES_JAVA_OPTS:--Xms1536m -Xmx1536m}
     ulimits:
@@ -28,11 +34,11 @@ services:
         soft: -1
         hard: -1
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:9200:9200"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:9200:9200"
     volumes:
       - es_node_data:/usr/share/elasticsearch/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health | grep -Eq 'green|yellow'"]
+      test: ["CMD-SHELL", "if [ \"$$ES_SECURITY_ENABLED\" = \"false\" ]; then curl -fsS http://127.0.0.1:9200/_cluster/health | grep -Eq 'green|yellow'; else curl -fsS -u \"elastic:$$ELASTIC_PASSWORD\" http://127.0.0.1:9200/_cluster/health | grep -Eq 'green|yellow'; fi"]
       interval: 10s
       timeout: 5s
       retries: 20
@@ -44,9 +50,13 @@ services:
     image: qdrant/qdrant:v1.13.4
     container_name: boardops-node-qdrant
     mem_limit: ${QDRANT_MEM_LIMIT:-2g}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY:?Set QDRANT_API_KEY}
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:6333:6333"
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:6334:6334"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:6333:6333"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:6334:6334"
     volumes:
       - qdrant_node_data:/qdrant/storage
     healthcheck:
@@ -62,12 +72,14 @@ services:
     image: postgres:16-alpine
     container_name: boardops-node-postgres
     mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
     environment:
       - POSTGRES_USER=${POSTGRES_USER:-boardops}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB:-boardops}
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:5432:5432"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:5432:5432"
     volumes:
       - pg_node_data:/var/lib/postgresql/data
     healthcheck:
@@ -83,11 +95,13 @@ services:
     image: redis:8.8-alpine
     container_name: boardops-node-redis
     mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD}
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:6379:6379"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:6379:6379"
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
@@ -101,14 +115,16 @@ services:
     image: apache/kafka:3.9.0
     container_name: boardops-node-kafka
     mem_limit: 768m
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:19092:19092"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:19092:19092"
     environment:
       - KAFKA_NODE_ID=1
       - CLUSTER_ID=5L6g3nShT-eMCtK--X86sw
       - KAFKA_PROCESS_ROLES=broker,controller
       - KAFKA_LISTENERS=PLAINTEXT://:9092,EXTERNAL://:19092,CONTROLLER://:9093
-      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,EXTERNAL://${DATA_NODE_IP:-192.168.31.202}:19092
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,EXTERNAL://${DATA_NODE_IP:?Set DATA_NODE_IP to LAN NIC IP}:19092
       - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
       - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
       - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
@@ -132,9 +148,16 @@ services:
     image: cr.jaegertracing.io/jaegertracing/jaeger:2.20.0
     container_name: boardops-node-jaeger
     mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:16686:16686"
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:4317:4317"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:16686:16686"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:4317:4317"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:16686/ >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - boardops-data-net
@@ -143,10 +166,19 @@ services:
     image: prom/prometheus:v3.5.0
     container_name: boardops-node-prometheus
     mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    extra_hosts:
+      - "boardops-compute-node:${COMPUTE_NODE_IP:-host-gateway}"
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:9090:9090"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:9090:9090"
     volumes:
       - ./deploy/prometheus.dual-node.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - boardops-data-net
@@ -155,8 +187,10 @@ services:
     image: grafana/grafana:11.5.2
     container_name: boardops-node-grafana
     mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "${DATA_NODE_BIND_IP:-0.0.0.0}:3000:3000"
+      - "${DATA_NODE_BIND_IP:?Set DATA_NODE_BIND_IP to LAN NIC IP}:3000:3000"
     environment:
       - GF_AUTH_ANONYMOUS_ENABLED=false
       - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
@@ -166,8 +200,14 @@ services:
       - ./deploy/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
-      - prometheus
+      prometheus:
+        condition: service_healthy
     restart: unless-stopped
     networks:
       - boardops-data-net

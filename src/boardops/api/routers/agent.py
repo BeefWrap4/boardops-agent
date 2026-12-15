@@ -18,6 +18,7 @@ from boardops.api.schemas import (
     AgentFollowupRequest,
 )
 from boardops.auth import can_manage_iam, has_scope
+from boardops.llm.client import is_cloud_provider
 from boardops.ops.guardrails import run_input_guardrail
 from boardops.ops.quota import QuotaExceededError
 
@@ -248,8 +249,12 @@ def agent_diagnose_stream(req: AgentDiagnoseRequest, request: Request) -> Stream
     return _api._ManagedStreamingResponse(
         _event_gen(),
         on_close=_release_slot,
-        on_disconnect=lambda: _api.get_cancel_registry().cancel(
-            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id, is_admin=True
+        on_disconnect=(
+            None
+            if is_replay
+            else lambda: _api.get_cancel_registry().cancel(
+                run_id, tenant_id=principal.tenant_id, user_id=principal.user_id, is_admin=True
+            )
         ),
         media_type="text/event-stream",
         headers={
@@ -269,7 +274,7 @@ def agent_followup(req: AgentFollowupRequest, request: Request) -> dict[str, Any
     _api._require_scope(principal, "rag")
     _api._enforce_demo_rate_limit(request)
     eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
-    guard = run_input_guardrail(req.question, redact_for_cloud=(eff_provider == "gemini"))
+    guard = run_input_guardrail(req.question, redact_for_cloud=is_cloud_provider(eff_provider))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     safe_q = guard.redacted_text

@@ -14,8 +14,10 @@ services:
     mem_limit: ${ES_MEM_LIMIT:-2560m}
     environment:
       - discovery.type=single-node
+      - ES_SECURITY_ENABLED=${ES_SECURITY_ENABLED:-false}
       - xpack.security.enabled=${ES_SECURITY_ENABLED:-false}
-      - xpack.security.http.ssl.enabled=false
+      - xpack.security.http.ssl.enabled=${ES_HTTP_SSL_ENABLED:-false}
+      - ELASTIC_PASSWORD=${ES_PASSWORD:-}
       - ES_JAVA_OPTS=${ES_JAVA_OPTS:--Xms1g -Xmx1g}
       - cluster.routing.allocation.disk.threshold_enabled=false
     ports:
@@ -24,7 +26,7 @@ services:
       - ./.docker_data/es_v3:/usr/share/elasticsearch/data
       - ./deploy/es/telecom_dict.txt:/usr/share/elasticsearch/config/telecom_dict.txt:ro
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "if [ \"$$ES_SECURITY_ENABLED\" = \"true\" ]; then curl -fsS -u \"elastic:$$ELASTIC_PASSWORD\" http://127.0.0.1:9200/_cluster/health >/dev/null 2>&1; else curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null 2>&1; fi"]
       interval: 10s
       timeout: 5s
       start_period: 30s
@@ -32,6 +34,7 @@ services:
     restart: unless-stopped
     networks:
       - boardops-es-net
+      - boardops-v3-net
 
 networks:
   boardops-es-net:
@@ -39,3 +42,8 @@ networks:
     ipam:
       config:
         - subnet: 10.221.0.0/24
+  boardops-v3-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.220.0.0/24

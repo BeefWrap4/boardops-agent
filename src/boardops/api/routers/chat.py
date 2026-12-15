@@ -25,7 +25,7 @@ from boardops.api.schemas import (
     InChatApprovalRequest,
     MessageFeedbackRequest,
 )
-from boardops.auth import Principal, can_manage_iam, can_use_plugin
+from boardops.auth import Principal, can_manage_iam
 from boardops.harness.context import build_context_telemetry
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.llm.client import ProviderName
@@ -100,16 +100,14 @@ def create_chat_session(req: ChatSessionCreateRequest, request: Request) -> dict
     _api._require_scope(principal, "chat")
     _api._enforce_demo_rate_limit(request)
     acl = principal.to_acl_context()
-    reg = _api.get_plugin_registry()
-    candidates = reg.resolve_enabled(req.enabled_plugins)
-    plugins = [p.name for p in candidates if can_use_plugin(principal, p.name, p.access_mode)]
+    plugins = _api._filter_permitted_plugins_with_mcp(principal, req.enabled_plugins)
     sid = f"sess_{uuid.uuid4().hex[:10]}"
     return _api.get_trace_store().upsert_chat_session(
         session_id=sid,
         title=req.title or "新对话",
         enabled_plugins=plugins,
         model_provider=req.model_provider,
-        model_name=req.model_name or _api.get_settings().local_llm_model,
+        model_name=req.model_name or _api.get_settings().resolve_default_model(req.model_provider),
         acl=acl.model_dump(),
         tenant_id=principal.tenant_id,
         owner_user_id=principal.user_id,
@@ -644,8 +642,12 @@ def unified_chat_stream(req: ChatStreamRequest, request: Request) -> StreamingRe
     return _api._ManagedStreamingResponse(
         _event_gen(),
         on_close=_release_slot,
-        on_disconnect=lambda: _api.get_cancel_registry().cancel(
-            run_id, tenant_id=principal.tenant_id, user_id=principal.user_id, is_admin=True
+        on_disconnect=(
+            None
+            if is_replay
+            else lambda: _api.get_cancel_registry().cancel(
+                run_id, tenant_id=principal.tenant_id, user_id=principal.user_id, is_admin=True
+            )
         ),
         media_type="text/event-stream",
         headers={

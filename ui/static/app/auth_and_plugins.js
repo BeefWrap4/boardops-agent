@@ -72,6 +72,8 @@ export function resetUserWorkspaceUiState({ cancelServer = true } = {}) {
     welcome.classList.remove('hidden');
     thread.appendChild(welcome);
   }
+  const scrollBtn = document.getElementById('scroll-bottom-btn');
+  if (scrollBtn) scrollBtn.hidden = true;
   switchMainView('chat');
   syncChatEmptyLayout();
   updateSessionContextBar();
@@ -236,11 +238,13 @@ export function applyAuthState(data) {
   const allowMcp = Boolean(STATE.policy?.allow_external_mcp_user);
   document.getElementById('add-mcp-page-btn')?.classList.toggle('hidden', !allowMcp);
   const canAdmin = Boolean(STATE.policy?.allow_admin_observability);
-  const adminLink = document.getElementById('nav-admin-link');
-  if (adminLink) {
-    adminLink.hidden = !canAdmin;
-    adminLink.classList.toggle('hidden', !canAdmin);
-    adminLink.classList.toggle('!hidden', !canAdmin);
+  for (const adminId of ['nav-admin-link', 'rail-admin-link']) {
+    const adminLink = document.getElementById(adminId);
+    if (adminLink) {
+      adminLink.hidden = !canAdmin;
+      adminLink.classList.toggle('hidden', !canAdmin);
+      adminLink.classList.toggle('!hidden', !canAdmin);
+    }
   }
   const menuAdminLink = document.getElementById('menu-admin-link');
   if (menuAdminLink) menuAdminLink.hidden = !canAdmin;
@@ -658,9 +662,6 @@ export function renderSiteOpsView() {
 export function renderToolsSummaryBadges() {
   const pCount = STATE.enabledPlugins.length;
   const mCount = STATE.runtimeMcps.length;
-  const txt = mCount > 0 ? `插件 ${pCount}+${mCount}` : `插件 ${pCount}`;
-  const lbl = document.getElementById('tools-menu-label');
-  if (lbl) lbl.textContent = txt;
   const sb = document.getElementById('sidebar-tools-summary');
   if (sb) sb.textContent = mCount > 0 ? `${pCount} 插件 · ${mCount} 外部 MCP` : `${pCount} 个已启用插件`;
   const sbCnt = document.getElementById('sidebar-plugin-count');
@@ -699,7 +700,10 @@ export function getToolPresetPolicy(tool, preset = STATE.permissionPreset) {
   if (preset === 'readonly_patrol') {
     return { blocked: true, label: '只读巡检已拦截', cls: 'bg-rose-50 text-rose-700 border border-rose-200/80' };
   }
-  if (preset === 'lab_auto_review' && tool.short_name === 'write_workspace_file') {
+  if (
+    preset === 'lab_auto_review'
+    && (Boolean(tool.lab_auto_review_safe) || tool.short_name === 'write_workspace_file' || tool.short_name === 'generate_debug_cli_patch')
+  ) {
     return { blocked: false, label: '台架自动放行', cls: 'bg-emerald-50 text-emerald-700' };
   }
   return { blocked: false, label: '写操作需审批', cls: 'bg-amber-50 text-amber-700' };

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BoardOps-Agent v5.3 · Harness 对话工作台</title>
+  <title>BoardOps-Agent v6.0 · Harness 对话工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 12h14M9 20h14M13 8v16M19 8v16' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/app.css" />
 </head>
@@ -32,6 +32,9 @@
         <button id="rail-site-ops-btn" type="button" class="w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="站级态势" aria-label="站级态势">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="6" rx="1.5" /><rect x="2" y="15" width="20" height="6" rx="1.5" /><path d="M6 6h.01M6 18h.01M12 9v6" /></svg>
         </button>
+        <a id="rail-admin-link" href="/admin" hidden class="hidden w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="监控与 IAM" aria-label="监控与 IAM">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+        </a>
         <button id="rail-search-btn" type="button" class="w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 inline-flex items-center justify-center transition" title="搜索历史会话" aria-label="搜索历史会话">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
         </button>
@@ -290,7 +293,7 @@
                   </svg>
                 </span>
                 <h1 class="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight">BoardOps 运维工作台</h1>
-                <span class="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-600 rounded-md">v5.3</span>
+                <span class="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-blue-600 rounded-md">v6.0</span>
               </div>
               <p id="welcome-status-text" class="text-xs text-slate-400">四类离线日志巡检 · 测试与现网问题定位 · 站级 BBU/HUB/RRU 主备区受控换包</p>
             </div>
@@ -305,7 +308,10 @@
                 <h2 class="text-sm font-semibold text-slate-900">当前会话执行轨迹（Append-Only Ledger）</h2>
                 <p class="text-[11px] text-slate-400">按本地时间展示工具调用、权限审批、运行态快照与自动压缩全链路</p>
               </div>
-              <button id="session-trajectory-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs text-slate-700 transition">刷新轨迹</button>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="session-trajectory-back-btn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition">← 返回对话</button>
+                <button id="session-trajectory-refresh-btn" type="button" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs text-slate-700 transition">刷新轨迹</button>
+              </div>
             </div>
             <div id="session-trajectory-list" class="space-y-1.5 text-xs"></div>
           </div>

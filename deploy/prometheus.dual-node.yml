@@ -3,12 +3,13 @@ global:
   evaluation_interval: 5s
 
 scrape_configs:
+  # boardops-compute-node is mapped via docker-compose.data-node.yml extra_hosts (COMPUTE_NODE_IP)
   - job_name: "boardops-api"
     metrics_path: "/metrics"
     static_configs:
-      - targets: ["192.168.31.71:9100"]
+      - targets: ["boardops-compute-node:9100"]
         labels:
-          instance: "desktop-5090d-01"
+          instance: "compute-node-01"
           node_role: "gpu-compute-app"
 
   - job_name: "prometheus"

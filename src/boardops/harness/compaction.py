@@ -14,6 +14,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from boardops.config import get_settings
+from boardops.llm.client import is_cloud_provider
+
 _SPILL_LOCATOR_RE = re.compile(r"SpillLocator=([^\s\]]+)")
 _OVERFLOW_PATTERNS = (
     re.compile(r"context[_\s-]*length[_\s-]*exceeded", re.IGNORECASE),
@@ -204,6 +207,7 @@ def auto_compact_messages(
     provider: Any | None = None,
     model: str | None = None,
     pruner: ToolResultPruner | None = None,
+    security_level: int = 0,
 ) -> tuple[list[dict[str, Any]], CompactionOutcome]:
     """两阶段自动压缩：先确定性剪枝旧工具输出，必要时再做配对安全摘要（绝不改写 index 0 的 L0 前缀）。"""
     chars_before = estimate_messages_chars(messages)
@@ -264,20 +268,43 @@ def auto_compact_messages(
     cached_tok = 0
 
     if llm is not None and provider is not None and model:
+        eff_prov, eff_mod = provider, model
+        if security_level >= 2:
+            if hasattr(llm, "route_for_security_level"):
+                eff_prov, eff_mod, _ = llm.route_for_security_level(provider, model, security_level=security_level)
+            elif is_cloud_provider(eff_prov):
+                cfg = get_settings()
+                if not cfg.allow_cloud_fallback_for_confidential:
+                    eff_prov = "local"
+                    eff_mod = cfg.local_llm_model
         try:
-            resp = llm.generate(
-                (
-                    "请将以下历史诊断轮次浓缩为 260 字以内的客观事实锚点"
-                    "（保留设备/模块名、告警码、寄存器值、版本号、SpillLocator 路径与已确认根因）：\n\n"
-                    f"{raw_blob}"
-                ),
-                system_instruction="你是精准的通信设备排障上下文压缩器，只保留可验证事实与文件路径。",
-                provider=provider,
-                model=model,
-                temperature=0.05,
-                max_tokens=360,
-                disable_thinking=True,
-            )
+            gen_kwargs: dict[str, Any] = {
+                "system_instruction": "你是精准的通信设备排障上下文压缩器，只保留可验证事实与文件路径。",
+                "provider": eff_prov,
+                "model": eff_mod,
+                "temperature": 0.05,
+                "max_tokens": 360,
+                "disable_thinking": True,
+            }
+            try:
+                resp = llm.generate(
+                    (
+                        "请将以下历史诊断轮次浓缩为 260 字以内的客观事实锚点"
+                        "（保留设备/模块名、告警码、寄存器值、版本号、SpillLocator 路径与已确认根因）：\n\n"
+                        f"{raw_blob}"
+                    ),
+                    security_level=security_level,
+                    **gen_kwargs,
+                )
+            except TypeError:
+                resp = llm.generate(
+                    (
+                        "请将以下历史诊断轮次浓缩为 260 字以内的客观事实锚点"
+                        "（保留设备/模块名、告警码、寄存器值、版本号、SpillLocator 路径与已确认根因）：\n\n"
+                        f"{raw_blob}"
+                    ),
+                    **gen_kwargs,
+                )
             summary_text = str(resp.text or "").strip()
             in_tok = int(resp.input_tokens or max(64, len(raw_blob) // 3))
             out_tok = int(resp.output_tokens or max(32, len(summary_text) // 3))

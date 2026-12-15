@@ -15,7 +15,7 @@ from boardops.api.schemas import (
     RegisterParseRequest,
     ScenarioPreprocessResponse,
 )
-from boardops.llm.client import LLMResponse
+from boardops.llm.client import LLMResponse, is_cloud_provider
 from boardops.ops.guardrails import run_input_guardrail
 from boardops.simulator.board_sim import aggregate_alarm_storm
 from boardops.tools.issue_triage import list_issue_tickets
@@ -99,14 +99,18 @@ def get_oam_issue_tickets(request: Request) -> list[dict[str, Any]]:
 
 
 @router.get("/tools/register-schemas")
-def get_register_schemas() -> list[dict[str, str | int]]:
-    """查询系统已支持的芯片寄存器位域模板列表。"""
+def get_register_schemas(request: Request) -> list[dict[str, str | int]]:
+    """查询系统已支持的芯片寄存器位域模板列表（需认证与限流保护）。"""
+    _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
     return list_register_schemas()
 
 
 @router.post("/tools/parse-register", response_model=RegisterParseResult)
-def api_parse_register(req: RegisterParseRequest) -> RegisterParseResult:
-    """精确解析十六进制寄存器值，输出每个位域含义及异常清单。"""
+def api_parse_register(req: RegisterParseRequest, request: Request) -> RegisterParseResult:
+    """精确解析十六进制寄存器值，输出每个位域含义及异常清单（需认证与限流保护）。"""
+    _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
     try:
         return parse_register_hex(req.schema_id, req.hex_value)
     except ValueError as exc:
@@ -114,8 +118,10 @@ def api_parse_register(req: RegisterParseRequest) -> RegisterParseResult:
 
 
 @router.get("/sim/scenarios")
-def list_scenarios() -> list[dict[str, str | int]]:
-    """列出所有内置单板故障仿真场景。"""
+def list_scenarios(request: Request) -> list[dict[str, str | int]]:
+    """列出所有内置单板故障仿真场景（需认证与限流保护）。"""
+    _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
     return [
         {
             "scenario_id": s.scenario_id,
@@ -128,8 +134,10 @@ def list_scenarios() -> list[dict[str, str | int]]:
 
 
 @router.get("/sim/scenarios/{scenario_id}/preprocess", response_model=ScenarioPreprocessResponse)
-def preprocess_scenario(scenario_id: str) -> ScenarioPreprocessResponse:
-    """对指定故障场景执行确定性预处理：告警风暴去噪聚合 + 自动解析附带寄存器快照。"""
+def preprocess_scenario(scenario_id: str, request: Request) -> ScenarioPreprocessResponse:
+    """对指定故障场景执行确定性预处理（需认证与限流保护）。"""
+    _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
     scenario = _api.SCENARIOS.get(scenario_id)
     if not scenario:
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
@@ -157,7 +165,7 @@ def llm_ping(req: LLMPingRequest, request: Request) -> LLMResponse:
     _api._require_scope(principal, "chat")
     _api._enforce_demo_rate_limit(request)
     eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
-    guard = run_input_guardrail(req.prompt, redact_for_cloud=(eff_provider == "gemini"))
+    guard = run_input_guardrail(req.prompt, redact_for_cloud=is_cloud_provider(eff_provider))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     gateway = _api.get_llm_gateway()

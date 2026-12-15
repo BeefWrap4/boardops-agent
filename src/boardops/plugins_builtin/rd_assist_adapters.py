@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,10 @@ from boardops.auth.models import Principal
 from boardops.config import Settings, get_settings
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
+
+_MAX_PATCH_BYTES = 256 * 1024
+_MAX_WORKSPACE_TOTAL_BYTES = 5 * 1024 * 1024
+_MAX_WORKSPACE_FILE_COUNT = 50
 from boardops.tools.code_investigator import (
     audit_register_init_table,
     generate_debug_cli_patch,
@@ -46,7 +51,10 @@ def register_rd_assist_plugin(
         return repo_root or _resolve_default_repo_root(settings)
 
     def _workspace_base() -> Path:
-        return (settings or get_settings()).workspace_sandbox_dir
+        cfg = settings or get_settings()
+        base = Path(tempfile.gettempdir()) / "boardops_workspaces" if cfg.demo_mode else Path(cfg.workspace_sandbox_dir)
+        base.mkdir(parents=True, exist_ok=True)
+        return base
 
     def _locate_code(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         query = str(args.get("query") or "").strip()
@@ -175,30 +183,39 @@ def register_rd_assist_plugin(
             repo_root=_repo(ctx),
             target_file=target_file,
         )
-        # 审批通过后将补丁草稿安全写入当前用户的隔离工作区，绝不直接改动源码主干
+        # 审批通过后将补丁草稿安全写入当前用户的隔离工作区（与 oam_adapters 同口径限额与防符号链接），绝不直接改动源码主干
         principal = ctx.get("principal")
+        if not isinstance(principal, Principal):
+            raise PermissionError("生成工作区补丁必须提供可信认证主体（Principal）。")
         sid = str(ctx.get("session_id") or "default")
-        if isinstance(principal, Principal):
-            ws_root = resolve_jailed_workspace_root(
-                _workspace_base(),
-                tenant_id=principal.tenant_id,
-                user_id=principal.user_id,
-                session_id=sid,
-            )
-        else:
-            ws_root = resolve_jailed_workspace_root(
-                _workspace_base(),
-                tenant_id="default",
-                user_id="anonymous",
-                session_id=sid,
-            )
+        ws_root = resolve_jailed_workspace_root(
+            _workspace_base(),
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            session_id=sid,
+        )
+        raw_bytes = patch_res["unified_diff"].encode("utf-8")
+        if len(raw_bytes) > _MAX_PATCH_BYTES:
+            raise ValueError(f"补丁文件超出单文件安全上限（{_MAX_PATCH_BYTES // 1024} KiB）")
         out_path = resolve_jailed_path(ws_root, f"patches/{patch_res['patch_filename']}")
+        if out_path.is_symlink():
+            raise PermissionError("禁止向符号链接写入补丁文件")
+        existing_files = [p for p in ws_root.rglob("*") if not p.is_symlink() and p.is_file()]
+        if not out_path.exists() and len(existing_files) >= _MAX_WORKSPACE_FILE_COUNT:
+            raise ValueError(f"工作区文件数已达上限（{_MAX_WORKSPACE_FILE_COUNT}）")
+        cur_total = sum(p.stat().st_size for p in existing_files if p != out_path)
+        if cur_total + len(raw_bytes) > _MAX_WORKSPACE_TOTAL_BYTES:
+            raise ValueError(f"工作区总容量超出上限（{_MAX_WORKSPACE_TOTAL_BYTES // (1024 * 1024)} MiB）")
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(patch_res["unified_diff"], encoding="utf-8")
+        out_path.write_bytes(raw_bytes)
+        rel_patch = str(out_path.relative_to(ws_root)).replace("\\", "/")
         return {
             "ok": True,
             **patch_res,
-            "workspace_patch_path": str(out_path.relative_to(ws_root)).replace("\\", "/"),
+            "written": True,
+            "path": rel_patch,
+            "bytes_written": len(raw_bytes),
+            "workspace_patch_path": rel_patch,
             "approved_by": ctx.get("approved_by", ""),
         }
 

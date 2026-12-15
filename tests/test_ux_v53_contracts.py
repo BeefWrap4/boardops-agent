@@ -181,6 +181,7 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
         scopes=["chat", "tools:read", "tools:write"],
     )
 
+    fake_api_key = "sk-" + "supersecret1234567890abcdef"
     turn_idx = {"n": 0}
 
     class _MockLLM:
@@ -192,7 +193,7 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
                     "call": ToolCallChunk(
                         call_id="call_v53_1",
                         name="p__inspect_secret",
-                        arguments={"api_key": "sk-supersecret1234567890abcdef"},
+                        arguments={"api_key": fake_api_key},
                     ),
                 }
                 yield {
@@ -240,7 +241,7 @@ def test_step_io_redaction_timing_loaded_skills_and_artifacts(tmp_path: Path) ->
 
     step_evs = [e for e in events if e.get("event") == "step"]
     secret_step = next(s for s in step_evs if s.get("call_id") == "call_v53_1")
-    assert "sk-supersecret1234567890abcdef" not in secret_step.get("input_preview", "")
+    assert fake_api_key not in secret_step.get("input_preview", "")
     assert "secretpayload" not in secret_step.get("output_preview", "")
 
     done_ev = [e for e in events if e.get("event") == "done"][-1]
@@ -268,7 +269,7 @@ def test_v53_frontend_css_and_manifest_contracts() -> None:
     assert 'id="view-insights"' not in idx_html
     assert 'id="insp-rtctx-status"' in idx_html
     assert 'id="drawer-open-trajectory-btn"' in idx_html
-    assert "v5.3" in idx_html
+    assert "v6.0" in idx_html
 
     # 输入区（composer-shell）内零原生 <select>
     m_shell = re.search(r'<div id="composer-shell"[\s\S]*?</section>', idx_html)

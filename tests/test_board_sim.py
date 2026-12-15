@@ -21,13 +21,28 @@ def test_alarm_storm_aggregation_preserves_causal_order() -> None:
 
 
 def test_fastapi_preprocess_endpoint() -> None:
+    import boardops.api.main as api_main
+    from boardops.auth import AuthService
+    from boardops.config import Settings, get_settings
+
     client = TestClient(app)
 
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
 
-    resp = client.get("/sim/scenarios/fpga_crc_bitstream_fail/preprocess")
+    # AUTH_MODE=required 下 /sim/scenarios/* 与 /tools/* 均要求鉴权（匿名返回 401）
+    assert client.get("/sim/scenarios").status_code == 401
+    assert client.get("/sim/scenarios/fpga_crc_bitstream_fail/preprocess").status_code == 401
+    assert client.get("/tools/register-schemas").status_code == 401
+    assert client.post("/tools/parse-register", json={"schema_id": "TI_LMK04828_PLL_STATUS", "hex_value": "0x05"}).status_code == 401
+
+    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
+    assert login is not None
+    hdr = {"Authorization": f"Bearer {login[1]}"}
+
+    resp = client.get("/sim/scenarios/fpga_crc_bitstream_fail/preprocess", headers=hdr)
     assert resp.status_code == 200
     payload = resp.json()
     assert payload["storm_summary"]["first_abnormal_event"]["alarm_code"] == "FPGA_CRC_FAIL"

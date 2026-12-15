@@ -139,23 +139,31 @@ class UniversalAgentLoop:
         principal: Principal = ctx["principal"]
         acl = ctx["acl"]
         permitted_plugins: list[str] = list(ctx.get("enabled_plugins") or [])
+        eff_provider = str(ctx.get("provider") or "local")
         eff_model = str(ctx.get("model") or "")
         message = str(ctx.get("message") or "")
+        req_run_id = str(ctx.get("run_id") or "")
         done_billed = False
         started = False
         streamed_chars = 0
         seen_model = eff_model
         try:
             started = True
+            delegated_sid = str(ctx.get("session_id") or "")
+            delegated_steps: list[dict[str, Any]] = []
+            t_del = time.perf_counter()
             for item in streamer(ctx):
                 ev = item["event"]
                 if item.get("model"):
                     seen_model = str(item["model"])
                 if ev == "token":
                     streamed_chars += len(str(item.get("delta") or ""))
+                elif ev == "step":
+                    delegated_steps.append(dict(item))
                 elif ev == "session":
                     sid_created = item.get("session_id")
                     if sid_created:
+                        delegated_sid = str(sid_created)
                         sess_now = self.store.get_chat_session(sid_created)
                         if sess_now is not None:
                             self.store.upsert_chat_session(
@@ -170,20 +178,88 @@ class UniversalAgentLoop:
                                 role=principal.role,
                             )
                 elif ev == "done" and "quota" not in item:
-                    tel = item.get("context_telemetry") or {}
-                    kv = tel.get("kv_cache") or {}
-                    ans_text = str(item.get("answer") or item.get("reply") or "")
-                    in_tok = int(kv.get("prompt_tokens") or tel.get("estimated_tokens") or 380)
-                    out_tok = int(item.get("output_tokens") or max(64, len(ans_text) // 2))
-                    cached_tok = int(kv.get("cached_tokens") or 0)
-                    item["quota"] = self.quota.record_usage(
-                        principal,
-                        model=str(item.get("model") or eff_model),
-                        input_tokens=in_tok,
-                        output_tokens=out_tok,
-                        cached_tokens=cached_tok,
+                    is_free_fastpath = bool(
+                        item.get("cache_hit")
+                        or item.get("blocked")
+                        or str(item.get("provider") or "") in ("deterministic-mcp", "deterministic")
                     )
+                    if is_free_fastpath:
+                        item["quota"] = self.quota.get_principal_quota_snapshot(principal)
+                    else:
+                        tel = item.get("context_telemetry") or {}
+                        kv = tel.get("kv_cache") or {}
+                        ans_text = str(item.get("answer") or item.get("reply") or "")
+                        in_tok = int(kv.get("prompt_tokens") or tel.get("estimated_tokens") or 380)
+                        out_tok = int(item.get("output_tokens") or max(64, len(ans_text) // 2))
+                        cached_tok = int(kv.get("cached_tokens") or 0)
+                        item["quota"] = self.quota.record_usage(
+                            principal,
+                            model=str(item.get("model") or eff_model),
+                            input_tokens=in_tok,
+                            output_tokens=out_tok,
+                            cached_tokens=cached_tok,
+                        )
                     done_billed = True
+                    eff_sid = str(item.get("session_id") or delegated_sid or "")
+                    if eff_sid:
+                        self._record_session_event(
+                            eff_sid,
+                            "turn/start",
+                            {
+                                "run_id": req_run_id,
+                                "provider": str(item.get("provider") or eff_provider),
+                                "model": str(item.get("model") or eff_model),
+                                "fastpath": True,
+                            },
+                            principal=principal,
+                        )
+                        for st in delegated_steps:
+                            self._record_session_event(
+                                eff_sid,
+                                "tool/result",
+                                {
+                                    "tool": f"{st.get('plugin', 'fastpath')}__{st.get('tool', 'action')}",
+                                    "status": str(st.get("status") or "ok"),
+                                    "latency_ms": float(st.get("latency_ms") or 0.0),
+                                    "summary": str(st.get("summary") or "")[:240],
+                                },
+                                principal=principal,
+                            )
+                        self._record_session_event(
+                            eff_sid,
+                            "turn/end",
+                            {
+                                "run_id": req_run_id,
+                                "step_count": len(delegated_steps),
+                                "cache_hit": bool(item.get("cache_hit")),
+                                "fastpath": True,
+                            },
+                            principal=principal,
+                        )
+                    if hasattr(self.store, "save_trace"):
+                        try:
+                            self.store.save_trace(
+                                endpoint="/chat/stream",
+                                provider=str(item.get("provider") or eff_provider),
+                                model=str(item.get("model") or eff_model),
+                                latency_ms=float(item.get("latency_ms") or round((time.perf_counter() - t_del) * 1000.0, 2)),
+                                input_summary=str(message or "")[:240],
+                                output_summary=str(item.get("answer") or item.get("reply") or "")[:320],
+                                total_tokens=0 if is_free_fastpath else int(item.get("total_tokens") or 0),
+                                cache_hit=bool(item.get("cache_hit")),
+                                verified=not bool(item.get("blocked")),
+                                retry_count=0,
+                                detail={
+                                    "session_id": eff_sid,
+                                    "run_id": req_run_id,
+                                    "fastpath": True,
+                                    "tools": [f"{s.get('plugin')}/{s.get('tool')}" for s in delegated_steps[:12]],
+                                },
+                                tenant_id=principal.tenant_id,
+                                owner_user_id=principal.user_id,
+                            )
+                        except Exception as tr_exc:  # noqa: BLE001
+                            logger.debug("Delegated fastpath trace skipped: %s", tr_exc)
                 elif ev == "done":
                     done_billed = True
                 yield item
@@ -259,6 +335,7 @@ class UniversalAgentLoop:
         payload: dict[str, Any] | None,
         *,
         principal: Principal,
+        owner_user_id: str | None = None,
     ) -> None:
         if not hasattr(self.store, "append_session_event"):
             return
@@ -268,11 +345,28 @@ class UniversalAgentLoop:
                 event_type,
                 payload or {},
                 tenant_id=principal.tenant_id,
-                owner_user_id=principal.user_id,
+                owner_user_id=owner_user_id or principal.user_id,
                 role=principal.role,
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("append_session_event(%s) skipped: %s", event_type, exc)
+
+    @staticmethod
+    def _extract_result_security_level(raw_res: Any) -> int:
+        """从工具返回结果中提取最高文档密级（L0/L1/L2），用于全链路数据主权强制落本地路由。"""
+        if not isinstance(raw_res, dict):
+            return 0
+        lvl = int(raw_res.get("max_security_level") or raw_res.get("security_level") or 0)
+        for key in ("citations", "hits", "subagent_results"):
+            items = raw_res.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        lvl = max(
+                            lvl,
+                            int(item.get("max_security_level") or item.get("security_level") or 0),
+                        )
+        return lvl
 
     def _last_runtime_context_hash(self, session_id: str, principal: Principal) -> str:
         if not hasattr(self.store, "list_session_events"):
@@ -341,16 +435,49 @@ class UniversalAgentLoop:
         used_model = model or ""
         try:
             active_provider, active_model = self._resolve_provider_model(provider, model)
+            sess_max_sec = 0
+            if hasattr(self.store, "list_chat_messages"):
+                try:
+                    msgs_meta = self.store.list_chat_messages(
+                        session_id,
+                        limit=60,
+                        tenant_id=tenant_id,
+                        owner_user_id=owner_user_id,
+                        role=role,
+                    )
+                    for m_row in msgs_meta:
+                        m_meta = m_row.get("meta") if isinstance(m_row.get("meta"), dict) else {}
+                        sess_max_sec = max(sess_max_sec, int(m_meta.get("max_security_level") or 0))
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("compact_session security-level scan skipped: %s", exc)
+            if sess_max_sec >= 2:
+                if hasattr(self.llm, "route_for_security_level"):
+                    active_provider, active_model, _ = self.llm.route_for_security_level(
+                        active_provider, active_model, security_level=sess_max_sec
+                    )
+                elif is_cloud_provider(active_provider) and not self.settings.allow_cloud_fallback_for_confidential:
+                    active_provider = "local"
+                    active_model = self.settings.local_llm_model
             used_model = active_model
-            resp = self.llm.generate(
-                f"请将以下多轮对话浓缩为 250 字以内的结构化上下文锚点（完整保留关键实体、参数、文件路径、结论与待办动作）：\n\n{raw_blob}",
-                system_instruction="你是精准的技术会话摘要器，只保留客观事实锚点。",
-                provider=active_provider,
-                model=active_model,
-                temperature=0.05,
-                max_tokens=400,
-                disable_thinking=True,
-            )
+            gen_kwargs_c: dict[str, Any] = {
+                "system_instruction": "你是精准的技术会话摘要器，只保留客观事实锚点。",
+                "provider": active_provider,
+                "model": active_model,
+                "temperature": 0.05,
+                "max_tokens": 400,
+                "disable_thinking": True,
+            }
+            try:
+                resp = self.llm.generate(
+                    f"请将以下多轮对话浓缩为 250 字以内的结构化上下文锚点（完整保留关键实体、参数、文件路径、结论与待办动作）：\n\n{raw_blob}",
+                    security_level=sess_max_sec,
+                    **gen_kwargs_c,
+                )
+            except TypeError:
+                resp = self.llm.generate(
+                    f"请将以下多轮对话浓缩为 250 字以内的结构化上下文锚点（完整保留关键实体、参数、文件路径、结论与待办动作）：\n\n{raw_blob}",
+                    **gen_kwargs_c,
+                )
             summary = resp.text.strip()
             in_tok = int(resp.input_tokens or max(64, len(raw_blob) // 3))
             out_tok = int(resp.output_tokens or max(32, len(summary) // 3))
@@ -436,6 +563,9 @@ class UniversalAgentLoop:
         sub_cached_toks = 0
         sub_tainted = False
         sub_tool_calls = 0
+        sub_max_sec = 0
+        sub_provider = provider
+        sub_model = model
         for _step in range(3):
             if _is_cancelled():
                 return {
@@ -446,15 +576,20 @@ class UniversalAgentLoop:
                     "output_tokens": sub_out_toks,
                     "cached_tokens": sub_cached_toks,
                     "tainted": sub_tainted,
+                    "max_security_level": sub_max_sec,
                     "tool_calls": sub_tool_calls,
                 }
+            if sub_max_sec >= 2 and hasattr(self.llm, "route_for_security_level"):
+                sub_provider, sub_model, _ = self.llm.route_for_security_level(
+                    sub_provider, sub_model, security_level=sub_max_sec
+                )
             step_text: list[str] = []
             calls: list[ToolCallChunk] = []
             for ev in self.llm.generate_agent_turn_stream(
                 sub_msgs,
                 tools=[t.to_openai_tool() for t in sub_tools[:12]],
-                provider=provider,
-                model=model,
+                provider=sub_provider,
+                model=sub_model,
                 temperature=0.1,
                 max_tokens=768,
                 disable_thinking=True,
@@ -547,6 +682,7 @@ class UniversalAgentLoop:
                                 },
                             )
                             post = self.hooks.run_post_tool_use(desc, raw, enabled_plugins)
+                            sub_max_sec = max(sub_max_sec, self._extract_result_security_level(raw))
                             if post.tainted:
                                 sub_tainted = True
                             res_str = post.safe_content
@@ -561,6 +697,7 @@ class UniversalAgentLoop:
             "output_tokens": sub_out_toks,
             "cached_tokens": sub_cached_toks,
             "tainted": sub_tainted,
+            "max_security_level": sub_max_sec,
             "tool_calls": sub_tool_calls,
         }
 
@@ -991,6 +1128,23 @@ class UniversalAgentLoop:
         all_citations: list[dict[str, Any]] = []
         tainted_by_external = bool(initial_tainted)
         taint_persisted = bool(initial_tainted)
+        max_context_security_level = 0
+        if hasattr(self.store, "list_chat_messages"):
+            try:
+                for prev_m in self.store.list_chat_messages(
+                    session_id,
+                    limit=40,
+                    tenant_id=principal.tenant_id,
+                    owner_user_id=principal.user_id,
+                    role=principal.role,
+                ):
+                    pm_meta = prev_m.get("meta") if isinstance(prev_m.get("meta"), dict) else {}
+                    max_context_security_level = max(
+                        max_context_security_level,
+                        int(pm_meta.get("max_security_level") or 0),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("stream_turn prior security-level scan skipped: %s", exc)
         total_in_toks = 0
         total_out_toks = 0
         total_cached_toks = 0
@@ -1046,6 +1200,22 @@ class UniversalAgentLoop:
                 "round": _step_idx + 1,
             }
 
+            if max_context_security_level >= 2:
+                if hasattr(self.llm, "route_for_security_level"):
+                    routed_p, routed_m, forced_loc = self.llm.route_for_security_level(
+                        active_provider_used,
+                        active_model_used,
+                        security_level=max_context_security_level,
+                    )
+                    if forced_loc:
+                        active_provider_used = routed_p
+                        active_model_used = routed_m
+                        usage_acc["model"] = active_model_used
+                elif is_cloud_provider(active_provider_used) and not self.settings.allow_cloud_fallback_for_confidential:
+                    active_provider_used = "local"
+                    active_model_used = self.settings.local_llm_model
+                    usage_acc["model"] = active_model_used
+
             # Pre-Step 两阶段自动压缩：压力超 82% 时先零成本剪枝旧工具输出，必要时再做配对安全摘要（不触碰 L0 前缀）
             # 按实际模型上下文窗口动态缩放压缩预算（避免 128K/196K 模型在首轮工具调用后即被误剪枝）
             model_ctx_tokens = get_model_context_window(active_model_used, active_provider_used)
@@ -1058,6 +1228,7 @@ class UniversalAgentLoop:
                 llm=self.llm,
                 provider=active_provider_used,
                 model=active_model_used,
+                security_level=max_context_security_level,
             )
             if comp_out.triggered:
                 auto_compaction_count += 1
@@ -1110,6 +1281,7 @@ class UniversalAgentLoop:
                         disable_thinking=True,
                         cancel_check=cancel_token.is_cancelled,
                         model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
+                        security_level=max_context_security_level,
                     ):
                         etype = ev.get("type")
                         if etype == "model_fallback":
@@ -1163,6 +1335,7 @@ class UniversalAgentLoop:
                             llm=self.llm,
                             provider=active_provider_used,
                             model=active_model_used,
+                            security_level=max_context_security_level,
                         )
                         if ov_out.triggered:
                             auto_compaction_count += 1
@@ -1386,6 +1559,7 @@ class UniversalAgentLoop:
                         "state_lock": state_lock,
                         "extra_payload": extra_payload,
                         "tainted_by_external": _tainted,
+                        "plugin_configs": eff_plugin_configs,
                         "emit_event": local_events.append,
                         "subagent_runner": _tracked_subagent,
                     }
@@ -1482,6 +1656,10 @@ class UniversalAgentLoop:
 
             for call, desc, raw_res, lat_ms, err_msg, _call_evs in executed:
                 total_tool_ms += float(lat_ms or 0.0)
+                max_context_security_level = max(
+                    max_context_security_level,
+                    self._extract_result_security_level(raw_res),
+                )
                 post = self.hooks.run_post_tool_use(
                     desc,
                     raw_res,
@@ -1518,18 +1696,39 @@ class UniversalAgentLoop:
                     sk_name = str(raw_res.get("skill") or raw_res.get("name") or call.arguments.get("skill_name") or "").strip()
                     if sk_name and sk_name not in loaded_skills:
                         loaded_skills.append(sk_name)
-                # 捕获本轮写入的工作区报告或 Spill 产物，供助手页脚展示「产物交付卡」直开右侧预览
-                if desc.short_name == "write_workspace_file" and isinstance(raw_res, dict) and raw_res.get("written"):
+                # 捕获本轮写入的工作区报告、调试补丁或 Spill 产物，供助手页脚展示「产物交付卡」直开右侧预览
+                if (
+                    desc.short_name == "write_workspace_file"
+                    and isinstance(raw_res, dict)
+                    and (raw_res.get("written") or (raw_res.get("ok") and raw_res.get("bytes_written") is not None))
+                ):
                     rel_p = str(raw_res.get("path") or call.arguments.get("path") or "").strip()
+                    n_bytes = int(raw_res.get("bytes_written") or raw_res.get("bytes") or 0)
                     if rel_p:
                         turn_artifacts.append(
                             {
                                 "path": rel_p,
                                 "kind": "workspace_file",
                                 "label": rel_p.split("/")[-1],
-                                "subtitle": f"工作区产物 · {int(raw_res.get('bytes') or 0)} 字节",
+                                "subtitle": f"工作区产物 · {n_bytes} 字节",
                             }
                         )
+                elif (
+                    desc.short_name == "generate_debug_cli_patch"
+                    and isinstance(raw_res, dict)
+                    and raw_res.get("ok")
+                    and raw_res.get("workspace_patch_path")
+                ):
+                    rel_patch = str(raw_res["workspace_patch_path"]).strip()
+                    n_bytes = int(raw_res.get("bytes_written") or len(str(raw_res.get("unified_diff") or "").encode("utf-8")))
+                    turn_artifacts.append(
+                        {
+                            "path": rel_patch,
+                            "kind": "workspace_file",
+                            "label": rel_patch.split("/")[-1],
+                            "subtitle": f"调试补丁草稿 · {n_bytes} 字节",
+                        }
+                    )
                 elif spill_loc:
                     turn_artifacts.append(
                         {
@@ -1572,6 +1771,7 @@ class UniversalAgentLoop:
                         "truncated": post.truncated,
                         "spill_locator": spill_loc,
                         "tainted": post.tainted,
+                        **({"error": str(err_msg)[:300]} if err_msg else {}),
                     },
                     principal=principal,
                 )
@@ -1749,10 +1949,41 @@ class UniversalAgentLoop:
                     "assistant",
                     pause_md,
                     blocks=ui_blocks,
-                    meta={"checkpoint_id": ckpt_id, "provider": active_provider_used, "model": active_model_used},
+                    meta={
+                        "checkpoint_id": ckpt_id,
+                        "provider": active_provider_used,
+                        "model": active_model_used,
+                        "max_security_level": max_context_security_level,
+                    },
                     tenant_id=principal.tenant_id,
                     owner_user_id=principal.user_id,
                 )
+                if hasattr(self.store, "save_trace"):
+                    try:
+                        self.store.save_trace(
+                            endpoint="/chat/stream",
+                            provider=active_provider_used,
+                            model=active_model_used,
+                            latency_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
+                            input_summary=str(user_message_for_memory or "")[:240],
+                            output_summary=f"[HITL_PENDING:{ckpt_id}] {pause_md[:260]}",
+                            total_tokens=total_in_toks + total_out_toks,
+                            cache_hit=bool(total_cached_toks > 0),
+                            verified=None,
+                            retry_count=0,
+                            detail={
+                                "session_id": session_id,
+                                "run_id": run_id,
+                                "status": "awaiting_approval",
+                                "checkpoint_id": ckpt_id,
+                                "step_count": len(steps_log),
+                                "tools": [f"{s.get('plugin')}/{s.get('tool')}" for s in steps_log[:12]],
+                            },
+                            tenant_id=principal.tenant_id,
+                            owner_user_id=principal.user_id,
+                        )
+                    except Exception as tr_exc:  # noqa: BLE001
+                        logger.debug("HITL pause trace skipped: %s", tr_exc)
                 ctx_tel = build_context_telemetry(
                     stable_prefix=stable_prefix,
                     stable_prefix_hash=prefix_hash,
@@ -1791,6 +2022,21 @@ class UniversalAgentLoop:
         # 8. 终态收尾：若触发步数/FinOps 熔断但已收集工具证据，执行一次无工具（tools=[]）终态汇总，杜绝返回空白告警
         if not completed_naturally and not was_cancelled and not final_parts:
             if steps_log:
+                if max_context_security_level >= 2:
+                    if hasattr(self.llm, "route_for_security_level"):
+                        routed_p, routed_m, forced_loc = self.llm.route_for_security_level(
+                            active_provider_used,
+                            active_model_used,
+                            security_level=max_context_security_level,
+                        )
+                        if forced_loc:
+                            active_provider_used = routed_p
+                            active_model_used = routed_m
+                            usage_acc["model"] = active_model_used
+                    elif is_cloud_provider(active_provider_used) and not self.settings.allow_cloud_fallback_for_confidential:
+                        active_provider_used = "local"
+                        active_model_used = self.settings.local_llm_model
+                        usage_acc["model"] = active_model_used
                 synth_msgs = [
                     *messages,
                     {
@@ -1808,17 +2054,26 @@ class UniversalAgentLoop:
                         max_tokens=2048,
                         disable_thinking=True,
                         cancel_check=cancel_token.is_cancelled,
+                        model_allowed_fn=lambda m: self.quota.is_model_allowed(principal, m),
+                        security_level=max_context_security_level,
                     ):
                         etype = ev.get("type")
                         if etype == "token":
                             delta = str(ev.get("delta") or "")
                             if delta:
+                                usage_acc["est_out"] += max(1, len(delta) // 3)
                                 final_parts.append(delta)
                                 yield {"event": "token", "delta": delta}
                         elif etype == "usage":
                             total_in_toks += int(ev.get("input_tokens") or 0)
                             total_out_toks += int(ev.get("output_tokens") or 0)
                             total_cached_toks += int(ev.get("cached_tokens") or 0)
+                            active_model_used = str(ev.get("model") or active_model_used)
+                            active_provider_used = ev.get("provider") or active_provider_used  # type: ignore[assignment]
+                            usage_acc["in"] = total_in_toks
+                            usage_acc["out"] = total_out_toks
+                            usage_acc["cached"] = total_cached_toks
+                            usage_acc["model"] = active_model_used
                 except Exception as synth_exc:  # noqa: BLE001
                     logger.warning("FinOps fuse final synthesis fallback failed: %s", synth_exc)
             if not final_parts:
@@ -1949,6 +2204,7 @@ class UniversalAgentLoop:
                 "cached_tokens": total_cached_toks,
                 "timing": timing_stats,
                 "artifacts": turn_artifacts,
+                "max_security_level": max_context_security_level,
                 "context_telemetry": ctx_tel,
             },
             tenant_id=principal.tenant_id,
@@ -2078,8 +2334,16 @@ class UniversalAgentLoop:
             self._record_session_event(
                 sid,
                 "approval/decided",
-                {"checkpoint_id": checkpoint_id, "outcome": "rejected", "reviewer": principal.username},
+                {
+                    "checkpoint_id": checkpoint_id,
+                    "tool": ckpt["tool_name"],
+                    "approved": False,
+                    "outcome": "rejected",
+                    "reviewer": principal.username,
+                    "reason": comment or "",
+                },
                 principal=principal,
+                owner_user_id=str(ckpt["owner_user_id"]),
             )
             msg = f"已由 **`{principal.username}`** 拒绝执行 `{ckpt['tool_name']}`（备注：{comment or '无'}），未产生任何写入变更。"
             self.store.append_turn(
@@ -2196,6 +2460,17 @@ class UniversalAgentLoop:
                     tenant_id=ckpt["tenant_id"],
                     extra_params=extra_params or None,
                 )
+                resumed_plugin_cfgs: dict[str, Any] = {}
+                if hasattr(self.store, "get_user_plugin_settings"):
+                    try:
+                        saved_ps = self.store.get_user_plugin_settings(
+                            tenant_id=ckpt["tenant_id"],
+                            owner_user_id=ckpt["owner_user_id"],
+                        )
+                        if isinstance(saved_ps, dict) and isinstance(saved_ps.get("plugin_configs"), dict):
+                            resumed_plugin_cfgs = saved_ps["plugin_configs"]
+                    except Exception:  # noqa: BLE001
+                        resumed_plugin_cfgs = {}
                 tool_res = self.tool_hub.invoke(
                     desc,
                     ckpt_args,
@@ -2204,6 +2479,7 @@ class UniversalAgentLoop:
                         "acl": requester_principal.to_acl_context(),
                         "session_id": sid,
                         "store": self.store,
+                        "plugin_configs": resumed_plugin_cfgs,
                         "tainted_by_external": ckpt_tainted,
                         "approved_by": principal.username,
                         "approver_user_id": principal.user_id,
@@ -2343,8 +2619,16 @@ class UniversalAgentLoop:
         self._record_session_event(
             sid,
             "approval/decided",
-            {"checkpoint_id": checkpoint_id, "outcome": "approved", "reviewer": principal.username},
+            {
+                "checkpoint_id": checkpoint_id,
+                "tool": ckpt["tool_name"],
+                "approved": True,
+                "outcome": "approved",
+                "reviewer": principal.username,
+                "reason": comment or "",
+            },
             principal=principal,
+            owner_user_id=str(ckpt["owner_user_id"]),
         )
         raw_receipt = (
             post.safe_content

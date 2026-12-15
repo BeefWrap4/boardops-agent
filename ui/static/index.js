@@ -47,6 +47,7 @@ document.getElementById('approval-takeover-approve')?.addEventListener('click', 
 });
 document.getElementById('session-tab-chat')?.addEventListener('click', () => switchSessionSubtab('chat'));
 document.getElementById('session-tab-trajectory')?.addEventListener('click', () => switchSessionSubtab('trajectory'));
+document.getElementById('session-trajectory-back-btn')?.addEventListener('click', () => switchSessionSubtab('chat'));
 document.getElementById('session-trajectory-refresh-btn')?.addEventListener('click', () => refreshSessionTrajectory());
 document.getElementById('rail-expand-btn')?.addEventListener('click', () => toggleLeftSidebar(true));
 document.getElementById('rail-new-session-btn')?.addEventListener('click', startNewSession);
@@ -246,7 +247,6 @@ document.getElementById('session-search-input')?.addEventListener('input', e => 
   STATE.sessionFilter = e.target.value || '';
   renderSessionList();
 });
-document.getElementById('add-mcp-btn')?.addEventListener('click', openMcpModal);
 document.getElementById('slot-image-btn')?.addEventListener('click', () => document.getElementById('image-file-input')?.click());
 document.getElementById('image-file-input')?.addEventListener('change', onImageSelected);
 document.getElementById('rag-upload-btn')?.addEventListener('click', () => {

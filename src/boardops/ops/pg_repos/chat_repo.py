@@ -605,6 +605,24 @@ class PgChatRepoMixin:
                     now,
                 ),
             )
+            # 克隆压缩后的 system_context 锚点行，防止分叉会话丢失历史上下文锚点
+            anchor_rows = conn.execute(
+                """
+                SELECT role, content, created_at
+                FROM conversation_turns
+                WHERE session_id = %s AND role = 'system_context'
+                ORDER BY id ASC
+                """,
+                (source_session_id,),
+            ).fetchall()
+            for a_row in anchor_rows:
+                conn.execute(
+                    """
+                    INSERT INTO conversation_turns (session_id, tenant_id, owner_user_id, role, content, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (new_sid, tenant_id, eff_owner, a_row["role"], str(a_row["content"])[:2000], a_row["created_at"] or now),
+                )
             for m in src_msgs:
                 conn.execute(
                     """
@@ -739,6 +757,11 @@ class PgChatRepoMixin:
 
         now = datetime.now(UTC).isoformat()
         with self.tenant_scoped_connection(tenant_id, owner_user_id, role or "engineer") as conn:
+            # 事务级咨询锁消除首次写入（expected_revision=0、行尚未存在）时 SELECT FOR UPDATE 无法加锁的并发覆写竞态
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                (f"plugin_settings:{tenant_id}:{owner_user_id}",),
+            )
             row = conn.execute(
                 """
                 SELECT default_enabled_plugins_json, disabled_tools_json, plugin_configs_json, revision

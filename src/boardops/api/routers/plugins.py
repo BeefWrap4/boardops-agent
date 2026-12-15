@@ -142,14 +142,11 @@ def save_user_plugin_settings_endpoint(
     """保存当前认证用户的持久化插件默认开关、细粒度禁用工具与参数配置（revision 乐观锁防并发覆盖）。"""
     principal = _api._resolve_principal(request)
     _api._require_scope(principal, "chat")
-    reg = _api.get_plugin_registry()
-    raw_plugins = reg.list_public_metadata()
-    permitted_set = {p["name"] for p in raw_plugins if can_use_plugin(principal, p["name"], p["access_mode"])}
 
     update_default = "default_enabled_plugins" in req.model_fields_set
     filtered_enabled: list[str] | None = None
     if update_default and req.default_enabled_plugins is not None:
-        filtered_enabled = [p for p in req.default_enabled_plugins if p in permitted_set]
+        filtered_enabled = _api._filter_permitted_plugins_with_mcp(principal, req.default_enabled_plugins)
 
     store = _api.get_trace_store()
     try:
@@ -210,6 +207,7 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
                     "description": desc.description,
                     "risk_level": desc.risk_level,
                     "requires_approval": is_write,
+                    "lab_auto_review_safe": bool(getattr(desc, "lab_auto_review_safe", False)),
                     "is_concurrency_safe": desc.is_concurrency_safe,
                     "timeout_sec": desc.timeout_sec,
                     "is_write": is_write,
@@ -234,6 +232,7 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
                 "description": "",
                 "risk_level": "write" if tn in write_set else "read",
                 "requires_approval": tn in write_set,
+                "lab_auto_review_safe": tn in ("write_workspace_file", "generate_debug_cli_patch"),
                 "is_concurrency_safe": tn not in write_set,
                 "timeout_sec": 30.0,
                 "is_write": tn in write_set,
@@ -252,7 +251,7 @@ def list_harness_plugins(request: Request) -> dict[str, Any]:
 
     saved_default = saved_settings.get("default_enabled_plugins")
     if isinstance(saved_default, list):
-        default_enabled = [n for n in saved_default if n in role_permitted]
+        default_enabled = _api._filter_permitted_plugins_with_mcp(principal, saved_default)
     else:
         default_enabled = list(role_permitted)
 

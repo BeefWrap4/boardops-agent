@@ -180,11 +180,20 @@ class OllamaEmbedder:
 
 
 def create_qdrant_client(settings: Settings) -> tuple[QdrantClient, str]:
-    """创建 Qdrant 客户端：优先连接远程服务；分布式生产模式不可达时快速失败防止脑裂。"""
+    """创建 Qdrant 客户端：优先连接远程服务（支持 API Key 鉴权）；分布式生产模式不可达时快速失败防止脑裂。"""
+    api_key = (getattr(settings, "qdrant_api_key", "") or "").strip() or None
+    probe_headers = {"api-key": api_key} if api_key else None
     try:
-        resp = httpx.get(f"{settings.qdrant_url.rstrip('/')}/collections", timeout=1.5)
+        resp = httpx.get(
+            f"{settings.qdrant_url.rstrip('/')}/collections",
+            headers=probe_headers,
+            timeout=1.5,
+        )
         if resp.status_code == 200:
-            return QdrantClient(url=settings.qdrant_url, check_compatibility=False), f"server({settings.qdrant_url})"
+            return (
+                QdrantClient(url=settings.qdrant_url, api_key=api_key, check_compatibility=False),
+                f"server({settings.qdrant_url})",
+            )
     except httpx.HTTPError as exc:
         logger.debug("连接远程 Qdrant 失败: %s", exc)
 

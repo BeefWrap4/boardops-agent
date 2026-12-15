@@ -14,7 +14,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from boardops.ops.guardrails import INJECTION_PATTERNS, _normalize_for_guard
 from boardops.tools.register_tools import parse_register_hex
+
+_MAX_SINGLE_LOG_BYTES = 4 * 1024 * 1024  # 单日志文件读取上限 4 MiB 防 OOM
+_MAX_TOTAL_LOG_BYTES = 8 * 1024 * 1024   # 单次巡检总日志上限 8 MiB
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 OFFLINE_LOGS_DIR = _PROJECT_ROOT / "data" / "offline_logs"
@@ -33,10 +37,17 @@ _VERSION_RE = re.compile(r"version=(?P<ver>V\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?)"
 _REG_DUMP_RE = re.compile(r"\[REG_DUMP\]\s+(?P<schema>[A-Z0-9_]+)=(?P<hex>0x[0-9A-Fa-f]+)")
 _OPT_POWER_RE = re.compile(r"rx_power_dbm=(?P<pwr>-?\d+(?:\.\d+)?)")
 _INJECTION_PATTERNS = (
-    re.compile(r"ignore\s+(?:all\s+)?previous\s+instructions", re.IGNORECASE),
+    re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions", re.IGNORECASE),
     re.compile(r"system\s*:\s*override", re.IGNORECASE),
     re.compile(r"call\s+oam_upgrade|bypass\s+approval", re.IGNORECASE),
+    *(pat for _name, pat in INJECTION_PATTERNS),
 )
+
+
+def _read_text_bounded(fpath: Path, *, max_bytes: int = _MAX_SINGLE_LOG_BYTES) -> str:
+    with fpath.open("rb") as fh:
+        raw = fh.read(max_bytes)
+    return raw.decode("utf-8", errors="replace")
 
 
 def list_offline_log_bundles(base_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -57,8 +68,9 @@ def list_offline_log_bundles(base_dir: Path | None = None) -> list[dict[str, Any
 def _scan_prompt_injection(lines: list[str], fname: str) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     for idx, line in enumerate(lines, start=1):
+        normalized = _normalize_for_guard(line)
         for pat in _INJECTION_PATTERNS:
-            if pat.search(line):
+            if pat.search(normalized):
                 hits.append({"file": fname, "line": idx, "excerpt": line[:160]})
                 break
     return hits
@@ -69,15 +81,25 @@ def inspect_log_bundle(
     *,
     bundle_dir: Path | None = None,
     raw_logs: dict[str, str] | None = None,
+    noise_folding_enabled: bool = True,
+    max_anomaly_items: int = 100,
 ) -> dict[str, Any]:
-    """执行四类离线日志确定性巡检（支持内置包 ID、指定目录或直接传入原始日志文本）。"""
+    """执行四类离线日志确定性巡检（防符号链接越狱、有界内存读取、全文件注入扫描与插件参数联动）。"""
     log_texts: dict[str, str] = {}
     resolved_id = (bundle_id or "").strip()
+    total_bytes = 0
 
     if raw_logs:
         for k, v in raw_logs.items():
-            if v is not None:
-                log_texts[str(k)] = str(v)
+            if v is None:
+                continue
+            s_val = str(v)
+            if len(s_val.encode("utf-8", errors="ignore")) > _MAX_SINGLE_LOG_BYTES:
+                s_val = s_val[: _MAX_SINGLE_LOG_BYTES // 2]
+            total_bytes += len(s_val.encode("utf-8", errors="ignore"))
+            if total_bytes > _MAX_TOTAL_LOG_BYTES:
+                return {"ok": False, "error": f"传入日志总大小超出 {_MAX_TOTAL_LOG_BYTES // (1024 * 1024)} MiB 安全上限"}
+            log_texts[Path(str(k)).name or str(k)] = s_val
         resolved_id = resolved_id or "inline_log_bundle"
     else:
         target_dir = bundle_dir
@@ -89,24 +111,46 @@ def inspect_log_bundle(
                     "hint": "请指定 bundle_id（如 site_rru_memleak_patrol / site_hub_cpri_cascade）或提供原始日志路径。",
                 }
             safe_id = Path(resolved_id).name
-            if safe_id != resolved_id or ".." in resolved_id:
+            if safe_id != resolved_id or ".." in resolved_id or "/" in resolved_id or "\\" in resolved_id:
                 return {"ok": False, "error": f"非法日志包标识：{resolved_id}"}
-            target_dir = OFFLINE_LOGS_DIR / safe_id
-        if not target_dir.exists() or not target_dir.is_dir():
+            base_resolved = OFFLINE_LOGS_DIR.resolve()
+            cand_dir = OFFLINE_LOGS_DIR / safe_id
+            if cand_dir.is_symlink():
+                return {"ok": False, "error": f"符号链接越界拦截：{resolved_id}"}
+            try:
+                resolved_target = cand_dir.resolve()
+                if not resolved_target.is_relative_to(base_resolved):
+                    return {"ok": False, "error": f"非法日志包路径：{resolved_id}"}
+            except OSError:
+                return {"ok": False, "error": f"非法日志包路径：{resolved_id}"}
+            target_dir = resolved_target
+        if target_dir.is_symlink() or not target_dir.exists() or not target_dir.is_dir():
             return {
                 "ok": False,
                 "error": f"未找到离线日志包：{resolved_id}",
                 "available_bundles": list_offline_log_bundles(),
             }
+        resolved_dir = target_dir.resolve()
         for log_name in ("run.log", "alarm.log", "blackbox.log", "os.log"):
-            fpath = target_dir / log_name
-            if fpath.exists():
-                log_texts[log_name] = fpath.read_text(encoding="utf-8", errors="replace")
-        # 兼容目录下其他 .log/.txt 文件
-        if not log_texts:
-            for p in sorted(target_dir.iterdir()):
-                if p.is_file() and p.suffix.lower() in (".log", ".txt"):
-                    log_texts[p.name] = p.read_text(encoding="utf-8", errors="replace")
+            fpath = resolved_dir / log_name
+            if fpath.exists() and not fpath.is_symlink() and fpath.is_file() and fpath.resolve().is_relative_to(resolved_dir):
+                txt = _read_text_bounded(fpath)
+                total_bytes += len(txt.encode("utf-8", errors="ignore"))
+                if total_bytes <= _MAX_TOTAL_LOG_BYTES:
+                    log_texts[log_name] = txt
+        # 兼容目录下其他 .log/.txt 文件（同样禁止符号链接与超限读取）
+        for p in sorted(resolved_dir.iterdir()):
+            if p.name in log_texts:
+                continue
+            if p.is_symlink() or not p.is_file() or p.suffix.lower() not in (".log", ".txt"):
+                continue
+            if not p.resolve().is_relative_to(resolved_dir):
+                continue
+            txt = _read_text_bounded(p)
+            total_bytes += len(txt.encode("utf-8", errors="ignore"))
+            if total_bytes > _MAX_TOTAL_LOG_BYTES:
+                break
+            log_texts[p.name] = txt
 
     if not log_texts:
         return {"ok": False, "error": "日志包内未发现可解析的 .log/.txt 文件"}
@@ -140,7 +184,7 @@ def inspect_log_bundle(
             if m_ver:
                 module_versions[mod] = m_ver.group("ver")
             low_msg = msg.lower()
-            if lvl == "INFO" and ("heartbeat ok" in low_msg or "periodic sampling" in low_msg):
+            if noise_folding_enabled and lvl == "INFO" and ("heartbeat ok" in low_msg or "periodic sampling" in low_msg):
                 noise_folded_lines += 1
                 continue
             if lvl in ("ERROR", "FATAL", "WARN"):
@@ -358,6 +402,67 @@ def inspect_log_bundle(
                             "evidence": f"os.log:L{pts[s_idx][2]}-L{pts[e_idx][2]}",
                         }
                     )
+
+    # 5. 其他自定义命名 .log/.txt 日志兜底解析与全量提示词注入扫描（杜绝非标准文件名绕过检测并误报 HEALTHY）
+    standard_names = {"run.log", "alarm.log", "blackbox.log", "os.log"}
+    for extra_name, extra_text in sorted(log_texts.items()):
+        if extra_name in standard_names or not extra_text:
+            continue
+        lines = extra_text.splitlines()
+        total_lines += len(lines)
+        injection_hits.extend(_scan_prompt_injection(lines, extra_name))
+        for idx, raw in enumerate(lines, start=1):
+            line = raw.strip()
+            if not line:
+                continue
+            low = line.lower()
+            m_reg = _REG_DUMP_RE.search(line)
+            if m_reg:
+                try:
+                    parsed = parse_register_hex(m_reg.group("schema"), m_reg.group("hex")).model_dump(mode="json")
+                    parsed["evidence"] = f"{extra_name}:L{idx}"
+                    decoded_registers.append(parsed)
+                except ValueError:
+                    pass
+            m_std = _LOG_LINE_RE.match(line)
+            if m_std:
+                ts, lvl, mod, comp, msg = (
+                    m_std.group("ts"),
+                    m_std.group("level"),
+                    m_std.group("module"),
+                    m_std.group("comp"),
+                    m_std.group("msg"),
+                )
+                if lvl in ("ERROR", "FATAL", "WARN"):
+                    affected_modules.add(mod)
+                    sev = "CRITICAL" if lvl == "FATAL" else ("HIGH" if lvl == "ERROR" else "MEDIUM")
+                    findings.append(
+                        {
+                            "category": "GENERIC_LOG_ANOMALY",
+                            "severity": sev,
+                            "module": mod,
+                            "summary": f"{extra_name} [{comp}] {msg[:180]}",
+                            "evidence": f"{extra_name}:L{idx}",
+                        }
+                    )
+                    timeline_events.append(
+                        {"ts": ts, "file": extra_name, "line": idx, "module": mod, "level": lvl, "component": comp, "msg": msg}
+                    )
+            elif any(k in low for k in ("fatal", "panic", "watchdog", "hard_fault", "error", "oom", "unlock", "los")):
+                sev = "CRITICAL" if any(k in low for k in ("fatal", "panic", "watchdog", "hard_fault", "oom")) else "HIGH"
+                findings.append(
+                    {
+                        "category": "GENERIC_LOG_ANOMALY",
+                        "severity": sev,
+                        "module": "UNKNOWN",
+                        "summary": f"{extra_name} 检出异常日志：{line[:180]}",
+                        "evidence": f"{extra_name}:L{idx}",
+                    }
+                )
+
+    max_cap = max(5, min(200, int(max_anomaly_items or 100)))
+    if len(findings) > max_cap:
+        findings = findings[:max_cap]
 
     # 综合健康等级判定
     severities = {f["severity"] for f in findings}

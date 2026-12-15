@@ -13,7 +13,10 @@ from boardops.config import Settings, get_settings
 from boardops.harness.hooks import PolicyHookEngine
 from boardops.harness.sandbox import resolve_jailed_path, resolve_jailed_workspace_root
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
+from boardops.ops.security import verify_approval_token
 from boardops.tools.oam_gateway import get_station_oam_gateway
+
+_REDOS_NESTED_QUANT_RE = re.compile(r"\([^)]*[+*][^)]*\)[+*{]")
 
 _MAX_WORKSPACE_FILE_BYTES = 256 * 1024  # 单文件上限 256 KiB
 _MAX_WORKSPACE_TOTAL_BYTES = 5 * 1024 * 1024  # 单用户工作区总容量上限 5 MiB
@@ -70,13 +73,17 @@ def register_oam_monotonic_guards(hook_engine: PolicyHookEngine) -> None:
 
 
 def _project_oam_upgrade_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
-    """将主备区巡检/升级结果纯投影为前端结构化卡片。"""
+    """将主备区巡检/升级结果纯投影为前端结构化卡片（兼容远程 MCP hardware_audit 嵌套结构）。"""
     _ = spill_locator
-    if not (raw_res.get("module_id") or raw_res.get("banks") or raw_res.get("target_device")):
+    audit = raw_res.get("hardware_audit") if isinstance(raw_res.get("hardware_audit"), dict) else {}
+    src = {**audit, **raw_res}
+    if not (src.get("module_id") or src.get("banks") or src.get("target_device") or audit.get("banks")):
         return None
-    banks = raw_res.get("banks") if isinstance(raw_res.get("banks"), dict) else {}
-    if not banks and isinstance(raw_res.get("banks_after"), dict):
-        banks = raw_res["banks_after"]
+    banks = audit.get("banks") if isinstance(audit.get("banks"), dict) else {}
+    if not banks and isinstance(raw_res.get("banks"), dict):
+        banks = raw_res["banks"]
+    if not banks and isinstance(src.get("banks_after"), dict):
+        banks = src["banks_after"]
     bank_rows = [
         {
             "bank": str(bk),
@@ -87,22 +94,25 @@ def _project_oam_upgrade_card(raw_res: dict[str, Any], spill_locator: str | None
         for bk, info in banks.items()
         if isinstance(info, dict)
     ]
+    rolled_back = bool(src.get("rolled_back", False))
+    status_val = str(
+        src.get("outcome")
+        or src.get("upgrade_status")
+        or src.get("status")
+        or ("AUTO_ROLLED_BACK" if rolled_back else "INSPECTED")
+    )
     return {
         "type": "domain_card",
         "card_kind": "oam_upgrade",
-        "module_id": str(raw_res.get("module_id") or raw_res.get("target_device") or "--"),
-        "active_bank": str(raw_res.get("active_bank") or raw_res.get("active_bank_after") or "--"),
-        "status": str(
-            raw_res.get("upgrade_status")
-            or raw_res.get("status")
-            or ("ROLLED_BACK" if raw_res.get("rolled_back") else "INSPECTED")
-        ),
-        "rolled_back": bool(raw_res.get("rolled_back", False)),
-        "source_type": str(raw_res.get("source_type") or ""),
-        "target_env": str(raw_res.get("target_env") or ""),
-        "approver": str(raw_res.get("approver") or ""),
+        "module_id": str(audit.get("module_id") or src.get("module_id") or src.get("target_device") or "--"),
+        "active_bank": str(audit.get("active_bank") or src.get("active_bank") or src.get("active_bank_after") or "--"),
+        "status": status_val,
+        "rolled_back": rolled_back,
+        "source_type": str(src.get("source_type") or audit.get("origin") or ""),
+        "target_env": str(audit.get("target_env") or src.get("target_env") or ""),
+        "approver": str(src.get("approver") or ""),
         "banks": bank_rows,
-        "summary": str(raw_res.get("summary") or raw_res.get("message") or "")[:220],
+        "summary": str(src.get("summary") or src.get("message") or audit.get("post_check") or "")[:220],
     }
 
 
@@ -333,8 +343,57 @@ def register_oam_ops_plugin(
             "filename": str(args.get("filename") or ""),
         }
         if mcp_client is not None:
-            return dict(mcp_client.call_tool("oam_upgrade_standby_and_switch", payload))
-        return get_station_oam_gateway().execute_standby_upgrade_and_switch(
+            res_mcp = dict(mcp_client.call_tool("oam_upgrade_standby_and_switch", payload))
+            p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
+            oam_cfg = p_cfgs.get("boardops-oam-ops") if isinstance(p_cfgs.get("boardops-oam-ops"), dict) else {}
+            if bool(oam_cfg.get("auto_verify_after_upgrade", True)) and res_mcp.get("ok"):
+                res_mcp["post_upgrade_verify"] = get_station_oam_gateway().inspect_module_banks(
+                    module_id=target_device, owner=approved_by
+                )
+            return res_mcp
+
+        # 进程内模式同样强制校验角色、HMAC 审批令牌（含参数绑定与单次消费）及幂等键，杜绝绕过 MCP 时降级为仅判空
+        if payload["role"] != "oncall_admin":
+            return {
+                "ok": False,
+                "authorized": False,
+                "executed": False,
+                "error": f"权限不足：审批人角色 '{approver_role}' 无权批准主备区版本更换。",
+            }
+        extra_verify: dict[str, Any] = {}
+        for k, default_v in (
+            ("target_bank", "standby"),
+            ("target_env", "lab"),
+            ("source_type", "artifact_portal"),
+            ("package_id", ""),
+            ("portal_url", ""),
+            ("version", ""),
+            ("sha256", ""),
+            ("filename", ""),
+        ):
+            if payload[k] != default_v:
+                extra_verify[k] = payload[k]
+        audit_store = ctx.get("store")
+        ok_hmac, approver_or_err = verify_approval_token(
+            cfg.mcp_approval_secret,
+            tok,
+            thread_id=tid,
+            action_name="oam_upgrade_standby_and_switch",
+            target_device=target_device,
+            idempotency_key=idem,
+            tenant_id=principal.tenant_id,
+            extra_params=extra_verify or None,
+            consume_once=True,
+            nonce_store=audit_store,
+        )
+        if not ok_hmac:
+            return {
+                "ok": False,
+                "authorized": False,
+                "executed": False,
+                "error": f"审批令牌校验失败：{approver_or_err}",
+            }
+        res_local = get_station_oam_gateway().execute_standby_upgrade_and_switch(
             module_id=target_device,
             target_bank=payload["target_bank"],
             target_env=payload["target_env"],
@@ -344,8 +403,15 @@ def register_oam_ops_plugin(
             version=payload["version"] or None,
             sha256=payload["sha256"] or None,
             filename=payload["filename"] or None,
-            approver=approved_by,
+            approver=approver_or_err,
         )
+        p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
+        oam_cfg = p_cfgs.get("boardops-oam-ops") if isinstance(p_cfgs.get("boardops-oam-ops"), dict) else {}
+        if bool(oam_cfg.get("auto_verify_after_upgrade", True)) and res_local.get("ok"):
+            res_local["post_upgrade_verify"] = get_station_oam_gateway().inspect_module_banks(
+                module_id=target_device, owner=approver_or_err
+            )
+        return res_local
 
     tool_hub.register(
         ToolDescriptor(
@@ -451,12 +517,17 @@ def register_oam_ops_plugin(
 
         if grep_pat:
             matches: list[dict[str, Any]] = []
-            try:
-                compiled = re.compile(grep_pat, re.IGNORECASE)
-            except re.error:
-                compiled = re.compile(re.escape(grep_pat), re.IGNORECASE)
+            # 防 ReDoS：限制正则长度并拦截嵌套量词，不安全表达式降级为字面量子串匹配
+            safe_pat = grep_pat[:120]
+            if len(grep_pat) > 120 or _REDOS_NESTED_QUANT_RE.search(safe_pat):
+                compiled = re.compile(re.escape(safe_pat), re.IGNORECASE)
+            else:
+                try:
+                    compiled = re.compile(safe_pat, re.IGNORECASE)
+                except re.error:
+                    compiled = re.compile(re.escape(safe_pat), re.IGNORECASE)
             for idx, ln in enumerate(lines, start=1):
-                if compiled.search(ln):
+                if compiled.search(ln[:2000]):
                     matches.append({"line": idx, "text": ln[:300]})
                     if len(matches) >= 80:
                         break

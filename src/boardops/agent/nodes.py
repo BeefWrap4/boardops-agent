@@ -273,6 +273,7 @@ def build_agent_nodes(
                                 "section_title": h.section_title,
                                 "score": h.score,
                                 "excerpt": h.child_text[:900],
+                                "security_level": int(getattr(h, "security_level", 0) or 0),
                             }
                         )
 
@@ -329,6 +330,10 @@ def build_agent_nodes(
             )
 
         provider: ProviderName | None = state.get("provider")  # type: ignore[assignment]
+        max_hit_sec = max(
+            (int(h.get("security_level", 0) or 0) for h in state.get("datasheet_hits", []) if isinstance(h, dict)),
+            default=0,
+        )
         resp = llm.generate(
             prompt,
             system_instruction=DIAGNOSIS_SYSTEM_PROMPT,
@@ -338,6 +343,7 @@ def build_agent_nodes(
             max_tokens=2048,
             json_mode=True,
             disable_thinking=True,
+            security_level=max_hit_sec,
         )
 
         parsed_dict: dict[str, Any] | None = None

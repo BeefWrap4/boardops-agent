@@ -988,7 +988,12 @@ def _resolve_effective_provider_model(
     model: str | None,
 ) -> tuple[ProviderName, str]:
     settings = get_settings()
-    eff_provider: ProviderName = provider or settings.default_llm_provider
+    if provider is not None:
+        eff_provider: ProviderName = provider
+    elif settings.demo_mode and settings.default_llm_provider == "local" and settings.gemini_api_key.strip():
+        eff_provider = "gemini"
+    else:
+        eff_provider = settings.default_llm_provider
     eff_model = (model or "").strip() or settings.resolve_default_model(eff_provider)
     return eff_provider, eff_model
 

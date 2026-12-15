@@ -124,6 +124,7 @@ class LocalHFEmbedder:
         self.device_pref = device
         self._is_qwen3 = "qwen3" in self.model_name_or_path.lower()
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._tokenizer: Any | None = None
         self._model: Any | None = None
         self._device: str = "cpu"
@@ -181,7 +182,7 @@ class LocalHFEmbedder:
         order = sorted(range(len(prepared)), key=lambda idx: len(prepared[idx]))
         out: list[list[float]] = [[] for _ in range(len(prepared))]
         step = max(1, int(batch_size))
-        with torch.inference_mode():
+        with self._infer_lock, torch.inference_mode():
             for i in range(0, len(order), step):
                 idx_slice = order[i : i + step]
                 batch = [prepared[j] for j in idx_slice]

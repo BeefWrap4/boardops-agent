@@ -62,7 +62,7 @@ REDACTION_RULES: list[tuple[str, re.Pattern[str], str]] = [
         ),
         "<REDACTED_IP>",
     ),
-    # PEM 私钥块（必须位于通用键值规则前优先完整抹除）
+    # PEM 私钥块（完整块 + 被截断缺失 END 尾部的残留私钥均彻底抹除）
     (
         "PRIVATE_KEY",
         re.compile(
@@ -71,11 +71,28 @@ REDACTION_RULES: list[tuple[str, re.Pattern[str], str]] = [
         ),
         "<REDACTED_PRIVATE_KEY>",
     ),
-    # 常见 API Key（含连字符 sk-proj-/sk-ant-）/ BoardOps Scoped Key / GitHub PAT / JWT / Bearer & Basic Auth / 键值与 JSON 引号密码
+    (
+        "PRIVATE_KEY_TRUNCATED",
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*",
+            re.IGNORECASE,
+        ),
+        "<REDACTED_PRIVATE_KEY>",
+    ),
+    # 数据库/中间件/HTTP 连接串内嵌凭据（postgres://user:pass@、redis://:pass@ 等）
+    (
+        "URI_CREDENTIAL",
+        re.compile(
+            r"\b(postgres(?:ql)?|rediss?|mongodb(?:\+srv)?|mysql|amqp|https?)://[^:\s/@]{0,64}:[^@\s/]{4,128}@",
+            re.IGNORECASE,
+        ),
+        r"\1://<REDACTED_CRED>@",
+    ),
+    # 常见 API Key（含连字符 sk-proj-/sk-ant-、AWS AKIA/ASIA、HF、GitLab、Slack）/ BoardOps Scoped Key / GitHub PAT / JWT / Bearer & Basic Auth / 键值与 JSON 引号密码
     (
         "API_SECRET",
         re.compile(
-            r"(?:\bbops_live_[A-Za-z0-9_\-]{10,}\b|\bsk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_\-]{16,}\b|\bAIza[0-9A-Za-z\-_]{20,}\b|\bgh[pousr]_[0-9A-Za-z_]{20,}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b|\b(?:Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*|[\"']?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*[:=]\s*[\"'][^\s\"'\}\]]{4,}[\"']|\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*[^\s,;\"'\}\]]{4,})",
+            r"(?:\bbops_live_[A-Za-z0-9_\-]{10,}\b|\bsk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_\-]{16,}\b|\bAIza[0-9A-Za-z\-_]{20,}\b|\bgh[pousr]_[0-9A-Za-z_]{20,}\b|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bhf_[A-Za-z0-9]{20,}\b|\bglpat-[A-Za-z0-9_\-]{20,}\b|\bxox[baprs]-[A-Za-z0-9\-]{10,}\b|\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b|\b(?:Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*|[\"']?(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*[:=]\s*[\"'][^\s\"'\}\]]{4,}[\"']|\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*[^\s,;\"'\}\]]{4,})",
             re.IGNORECASE,
         ),
         "<REDACTED_SECRET>",

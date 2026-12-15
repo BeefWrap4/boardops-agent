@@ -3,6 +3,7 @@ module.exports = {
   content: [
     './ui/*.html',
     './ui/static/*.js',
+    './ui/static/app/*.js',
   ],
   theme: {
     extend: {

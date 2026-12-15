@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from boardops.api import main as _api
 from boardops.api.schemas import GuardrailTestRequest, MultimodalPresetRequest
 from boardops.auth import can_manage_iam, is_system_operator
-from boardops.llm.client import ProviderName
+from boardops.llm.client import ProviderName, is_cloud_provider
 from boardops.ops.audit_sink import get_audit_sink
 from boardops.ops.guardrails import GuardrailCheckResult, run_input_guardrail
 from boardops.ops.trace_store import TraceRecord
@@ -227,14 +227,18 @@ def get_dpo_training_curve(request: Request) -> FileResponse:
 
 
 @router.get("/multimodal/presets")
-def get_multimodal_presets() -> list[dict[str, Any]]:
-    """列出内置的 4 张公开芯片手册经典图表页（时序图、PLL 框图、DLD 状态流程图）。"""
+def get_multimodal_presets(request: Request) -> list[dict[str, Any]]:
+    """列出内置的 4 张公开芯片手册经典图表页（需认证与限流保护）。"""
+    _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
     return [p.model_dump() for p in DATASHEET_DIAGRAM_PRESETS]
 
 
 @router.get("/multimodal/presets/{preset_id}/image")
-def get_multimodal_preset_image(preset_id: str) -> Response:
-    """返回预渲染或实时渲染的公开芯片手册图表 PNG 图片，供前端直观预览。"""
+def get_multimodal_preset_image(preset_id: str, request: Request) -> Response:
+    """返回预渲染或实时渲染的公开芯片手册图表 PNG 图片（需认证与限流防未授权 PDF 渲染 DoS）。"""
+    _api._resolve_principal(request)
+    _api._enforce_demo_rate_limit(request)
     preset = next((p for p in DATASHEET_DIAGRAM_PRESETS if p.preset_id == preset_id), None)
     if preset is None:
         raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found.")
@@ -254,18 +258,19 @@ def analyze_multimodal_preset(req: MultimodalPresetRequest, request: Request) ->
     eff_provider, eff_model = _api._enforce_llm_budget(principal, req.model, provider=req.provider)
     safe_q = req.question
     if safe_q:
-        guard = run_input_guardrail(safe_q, redact_for_cloud=(eff_provider == "gemini"))
+        guard = run_input_guardrail(safe_q, redact_for_cloud=is_cloud_provider(eff_provider))
         if guard.blocked:
             raise HTTPException(status_code=400, detail=guard.reason)
         safe_q = guard.redacted_text
     analyzer = MultimodalHardwareAnalyzer()
+    vision_model = req.model if (eff_provider == "local" and not req.model) else eff_model
     with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, 512):
         try:
             res, _ = analyzer.analyze_datasheet_preset(
                 req.preset_id,
                 question=safe_q,
                 provider=eff_provider,
-                model=eff_model,
+                model=vision_model,
             )
             _api.get_quota_manager().record_usage(
                 principal,
@@ -296,7 +301,7 @@ async def analyze_multimodal_upload(
     eff_provider, eff_model = await anyio.to_thread.run_sync(
         lambda: _api._enforce_llm_budget(principal, model, provider=provider)
     )
-    guard = run_input_guardrail(question[:4000], redact_for_cloud=(eff_provider == "gemini"))
+    guard = run_input_guardrail(question[:4000], redact_for_cloud=is_cloud_provider(eff_provider))
     if guard.blocked:
         raise HTTPException(status_code=400, detail=guard.reason)
     safe_q = guard.redacted_text
@@ -308,6 +313,7 @@ async def analyze_multimodal_upload(
         raise HTTPException(status_code=400, detail="仅支持上传 PNG/JPEG/GIF/WEBP 位图格式（拒绝 SVG 等可执行格式）。")
     if not _api._validate_image_magic_bytes(raw_bytes, mime):
         raise HTTPException(status_code=400, detail="上传文件头魔数与声明图片格式不匹配，已拒绝解析。")
+    vision_model = model if (eff_provider == "local" and not model) else eff_model
 
     def _run_analysis() -> MultimodalAnalysisResult:
         with _api._acquire_llm_slot(), _api._reserve_llm_inflight(principal, 512):
@@ -316,7 +322,7 @@ async def analyze_multimodal_upload(
                 mime_type=mime,
                 question=safe_q,
                 provider=eff_provider,
-                model=eff_model,
+                model=vision_model,
                 source_label=Path(file.filename or "uploaded_image").name,
             )
             _api.get_quota_manager().record_usage(

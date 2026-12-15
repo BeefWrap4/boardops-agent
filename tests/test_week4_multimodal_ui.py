@@ -39,15 +39,28 @@ def test_stitch_console_ui_and_eval_reports_served() -> None:
 
 
 def test_multimodal_presets_and_real_pdf_diagram_rendering() -> None:
+    import boardops.api.main as api_main
+    from boardops.auth import AuthService
+    from boardops.config import Settings, get_settings
+
     client = TestClient(app)
 
-    presets = client.get("/multimodal/presets")
+    # AUTH_MODE=required 下 /multimodal/presets* 均要求认证防未授权 PDF 渲染 DoS
+    assert client.get("/multimodal/presets").status_code == 401
+    assert client.get("/multimodal/presets/lmk_spi_timing/image").status_code == 401
+
+    seeded = AuthService(api_main.get_trace_store(), Settings(seed_default_users=True, jwt_secret=get_settings().jwt_secret))
+    login = seeded.login("oncall_lead", "BoardOps#Oncall2026")
+    assert login is not None
+    hdr = {"Authorization": f"Bearer {login[1]}"}
+
+    presets = client.get("/multimodal/presets", headers=hdr)
     assert presets.status_code == 200
     items = presets.json()
     assert len(items) == len(DATASHEET_DIAGRAM_PRESETS) == 4
 
     # 校验公开 TI 手册 P.25 SPI 时序图可实时渲染为合法 PNG（魔数 \x89PNG）
-    img_resp = client.get("/multimodal/presets/lmk_spi_timing/image")
+    img_resp = client.get("/multimodal/presets/lmk_spi_timing/image", headers=hdr)
     assert img_resp.status_code == 200
     assert img_resp.headers["content-type"] == "image/png"
     assert img_resp.content.startswith(b"\x89PNG")

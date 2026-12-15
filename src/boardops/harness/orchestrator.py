@@ -25,7 +25,7 @@ from boardops.harness.cancellation import CancellationRegistry
 from boardops.harness.context import build_context_telemetry, is_context_dependent_query
 from boardops.harness.hooks import HarnessHookRunner
 from boardops.harness.registry import PluginRegistry
-from boardops.llm.client import LLMGateway, ProviderName
+from boardops.llm.client import LLMGateway, ProviderName, is_cloud_provider
 from boardops.ops.redis_layer import RedisDistributedLayer
 from boardops.ops.security import ACLContext, get_remediation_plan
 from boardops.ops.telemetry import (
@@ -352,7 +352,7 @@ class UnifiedChatOrchestrator:
         blocked, safe_message, pre_hooks = self.hooks.run_pre_input(
             message,
             active_plugins,
-            redact_for_cloud=(active_provider == "gemini"),
+            redact_for_cloud=is_cloud_provider(active_provider),
         )
         for hk in pre_hooks:
             yield {"event": "hook", **hk.model_dump()}
@@ -1209,15 +1209,18 @@ class UnifiedChatOrchestrator:
         # 8B. 多轮上下文追问 / 插件关闭时的纯对话（严格三层 KV Cache 稳定前缀消息结构）
         extra_cites: list[dict[str, Any]] = []
         steps_multi: list[dict[str, Any]] = []
+        max_hit_sec = 0
         if rag_on:
             t_r = time.perf_counter()
             try:
                 hits = self.rag.retrieve(cleaned_q, top_k=3, use_reranker=False, acl_context=acl)
+                max_hit_sec = max((int(getattr(h, "security_level", 0) or 0) for h in hits), default=0)
                 extra_cites = [
                     {
                         "source_file": h.source_file,
                         "page": h.page,
                         "score": h.score,
+                        "security_level": int(getattr(h, "security_level", 0) or 0),
                         "text": h.child_text[:500],
                     }
                     for h in hits
@@ -1295,6 +1298,9 @@ class UnifiedChatOrchestrator:
         layer2_prompt = "\n\n".join(dynamic_sections)
         messages.append({"role": "user", "content": layer2_prompt})
 
+        active_provider, active_model, _ = self.llm.route_for_security_level(
+            active_provider, active_model, security_level=max_hit_sec
+        )
         parts = []
         in_toks = 0
         cached_toks = 0
@@ -1306,6 +1312,7 @@ class UnifiedChatOrchestrator:
             temperature=0.1,
             max_tokens=1536,
             disable_thinking=True,
+            security_level=max_hit_sec,
         ):
             if cancel_token is not None and cancel_token.is_cancelled():
                 parts.append("\n\n*[已由用户中止生成]*")

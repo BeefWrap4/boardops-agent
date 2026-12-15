@@ -737,12 +737,26 @@ export async function submitInChatApproval(sessionId, targetId, approved) {
       showToast(`审批提交失败：${formatApiError(data, resp.status)}`, 'error');
       return;
     }
+    const pendingTurnRoot = STATE.activeApprovalTakeover?.turn?.root || box?.closest('.chat-turn-item') || document;
     clearApprovalTakeover();
     const execFailed = approved && (
       data.status === 'failed'
       || data.executed === false
       || data.remediation_result?.executed === false
     );
+    pendingTurnRoot.querySelectorAll('[data-pending-approval-badge="true"]').forEach(el => {
+      el.removeAttribute('data-pending-approval-badge');
+      if (execFailed) {
+        el.className = 'px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold';
+        el.textContent = '⚠️ 审批已通过 · 执行异常';
+      } else if (approved) {
+        el.className = 'px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold';
+        el.textContent = '✅ 审批已通过';
+      } else {
+        el.className = 'px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 font-semibold';
+        el.textContent = '✕ 审批已拒绝';
+      }
+    });
     if (box) {
       if (execFailed) {
         box.innerHTML = '<span class="text-xs font-semibold text-amber-700">⚠️ 审批已通过，但受控执行未完成（请查看下方执行回执与轨迹日志）</span>';

@@ -46,6 +46,7 @@ class Qwen3Reranker:
         self.model_ref = str(model_path)
         self.max_length = max_length
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._tokenizer: Any | None = None
         self._model: Any | None = None
         self._device = "cpu"
@@ -73,11 +74,18 @@ class Qwen3Reranker:
                 self._device = "cuda" if torch.cuda.is_available() else "cpu"
                 dtype = torch.bfloat16 if self._device == "cuda" else torch.float32
                 self._tokenizer = AutoTokenizer.from_pretrained(self.model_ref, padding_side="left")
-                self._model = AutoModelForCausalLM.from_pretrained(self.model_ref, torch_dtype=dtype)
+                try:
+                    self._model = AutoModelForCausalLM.from_pretrained(self.model_ref, dtype=dtype)
+                except TypeError:
+                    self._model = AutoModelForCausalLM.from_pretrained(self.model_ref, torch_dtype=dtype)
                 self._model.to(self._device)
                 self._model.eval()
-                self._yes_id = self._tokenizer.convert_tokens_to_ids("yes")
-                self._no_id = self._tokenizer.convert_tokens_to_ids("no")
+                yes_id = self._tokenizer.convert_tokens_to_ids("yes")
+                no_id = self._tokenizer.convert_tokens_to_ids("no")
+                if not isinstance(yes_id, int) or yes_id < 0 or not isinstance(no_id, int) or no_id < 0:
+                    raise ValueError(f"Tokenizer missing valid yes/no token ids: yes={yes_id!r}, no={no_id!r}")
+                self._yes_id = yes_id
+                self._no_id = no_id
                 logger.info("Loaded Qwen3Reranker '%s' on %s", self.model_ref, self._device)
                 return True
             except Exception as exc:  # noqa: BLE001
@@ -106,7 +114,7 @@ class Qwen3Reranker:
             for c in candidates
         ]
         scores: list[float] = []
-        with torch.inference_mode():
+        with self._infer_lock, torch.inference_mode():
             for i in range(0, len(prompts), 8):
                 batch = prompts[i : i + 8]
                 inputs = self._tokenizer(

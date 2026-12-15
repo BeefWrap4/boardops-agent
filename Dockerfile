@@ -11,19 +11,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 安装固定版本 uv 包管理器（默认官方 PyPI，可按需通过 --build-arg PIP_INDEX_URL / UV_DEFAULT_INDEX 覆盖镜像源）
-RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
+# 安装 git（供 boardops-rd-assist 回归追溯）与固定版本 uv 包管理器
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git && \
+    rm -rf /var/lib/apt/lists/* && \
+    pip install --no-cache-dir -i ${PIP_INDEX_URL} "uv==0.11.20"
 
 # 先拷贝依赖声明文件以充分利用 Docker 层缓存
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --extra agent --no-install-project
 
-# 再拷贝源码、标准插件目录、Stitch 前端与评测报告
+# 再拷贝源码、标准插件目录、Stitch 前端、内置示例源码仓库与评测报告
 COPY src ./src
 COPY plugins ./plugins
 COPY ui ./ui
 COPY eval ./eval
 COPY data ./data
+COPY examples ./examples
 
 RUN uv sync --frozen --no-dev --extra agent && \
     groupadd --system boardops && \

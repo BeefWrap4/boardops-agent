@@ -6,6 +6,7 @@ import base64
 import binascii
 from typing import Any
 
+from boardops.auth.rbac import can_use_plugin
 from boardops.harness.tool_hub import ToolDescriptor, ToolHub
 from boardops.rag.multimodal import (
     DATASHEET_DIAGRAM_PRESETS,
@@ -21,7 +22,7 @@ from boardops.tools.register_tools import parse_register_hex
 
 def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
     """将四类现网离线日志巡检结果纯投影为前端结构化卡片。"""
-    if not (raw_res.get("bundle_id") or raw_res.get("log_files_parsed")):
+    if not (raw_res.get("bundle_id") or raw_res.get("files_inspected") or raw_res.get("log_files_parsed")):
         return None
     findings = raw_res.get("findings") if isinstance(raw_res.get("findings"), list) else []
     compact_findings = [
@@ -30,26 +31,28 @@ def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | N
             "category": str(f.get("category") or ""),
             "module": str(f.get("module") or ""),
             "summary": str(f.get("summary") or f.get("detail") or "")[:220],
-            "source": str(f.get("source") or f.get("file") or ""),
+            "source": str(f.get("evidence") or f.get("source") or f.get("file") or ""),
         }
         for f in findings[:8]
         if isinstance(f, dict)
     ]
-    parsed_files = raw_res.get("log_files_parsed")
+    parsed_files = raw_res.get("files_inspected") or raw_res.get("log_files_parsed")
     file_list = (
         list(parsed_files.keys())
         if isinstance(parsed_files, dict)
         else (list(parsed_files) if isinstance(parsed_files, list) else [])
     )
+    risk_raw = raw_res.get("health_status") or raw_res.get("overall_risk") or raw_res.get("risk_level") or "HEALTHY"
+    inj_list = raw_res.get("injection_warnings") if raw_res.get("injection_warnings") is not None else raw_res.get("injection_alerts")
     return {
         "type": "domain_card",
         "card_kind": "log_inspection",
         "bundle_id": str(raw_res.get("bundle_id") or "inline_log_bundle"),
-        "risk_level": str(raw_res.get("overall_risk") or raw_res.get("risk_level") or "MEDIUM").upper(),
+        "risk_level": str(risk_raw).upper(),
         "files": [str(x) for x in file_list[:8]],
         "total_findings": len(findings),
         "findings": compact_findings,
-        "injection_alerts": len(raw_res.get("injection_alerts") or []),
+        "injection_alerts": len(inj_list or []),
         "decoded_registers_count": len(raw_res.get("decoded_registers") or []),
         "spill_locator": spill_locator or "",
     }
@@ -57,16 +60,20 @@ def _project_log_inspection_card(raw_res: dict[str, Any], spill_locator: str | N
 
 def _project_issue_triage_card(raw_res: dict[str, Any], spill_locator: str | None = None) -> dict[str, Any] | None:
     """将问题单多源取证结果纯投影为前端结构化卡片。"""
-    if not (raw_res.get("ticket_id") or raw_res.get("target_module")):
-        return None
     tkt = raw_res.get("ticket") if isinstance(raw_res.get("ticket"), dict) else {}
+    if not (raw_res.get("ticket_id") or raw_res.get("target_module") or tkt.get("ticket_id") or tkt.get("target_module")):
+        return None
     hints = raw_res.get("fault_tree_hints") if isinstance(raw_res.get("fault_tree_hints"), list) else []
-    log_rep = raw_res.get("log_report") if isinstance(raw_res.get("log_report"), dict) else {}
+    log_rep = (
+        raw_res.get("offline_log_inspection")
+        if isinstance(raw_res.get("offline_log_inspection"), dict)
+        else (raw_res.get("log_report") if isinstance(raw_res.get("log_report"), dict) else {})
+    )
     return {
         "type": "domain_card",
         "card_kind": "issue_triage",
         "ticket_id": str(raw_res.get("ticket_id") or tkt.get("ticket_id") or "CUSTOM"),
-        "title": str(tkt.get("title") or raw_res.get("symptom") or "问题单多源取证")[:180],
+        "title": str(tkt.get("title") or raw_res.get("symptom") or tkt.get("symptom") or "问题单多源取证")[:180],
         "target_module": str(raw_res.get("target_module") or tkt.get("target_module") or "--"),
         "upstream_module": str(raw_res.get("upstream_module") or tkt.get("upstream_module") or ""),
         "reported_version": str(tkt.get("reported_version") or "--"),
@@ -98,20 +105,30 @@ def register_boardops_domain_plugins(
 
         def _search_datasheet(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
             q = str(args.get("query") or "").strip()
-            top_k = max(1, min(int(args.get("top_k") or 4), 8))
+            p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
+            rag_cfg = p_cfgs.get("boardops-rag") if isinstance(p_cfgs.get("boardops-rag"), dict) else {}
+            cfg_top_k = int(rag_cfg.get("top_k", 5) or 5)
+            req_top_k = args.get("top_k")
+            top_k = max(1, min(int(req_top_k if req_top_k is not None else cfg_top_k), 15))
+            want_rerank = bool(rag_cfg.get("rerank_enabled", False))
             acl = ctx.get("acl")
-            hits = rag_engine.retrieve(q, top_k=top_k, use_reranker=False, acl_context=acl)
+            try:
+                hits = rag_engine.retrieve(q, top_k=top_k, use_reranker=want_rerank, acl_context=acl)
+            except FileNotFoundError:
+                hits = rag_engine.retrieve(q, top_k=top_k, use_reranker=False, acl_context=acl)
             cites = [
                 {
                     "source_file": h.source_file,
                     "page": h.page,
                     "score": round(float(h.score), 4),
                     "section_title": getattr(h, "section_title", ""),
+                    "security_level": int(getattr(h, "security_level", 0) or 0),
                     "text": h.child_text[:420],
                 }
                 for h in hits
             ]
-            return {"ok": True, "hit_count": len(cites), "citations": cites}
+            max_sec = max((c["security_level"] for c in cites), default=0)
+            return {"ok": True, "hit_count": len(cites), "max_security_level": max_sec, "citations": cites}
 
         tool_hub.register(
             ToolDescriptor(
@@ -208,14 +225,26 @@ def register_boardops_domain_plugins(
     # ==================== 2. boardops-diagnostics（严格只读 · 日志巡检 + 问题单定位 + 芯片位域解码） ====================
 
     def _inspect_logs(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-        _ = ctx
+        p_cfgs = ctx.get("plugin_configs") if isinstance(ctx.get("plugin_configs"), dict) else {}
+        diag_cfg = p_cfgs.get("boardops-diagnostics") if isinstance(p_cfgs.get("boardops-diagnostics"), dict) else {}
+        max_items = int(diag_cfg.get("max_anomaly_items", 30) or 30)
+        noise_fold = bool(diag_cfg.get("noise_folding_enabled", True))
         bid = str(args.get("bundle_id") or "").strip()
         raw_logs = args.get("raw_logs")
         if isinstance(raw_logs, dict) and raw_logs:
-            return inspect_log_bundle(bundle_id=bid or "inline_bundle", raw_logs={str(k): str(v) for k, v in raw_logs.items()})
+            return inspect_log_bundle(
+                bundle_id=bid or "inline_bundle",
+                raw_logs={str(k): str(v) for k, v in raw_logs.items()},
+                noise_folding_enabled=noise_fold,
+                max_anomaly_items=max_items,
+            )
         if mcp_client is not None and getattr(mcp_client, "is_remote", False):
             return dict(mcp_client.call_tool("inspect_device_logs", {"bundle_id": bid}))
-        return inspect_log_bundle(bundle_id=bid or None)
+        return inspect_log_bundle(
+            bundle_id=bid or None,
+            noise_folding_enabled=noise_fold,
+            max_anomaly_items=max_items,
+        )
 
     tool_hub.register(
         ToolDescriptor(
@@ -250,23 +279,32 @@ def register_boardops_domain_plugins(
     )
 
     def _triage_ticket(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-        _ = ctx
+        principal = ctx.get("principal")
+        allow_code = (
+            can_use_plugin(principal, "boardops-rd-assist", "read-write-guarded")
+            if principal is not None
+            else False
+        )
         tid = str(args.get("ticket_id") or "").strip()
         symptom = str(args.get("symptom") or "").strip()
         mod_id = str(args.get("target_module") or "").strip()
         bid = str(args.get("log_bundle_id") or "").strip()
         if mcp_client is not None and getattr(mcp_client, "is_remote", False):
-            return dict(
+            res = dict(
                 mcp_client.call_tool(
                     "triage_issue_ticket",
                     {"ticket_id": tid, "symptom": symptom, "target_module": mod_id, "log_bundle_id": bid},
                 )
             )
+            if not allow_code:
+                res["code_regression_hints"] = []
+            return res
         return collect_issue_triage_evidence(
             ticket_id=tid or None,
             symptom=symptom or None,
             target_module=mod_id or None,
             log_bundle_id=bid or None,
+            include_code_forensics=allow_code,
         )
 
     tool_hub.register(
@@ -288,6 +326,7 @@ def register_boardops_domain_plugins(
                 },
             },
             risk_level="read",
+            trust_boundary="external",
             ui_renderer="issue_triage_card",
             source_kind="local_adapter",
             is_concurrency_safe=False,
