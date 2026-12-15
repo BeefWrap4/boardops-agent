@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import time
 from pathlib import Path
 
@@ -250,10 +251,10 @@ class MultimodalHardwareAnalyzer:
             cand_local_m == self.settings.local_llm_model
             and not any(
                 tag in cand_local_m.lower()
-                for tag in ("llava", "vl", "vision", "minicpm-v", "gemma3")
+                for tag in ("llava", "vl", "vision", "minicpm-v", "gemma3", "qwen3.5", "qwen3.6")
             )
         ):
-            active_model = (self.settings.local_vision_model or "").strip() or "qwen2.5vl:7b"
+            active_model = (self.settings.local_vision_model or "").strip() or "qwen3.5:9b"
         else:
             active_model = cand_local_m
         client = OpenAI(
@@ -261,38 +262,46 @@ class MultimodalHardwareAnalyzer:
             api_key=self.settings.local_llm_api_key,
             timeout=self.settings.llm_timeout_sec,
         )
+        req_kwargs: dict[str, object] = {
+            "model": active_model,
+            "messages": [
+                {"role": "system", "content": MULTIMODAL_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                        },
+                    ],
+                },
+            ],
+            "temperature": 0.1,
+            "max_tokens": 1536,
+            "timeout": self.settings.llm_timeout_sec,
+        }
+        base_low = (self.settings.local_llm_base_url or "").lower()
+        if "11434" in base_low or "ollama" in base_low:
+            req_kwargs["extra_body"] = {"think": False}
         try:
-            resp = client.chat.completions.create(
-                model=active_model,
-                messages=[
-                    {"role": "system", "content": MULTIMODAL_SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": question},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
-                            },
-                        ],
-                    },
-                ],
-                temperature=0.1,
-                max_tokens=1024,
-                timeout=self.settings.llm_timeout_sec,
-            )
+            resp = client.chat.completions.create(**req_kwargs)  # type: ignore[arg-type]
         finally:
             if hasattr(client, "close"):
                 client.close()
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         usage = resp.usage
+        raw_md = (resp.choices[0].message.content or "").strip()
+        clean_md = re.sub(
+            r"<think>.*?</think>", "", raw_md, flags=re.DOTALL | re.IGNORECASE
+        ).strip()
         return MultimodalAnalysisResult(
             provider="local",
             model=active_model,
             question=question,
             latency_ms=elapsed_ms,
             total_tokens=getattr(usage, "total_tokens", 0) or 0,
-            analysis_markdown=(resp.choices[0].message.content or "").strip(),
+            analysis_markdown=clean_md,
             source_label=source_label,
             warnings=[
                 "当前使用本地轻量视觉模型进行离线隐私演示；若需高精度小字时序图解读，填入 GEMINI_API_KEY 后可一键切换 Gemini 4 多模态。"

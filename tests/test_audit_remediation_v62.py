@@ -774,7 +774,7 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(
             default_llm_provider="minimax",
             minimax_model="MiniMax-M2.5",
             local_llm_model="boardops-qwen3-8b:v2-dpo",
-            local_vision_model="qwen2.5vl:7b",
+            local_vision_model="qwen3.5:9b",
             gemini_api_key="",
         )
     )
@@ -785,7 +785,7 @@ def test_p2_frontend_cards_code_patch_redos_multimodal_and_auth_gates(
             question="check",
             provider="minimax",
         )
-    assert mm.settings.local_vision_model == "qwen2.5vl:7b"
+    assert mm.settings.local_vision_model == "qwen3.5:9b"
 
     # 6) 6 previously public endpoints require auth under AUTH_MODE=required
     import boardops.api.main as api_main
@@ -883,3 +883,58 @@ def test_v62_es_exact_register_keyword_terms_and_datasheet_boost() -> None:
     ds_boost = _compute_multisource_boost("LMK04828 0x182 位域定义", datasheet_table_doc)
     sop_boost = _compute_multisource_boost("LMK04828 0x182 位域定义", sop_doc)
     assert ds_boost > sop_boost * 1.8
+
+
+def test_v62_exact_register_prompt_focusing_prevents_distractor_refusal() -> None:
+    """精确寄存器规格查询应聚焦原厂位域表父页，保留 SOP 意图与负样本拒答路径。"""
+    from boardops.rag.hybrid_v2 import HybridRetrievedChunk, _select_prompt_hits
+
+    p99 = HybridRetrievedChunk(
+        source_file="datasheets/ti_lmk04828_datasheet.pdf",
+        page=99,
+        score=0.9372,
+        doc_type="datasheet_pdf",
+        security_level=0,
+        child_text="Table 81. Register 0x182 BIT NAME DESCRIPTION 2 RB_PLL1_LD_LOST",
+        parent_text=(
+            "Table 81. Register 0x182\nBIT\nNAME\nDESCRIPTION\n"
+            "7:3\nN/A\nReserved\n2\nRB_PLL1_LD_LOST\n1\nRB_PLL1_LD\n0\nCLR_PLL1_LD_LOST"
+        ),
+    )
+    p98 = HybridRetrievedChunk(
+        source_file="datasheets/ti_lmk04828_datasheet.pdf",
+        page=98,
+        score=0.8349,
+        doc_type="datasheet_pdf",
+        security_level=0,
+        child_text="Table 77. Register 0x173 BIT NAME DESCRIPTION",
+        parent_text="Table 77. Register 0x173\nBIT\nNAME\nDESCRIPTION\n7\nN/A\nReserved",
+    )
+    sop_l2 = HybridRetrievedChunk(
+        source_file="telecom_sops/SOP_RD_clock_pll_LMK04828.md",
+        page=2,
+        score=0.8459,
+        doc_type="markdown",
+        security_level=2,
+        child_text="通过只读工具核验 LMK04828 的 0x182 / 0x184 位域定义，禁止人工心算十六进制掩码。",
+        parent_text="通过只读工具核验 LMK04828 的 0x182 / 0x184 位域定义，禁止人工心算十六进制掩码。",
+    )
+    all_hits = [p99, sop_l2, p98]
+
+    # 1) 单寄存器位域查询：聚焦至 P.99 原厂位域表，排除无关页与无表格 SOP 干扰
+    focused = _select_prompt_hits("LMK04828 0x182 位域定义", all_hits)
+    assert [(h.source_file, h.page) for h in focused] == [
+        ("datasheets/ti_lmk04828_datasheet.pdf", 99)
+    ]
+
+    # 2) 双寄存器跨页查询：覆盖两页
+    focused_two = _select_prompt_hits("LMK04828 0x182 和 0x173 位域定义", all_hits)
+    assert [h.page for h in focused_two] == [99, 98]
+
+    # 3) 显式 SOP/排障意图：不裁剪，保留 L2 SOP 上下文与本地主权边界
+    kept_sop = _select_prompt_hits("LMK04828 0x182 排障 SOP 步骤", all_hits)
+    assert len(kept_sop) == 3 and any(h.security_level == 2 for h in kept_sop)
+
+    # 4) 不存在的寄存器负样本：不匹配任何手册表，回退全量上下文由严格拒答护栏处理
+    neg = _select_prompt_hits("LMK04828 0x9999 位域定义", all_hits)
+    assert len(neg) == 3

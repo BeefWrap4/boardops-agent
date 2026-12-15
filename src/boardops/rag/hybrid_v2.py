@@ -194,6 +194,79 @@ def _compute_multisource_boost(question: str, doc: dict[str, Any]) -> float:
     return mult
 
 
+_REGISTER_SPEC_PROMPT_KEYWORDS = (
+    "位域",
+    "寄存器",
+    "定义",
+    "含义",
+    "默认值",
+    "复位值",
+    "掩码",
+    "bit",
+    "field",
+    "register",
+    "default",
+    "reset",
+    "mask",
+    "table",
+)
+
+
+def _extract_normalized_hex_addrs(text: str) -> set[int]:
+    """提取文本中的十六进制寄存器地址（忽略大小写与前导零差异，如 0x0182 == 0x182）。"""
+    return {int(h, 16) for h in re.findall(r"\b0x([0-9a-fA-F]{1,6})\b", text.lower())}
+
+
+def _select_prompt_hits(
+    question: str,
+    hits: list[HybridRetrievedChunk],
+) -> list[HybridRetrievedChunk]:
+    """精确寄存器规格查询上下文聚焦：避免无关手册页或无表格 SOP 干扰本地小模型触发过度拒答。
+
+    仅在同时满足以下条件时收窄送入 LLM 的上下文（UI 侧 citations 仍保留全部 Top-K 命中）：
+    1. 查询未显式指向 SOP/日志/排障/评审等非手册文档意图；
+    2. 查询包含精确十六进制寄存器地址（如 0x182）及位域/寄存器规格问法；
+    3. 命中结果中存在原厂 datasheet_pdf 切片，既精确命中同一寄存器地址又包含结构化位域/表格定义。
+    """
+    if len(hits) <= 1:
+        return hits
+    low_q = question.lower()
+    if any(any(kw in low_q for kw in keywords) for keywords, _, _ in DOC_INTENT_RULES):
+        return hits
+    q_hex = _extract_normalized_hex_addrs(low_q)
+    if not q_hex or not any(kw in low_q for kw in _REGISTER_SPEC_PROMPT_KEYWORDS):
+        return hits
+
+    focused: list[HybridRetrievedChunk] = []
+    seen_pages: set[tuple[str, int]] = set()
+    covered_hex: set[int] = set()
+    for h in hits:
+        if h.doc_type != "datasheet_pdf":
+            continue
+        text_combined = f"{h.child_text}\n{h.parent_text}"
+        matched_hex = _extract_normalized_hex_addrs(text_combined) & q_hex
+        if not matched_hex:
+            continue
+        low_txt = text_combined.lower()
+        has_reg_table = (
+            ("table" in low_txt and ("bit" in low_txt or "register" in low_txt))
+            or ("bit" in low_txt and "description" in low_txt)
+            or ("| bit" in low_txt or "| name" in low_txt)
+        )
+        if not has_reg_table:
+            continue
+        page_key = (h.source_file, h.page)
+        if page_key in seen_pages:
+            continue
+        seen_pages.add(page_key)
+        focused.append(h)
+        covered_hex |= matched_hex
+        if covered_hex >= q_hex or len(focused) >= 2:
+            break
+
+    return focused if focused else hits
+
+
 class RerankerProtocol(Protocol):
     """精排器统一接口协议（方便单元测试中注入 Mock Reranker）。"""
 
@@ -1503,11 +1576,12 @@ class HybridRAGv2:
             query_vector=query_vec,
         )
         retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        max_hit_sec = max((h.security_level for h in hits), default=0)
+        prompt_hits = _select_prompt_hits(question, hits)
+        max_hit_sec = max((h.security_level for h in prompt_hits), default=0)
         eff_provider, eff_model, forced_local = self.llm.route_for_security_level(
             active_provider, active_model, security_level=max_hit_sec
         )
-        user_prompt = self._build_rag_prompt(question, hits)
+        user_prompt = self._build_rag_prompt(question, prompt_hits)
 
         with trace_span("rag.llm.generate", {"provider": eff_provider, "model": eff_model}):
             llm_resp = self.llm.generate(
@@ -1695,11 +1769,12 @@ class HybridRAGv2:
             "cache_similarity": 0.0,
         }
 
-        max_hit_sec = max((h.security_level for h in hits), default=0)
+        prompt_hits = _select_prompt_hits(question, hits)
+        max_hit_sec = max((h.security_level for h in prompt_hits), default=0)
         active_provider, active_model, _ = self.llm.route_for_security_level(
             active_provider, active_model, security_level=max_hit_sec
         )
-        user_prompt = self._build_rag_prompt(question, hits)
+        user_prompt = self._build_rag_prompt(question, prompt_hits)
         t_gen = time.perf_counter()
         ttft_ms = 0.0
         parts: list[str] = []
