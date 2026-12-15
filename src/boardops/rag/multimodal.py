@@ -169,17 +169,82 @@ class MultimodalHardwareAnalyzer:
         else:
             active_provider = "local"
 
-        # MiniMax / 通用文本 OpenAI 兼容通道不直接支持图像理解：若已配置且允许 Gemini 则自动切至 Gemini 视觉，否则显式报错避免误发本地 Ollama
-        if active_provider in ("minimax", "openai_compat"):
+        # MiniMax-M4 原生支持多模态 image_url；旧版 MiniMax (M2.x) / 通用纯文本通道不支持图像，若允许 Gemini 则回退 Gemini 否则显式报错
+        requested_mm_model = (model or self.settings.minimax_model or "").strip()
+        minimax_native_vision = active_provider == "minimax" and "m4" in requested_mm_model.lower()
+        if active_provider in ("minimax", "openai_compat") and not minimax_native_vision:
             if self.settings.gemini_api_key and cloud_allowed:
                 active_provider = "gemini"
                 model = self.settings.gemini_model
             else:
                 raise ValueError(
-                    f"模型后端 '{active_provider}' 当前不支持多模态图像分析，请切换为 Gemini 视觉模型或本地视觉模型（如 llava）。"
+                    f"模型后端 '{active_provider}' 当前不支持多模态图像分析，请切换为 MiniMax-M4 / Gemini 视觉模型或本地视觉模型（如 qwen3.5:9b / qwen3.6:35b-a3b）。"
                 )
         b64_data = base64.b64encode(image_bytes).decode("ascii")
         t0 = time.perf_counter()
+
+        if minimax_native_vision:
+            if not cloud_allowed:
+                raise ValueError(
+                    "当前环境启用了本地数据驻留策略（allow_cloud_fallback_for_confidential=false），"
+                    "禁止将图像发送至云端 MiniMax-M4 API，请改用本地视觉模型。"
+                )
+            if not self.settings.minimax_api_key:
+                raise ValueError(
+                    "未配置 MINIMAX_API_KEY。请配置后重试，或切换为本地视觉模型（qwen3.5:9b / qwen3.6:35b-a3b）。"
+                )
+            safe_question, redacted_tags = redact_sensitive_info(question)
+            active_model = requested_mm_model or "MiniMax-M4"
+            client = OpenAI(
+                base_url=self.settings.minimax_base_url,
+                api_key=self.settings.minimax_api_key,
+                timeout=self.settings.llm_timeout_sec,
+            )
+            try:
+                resp = client.chat.completions.create(
+                    model=active_model,
+                    messages=[
+                        {"role": "system", "content": MULTIMODAL_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": safe_question},
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                                },
+                            ],
+                        },
+                    ],
+                    temperature=0.1,
+                    max_tokens=4096,
+                    extra_body={"reasoning_effort": "low"},
+                    timeout=self.settings.llm_timeout_sec,
+                )
+            finally:
+                if hasattr(client, "close"):
+                    client.close()
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            usage = resp.usage
+            raw_md = (resp.choices[0].message.content or "").strip()
+            clean_md = re.sub(
+                r"<think>.*?</think>", "", raw_md, flags=re.DOTALL | re.IGNORECASE
+            ).strip()
+            warnings_out = (
+                [f"外发云端前已自动脱敏敏感字段：{', '.join(redacted_tags)}"]
+                if redacted_tags
+                else []
+            )
+            return MultimodalAnalysisResult(
+                provider="minimax",
+                model=active_model,
+                question=safe_question,
+                latency_ms=elapsed_ms,
+                total_tokens=getattr(usage, "total_tokens", 0) or 0,
+                analysis_markdown=clean_md,
+                source_label=source_label,
+                warnings=warnings_out,
+            )
 
         if active_provider == "gemini":
             if not cloud_allowed:

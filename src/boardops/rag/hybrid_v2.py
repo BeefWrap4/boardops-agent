@@ -217,16 +217,48 @@ def _extract_normalized_hex_addrs(text: str) -> set[int]:
     return {int(h, 16) for h in re.findall(r"\b0x([0-9a-fA-F]{1,6})\b", text.lower())}
 
 
+def _extract_register_symbols(text: str) -> set[str]:
+    """提取查询中的显式大写下划线寄存器/位域符号（如 DIAG_ALRT、DEVICE_ID、RB_PLL1_LD）。"""
+    return {m.upper() for m in re.findall(r"\b[A-Z][A-Z0-9]{1,}(?:_[A-Z0-9]+)+\b", text)}
+
+
+def _is_small_local_model(provider: str, model: str) -> bool:
+    """判断是否为易受多页干扰的本地 <=14B 小模型（如 8B-DPO / 9B）；35B MoE 与云端模型按大模型处理。"""
+    low_p = (provider or "").strip().lower()
+    low_m = (model or "").strip().lower()
+    if low_p and low_p != "local":
+        return False
+    return not any(
+        k in low_m for k in ("35b", "32b", "30b", "27b", "70b", "72b", "qwen3.6", "qwen4")
+    )
+
+
+def _is_register_detail_page(text: str) -> bool:
+    """区分详细位域定义页（Field Descriptions / Register 0x..）与总览索引页（Register Map / Summary）。"""
+    low = text.lower()
+    if any(k in low for k in ("field descriptions", "read back", "0h =", "1h =", "0: ", "1: ")):
+        return True
+    if "register map" in low or "summary table" in low:
+        return False
+    return "description" in low and "bit" in low
+
+
 def _select_prompt_hits(
     question: str,
     hits: list[HybridRetrievedChunk],
+    *,
+    active_provider: str = "",
+    active_model: str = "",
 ) -> list[HybridRetrievedChunk]:
-    """精确寄存器规格查询上下文聚焦：避免无关手册页或无表格 SOP 干扰本地小模型触发过度拒答。
+    """精确寄存器规格查询上下文聚焦：兼顾小模型防干扰拒答与大模型跨页多寄存器完整表解析。
 
     仅在同时满足以下条件时收窄送入 LLM 的上下文（UI 侧 citations 仍保留全部 Top-K 命中）：
     1. 查询未显式指向 SOP/日志/排障/评审等非手册文档意图；
-    2. 查询包含精确十六进制寄存器地址（如 0x182）及位域/寄存器规格问法；
-    3. 命中结果中存在原厂 datasheet_pdf 切片，既精确命中同一寄存器地址又包含结构化位域/表格定义。
+    2. 查询包含精确十六进制寄存器地址（如 0x182 / 0x0B）及位域/寄存器规格问法；
+    3. 命中结果中存在原厂 datasheet_pdf 切片，命中同一寄存器地址或显式寄存器名并含结构化位域表。
+    - 详细位域页（Field Descriptions）始终排在总览页（Register Map）之前；
+    - 本地 <=14B 小模型严控 1–2 页（防多页干扰触发过度拒答）；
+    - 本地 35B+ / 云端大模型保留最多 4 页相关手册表（完整覆盖双寄存器与跨页 continued 大表）。
     """
     if len(hits) <= 1:
         return hits
@@ -236,16 +268,17 @@ def _select_prompt_hits(
     q_hex = _extract_normalized_hex_addrs(low_q)
     if not q_hex or not any(kw in low_q for kw in _REGISTER_SPEC_PROMPT_KEYWORDS):
         return hits
+    q_syms = _extract_register_symbols(question)
 
-    focused: list[HybridRetrievedChunk] = []
+    candidates: list[tuple[int, int, set[int], HybridRetrievedChunk]] = []
     seen_pages: set[tuple[str, int]] = set()
-    covered_hex: set[int] = set()
-    for h in hits:
+    for orig_idx, h in enumerate(hits):
         if h.doc_type != "datasheet_pdf":
             continue
         text_combined = f"{h.child_text}\n{h.parent_text}"
         matched_hex = _extract_normalized_hex_addrs(text_combined) & q_hex
-        if not matched_hex:
+        matched_sym = bool(q_syms and any(sym in text_combined.upper() for sym in q_syms))
+        if not matched_hex and not matched_sym:
             continue
         low_txt = text_combined.lower()
         has_reg_table = (
@@ -259,9 +292,25 @@ def _select_prompt_hits(
         if page_key in seen_pages:
             continue
         seen_pages.add(page_key)
+        is_detail = 0 if _is_register_detail_page(text_combined) else 1
+        candidates.append((is_detail, orig_idx, matched_hex, h))
+
+    if not candidates:
+        return hits
+
+    # 详细位域定义页优先于总览索引页，同档保持原始精排顺序
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    small_local = _is_small_local_model(active_provider, active_model)
+    max_pages = 2 if small_local else 4
+
+    focused: list[HybridRetrievedChunk] = []
+    covered_hex: set[int] = set()
+    for _is_detail, _orig_idx, matched_hex, h in candidates:
         focused.append(h)
         covered_hex |= matched_hex
-        if covered_hex >= q_hex or len(focused) >= 2:
+        if len(focused) >= max_pages:
+            break
+        if small_local and covered_hex >= q_hex:
             break
 
     return focused if focused else hits
@@ -1576,7 +1625,9 @@ class HybridRAGv2:
             query_vector=query_vec,
         )
         retrieve_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        prompt_hits = _select_prompt_hits(question, hits)
+        prompt_hits = _select_prompt_hits(
+            question, hits, active_provider=active_provider, active_model=active_model
+        )
         max_hit_sec = max((h.security_level for h in prompt_hits), default=0)
         eff_provider, eff_model, forced_local = self.llm.route_for_security_level(
             active_provider, active_model, security_level=max_hit_sec
@@ -1769,7 +1820,9 @@ class HybridRAGv2:
             "cache_similarity": 0.0,
         }
 
-        prompt_hits = _select_prompt_hits(question, hits)
+        prompt_hits = _select_prompt_hits(
+            question, hits, active_provider=active_provider, active_model=active_model
+        )
         max_hit_sec = max((h.security_level for h in prompt_hits), default=0)
         active_provider, active_model, _ = self.llm.route_for_security_level(
             active_provider, active_model, security_level=max_hit_sec

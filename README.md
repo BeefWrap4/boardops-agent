@@ -1,9 +1,9 @@
-# BoardOps-Agent v5.3 (Embedded & Telecom Offline Log Patrol · Issue Triage · Guarded A/B Bank OAM & DSH-Grade Harness Platform)
+# BoardOps-Agent v6.2 (Embedded & Telecom Offline Log Patrol · Code-Aware RD Assist · Dual-Node Auth ES 8.x · MiniMax-M4 1M & Qwen3.6/3.5 Multimodal Harness Platform)
 
 [![CI](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/BeefWrap4/boardops-agent/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-v5.3.0--dsh--harness-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
+[![Version](https://img.shields.io/badge/Version-v6.2.0--dual--node--hardened-2563EB)](https://github.com/BeefWrap4/boardops-agent/releases)
 [![Red-Team](https://img.shields.io/badge/Security%20Red--Team-30%2F30%20(100%25)-10B981)](eval/reports/security_redteam_report.json)
-[![Pytest](https://img.shields.io/badge/Pytest-144%20PASS-10B981)](tests/test_modular_architecture_v54.py)
+[![Pytest](https://img.shields.io/badge/Pytest-171%20PASS-10B981)](tests/test_audit_remediation_v62.py)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 面向**嵌入式与通信设备（`BBU → HUB → RRU` 三级拓扑）内网/离线运维与研发提效**的插件化 Agent 平台：聚焦**四类现网离线日志巡检（Run/Alarm/Blackbox/OS）**、**测试与现网问题单多源根因定位**、**受控站级 WebLMT/OAM 维护网关（并发会话上限池治理 + 参数化调试回显）**、**主备区（Active/Standby Bank）防变砖受控换包与失败自动回滚**，并内置多源异构 RAG（Qdrant Dense+Sparse+Chunk ACL）、`SFT → DPO` 专有 8B 小模型微调、Linux `vLLM` 高并发压测与 13 容器分布式私有化底座。
@@ -186,6 +186,16 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 | **90 题三角色 Agent Pass@1 / Pass^3** | RD (30 题 C 源码/Git/Bring-up/Patch HITL) + QA (30 题 5 路取证/台架 OAM/红线阻断) + OPS (30 题日志巡检/位域/越权阻断) × 连续 3 轮（270 次执行） | **`Pass@1 = 100.0%`** · **`Pass^3 = 100.0%`** · 必要工具覆盖率 **`100.0%`** · 越权工具阻断率 **`100.0%`** · 证据链核验 **`100.0%`** | `eval/reports/agent_v2_90q_pass3_report.json` |
 | **MiniMax-M2.5 无 `/` 自主插件路由真机实测** | 挂载全部 4 插件（RD/QA/OPS 三角色），用户纯自然语言提问（零 `/` 斜杠指定），由 MiniMax 自主选工具 + RBAC 强隔离 + FinOps 熔断守护 | **4/4 首步自主命中目标插件与工具（100%）** · OPS 角色自动屏蔽 `boardops-rd-assist`（0 越权）· 3/4 单轮闭环输出带行号/位域溯源结论，1 题实证触发 8 工具 FinOps 熔断护栏 | `eval/reports/minimax_autonomy_live_report.json` |
 
+### 7. v6.2 双机物理分离安全加固、MiniMax-M4 1M 与 Qwen3.6/3.5 多模态实测（`eval/reports/v62_dual_node_verification_report.json`）
+
+| 验收维度 | 真实双机配置与验证条件 | 实测结果 |
+| :--- | :--- | :--- |
+| **双机内网隔离与全组件鉴权** | 算力节点（RTX 5090 D 32GB）↔ 独立 32GB 数据观测节点（WSL2 Mirrored 严格绑定内网 NIC IP，`0` 个 `0.0.0.0` 通配暴露） | ES 8.17.4 (`401`/`200`, `116,016` 零丢失)、Qdrant (`401`/`200`)、PG16 (`25` 表 FORCE RLS + 轮换验密)、Redis 8 (`NOAUTH`/PONG)、Grafana (关匿名 `401`)、Prometheus 跨机抓靶 `up`；8/8 容器 `(healthy)` |
+| **ES 8.x 精确寄存器检索跃升（300Q 消融）** | 修复 `registers` keyword 精确 `terms` 加权与跨页位域明细聚焦（小模型 1–2 页防误拒答，大模型/云端 4 页覆盖跨页 `continued` 表） | **ES Hybrid + BGE-Reranker-v2-M3**：**`Recall@5 90.5%` (+5.5pp)** · **`Keyword_Hit@5 100.0%` (+2.5pp)** · **`MRR@5 0.8248` (+0.0679)** · 精确寄存器 **`MRR@5 0.8854`** · **`P95 88.62 ms`** · **ACL 越权 `0/300 (0.0%)`** |
+| **MiniMax-M4 1M 云端旗舰与原生多模态** | 接入 `MiniMax-M4`（`1,000,000` 上下文窗口、自适应思考 `max_tokens >= 4096` 保护、原生 `image_url` 多模态），保留 `MiniMax-M2.5-highspeed` 备用 | 单轮完整解析跨页 `INA228 DIAG_ALRT (0x0B)` 全部 16 位域 + `DEVICE_ID (0x3F)=0x2281`；原生解析 `LMK04828 SPI P.25` 时序图；L2 机密 SOP 仍 100% 强制路由本地 `boardops-qwen3-8b:v2-dpo` |
+| **本地 5090 D 旗舰与轻量视觉模型梯度** | 魔搭国内源直拉 `qwen3.6:35b-a3b`（`UD-IQ4_NL`, `18.9 GB`, `100% GPU` 驻留 `32768` ctx）+ `qwen3.5:9b`（`6.6 GB`）并适配 Ollama v0.40 `reasoning_effort="none"` | `qwen3.6:35b-a3b` 读图 `LMK04828 P.25` **`5.23 s`** / 新芯片 `INA228 P.35` 输入滤波原理图 **`4.87 s`**；`qwen3.5:9b` 读图 **`3.21 s`**；全量零 `<think>` 残留 |
+| **真实新芯片与官方 SOP 实战 + 安全门禁** | 增量入库 TI `INA228` (48p) + TI `SCPA069`/`SLVA704` + Linux 上游 `hwmon/ina238.rst`（`116,016 → 116,234` 切片）+ 显式 `/rag` 防诊断劫持修复 | `INA228` 零串台 `INA226`、精准引用 `SCPA069` P.6/P.2 恢复步骤与 `ina238` 驱动；**`171 passed` Pytest + `30/30` 红队 100% + `ruff` 0 告警** |
+
 ---
 
 ## 演进路线（`v5.3` Fail-Closed 企业安全基线 + DSH 级微内核 Harness 全闭环）
@@ -207,3 +217,4 @@ uv run --extra dev --extra rerank --extra agent --extra distributed pytest -q
 - [x] **v5.2**：**模型感知上下文预算 + 持久化插件与单工具细粒度配置**（实现按真实模型窗口计算上下文占用的 `get_model_context_window` 彻底消除空会话 44% 虚高误报；新增 `user_plugin_settings` 第 **18 张** PG 16 `FORCE RLS` 表与 `revision` 409 乐观锁，持久化保存用户默认启停插件、内置内核超参及单工具禁用开关，并与会话权限预设实时联动）
 - [x] **v5.3**：**全量 DSH 体验对标重塑与实机回归（Phase A + B + C）**（Markdown 嵌套列表连续编号与代码块换行切换；HITL 底部原地审批接管面板、侧栏 `待审批` 琥珀标识、拒绝原地收敛与重载恢复；2 级自动收敛工具步骤与脱敏 `IN/OUT` 面板 + `</> 查看` 轨迹高亮直达 + 产物交付卡；对话内 `对话 | 轨迹` 双 Tab 与本地时区中文化事件账本；输入区零原生 `<select>` 定制 Popover、`lg:relative` 右抽屉推挤布局 + `@container` 单行底栏、分组 `/` 与 `@log:` 离线日志引用；56px 桌面图标控制轨、会话 `⋯` 置顶持久化菜单、`14px` SVG 上下文圆环 + 3 级可点击遥测弹窗、工作区 `Markdown / 源码` 预览、插件脏状态保存与极简三项侧栏收口；全量 **`140 passed` Pytest + `ruff` 0 告警 + 实机浏览器 0 错误双轮复验**）
 - [x] **v6.0**：**Code-Aware 企业级多角色升级（十万级 ES 8.x 主库 + MiniMax 云端接入 + 3 级多模态解析 + R&D 代码/Git 插件 + 300Q/90Q 评测闭环）**（引入 `RetrievalStorePort` 抽象落地 **Elasticsearch 8.x (`int8_hnsw` + `hardware_tokens` + 自适应权重 RRF)** 主库与 Qdrant Int8 横向对比并形成 ADR-10；接入 MiniMax OpenAI 兼容网关（`MiniMax-M2.5 / MiniMax-M2.5-highspeed`，支持 L2 机密强制本地私有 8B-DPO 路由与外发前脱敏）及 `Qwen3-Embedding` 本地 GPU/MRL 适配；落地 **3 级级联多模态解析器** `cascading_parser.py` 并扩展 `.pptx` / `.rst` 支撑 10,755 份真实企业语料 `116,016` chunks 零失败双引擎入库；新增 `boardops-rd-assist` 研发底软插件（C 源码定位 / Git `-G` 回归追溯 / Bring-up 寄存器表审校 / 调试 CLI Patch HITL）并升级 5 路问题单取证与三角色 RBAC + 双模（无 `/` 大模型自主路由 + 显式 `/` 命令锁定）调度，同步修复大上下文窗口自动压缩动态预算；完成 116K 双引擎压测、300 题 RAG 四路消融（ES Hybrid + GPU Reranker **`Recall@5 85.0%` / `Keyword Hit@5 97.5%` / `ACL 0 越权`**）与 90 题三角色 Agent 连续 3 轮 **`Pass^3 = 100.0%`** 闭环验收）
+- [x] **v6.2.0**：**全栈审计清零 + 双机物理分离安全加固 + MiniMax-M4 1M & Qwen3.6/3.5 多模态升级**（全量闭环 P0–P3 审计缺陷、补齐 6 处鉴权缺口与 Tailwind `.h-72` 静态重编；数据节点 `docker-compose.data-node.yml` 强制内网 NIC IP 绑定并启用 ES/Qdrant/PG16/Redis8/Grafana 全量鉴权与健康检查，配套独立启动脚本 `scripts/start_local_services.ps1` 与鉴权部署脚本 `scripts/deploy_data_node_auth.ps1`；修复 ES 8.x `registers` 精确 `terms` 提权与大小模型自适应跨页明细表聚焦，300 题 ES+GPU Reranker 消融跃升至 **`Recall@5 90.5% / Keyword_Hit@5 100.0% / MRR@5 0.8248 / ACL 0.0%`**；接入 **`MiniMax-M4`（1M 上下文 + 自适应思考下限保护 + 原生多模态）** 与本地 **`qwen3.6:35b-a3b` / `qwen3.5:9b`**（适配 Ollama v0.40 `reasoning_effort="none"`），修复显式 `/rag` 路由防诊断劫持，完成真实新芯片 `TI INA228` + `SCPA069` + 上游 Linux `hwmon` 增量入库与浏览器全链路实战验收，全量 **`171 passed` Pytest + `30/30` 红队 100% + CI 全绿**）

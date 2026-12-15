@@ -17,6 +17,8 @@ def get_model_context_window(model: str = "", provider: str = "") -> int:
     low_p = (provider or "").strip().lower()
     if "gemini" in low_m or low_p == "gemini":
         return 128_000
+    if "minimax-m4" in low_m or (low_p == "minimax" and "m4" in low_m):
+        return 1_000_000
     if "minimax" in low_m or low_p == "minimax":
         return 196_608
     if any(k in low_m for k in ("qwen3", "qwen2.5", "boardops", "deepseek", "llama-3")):

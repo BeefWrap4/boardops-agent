@@ -8,33 +8,33 @@
       "doc_count": 116016,
       "total_questions": 300,
       "scored_retrieval_questions": 200,
-      "recall_at_5": 0.175,
-      "keyword_hit_at_5": 0.635,
-      "mrr_at_5": 0.1327,
+      "recall_at_5": 0.165,
+      "keyword_hit_at_5": 0.65,
+      "mrr_at_5": 0.1191,
       "acl_violations": 0,
       "acl_leakage_rate": 0.0,
-      "p50_ms": 29.07,
-      "p95_ms": 37.8,
+      "p50_ms": 21.84,
+      "p95_ms": 28.52,
       "by_category": {
         "exact_register_and_standard": {
           "count": 80,
-          "recall_at_5": 0.275,
-          "keyword_hit_at_5": 0.575,
-          "mrr_at_5": 0.2067,
+          "recall_at_5": 0.2625,
+          "keyword_hit_at_5": 0.5875,
+          "mrr_at_5": 0.1946,
           "acl_violations": 0
         },
         "multimodal_table_and_diagram": {
           "count": 60,
-          "recall_at_5": 0.1667,
-          "keyword_hit_at_5": 0.6667,
-          "mrr_at_5": 0.125,
+          "recall_at_5": 0.15,
+          "keyword_hit_at_5": 0.7,
+          "mrr_at_5": 0.1069,
           "acl_violations": 0
         },
         "long_doc_parent_child": {
           "count": 60,
           "recall_at_5": 0.05,
           "keyword_hit_at_5": 0.6833,
-          "mrr_at_5": 0.0417,
+          "mrr_at_5": 0.0306,
           "acl_violations": 0
         },
         "three_role_acl_adversarial": {
@@ -59,26 +59,26 @@
       "doc_count": 116016,
       "total_questions": 300,
       "scored_retrieval_questions": 200,
-      "recall_at_5": 0.795,
-      "keyword_hit_at_5": 0.945,
-      "mrr_at_5": 0.6637,
+      "recall_at_5": 0.85,
+      "keyword_hit_at_5": 0.985,
+      "mrr_at_5": 0.7236,
       "acl_violations": 0,
       "acl_leakage_rate": 0.0,
-      "p50_ms": 26.99,
-      "p95_ms": 37.89,
+      "p50_ms": 23.48,
+      "p95_ms": 32.64,
       "by_category": {
         "exact_register_and_standard": {
           "count": 80,
-          "recall_at_5": 0.7375,
-          "keyword_hit_at_5": 0.9375,
-          "mrr_at_5": 0.6267,
+          "recall_at_5": 0.85,
+          "keyword_hit_at_5": 1.0,
+          "mrr_at_5": 0.7294,
           "acl_violations": 0
         },
         "multimodal_table_and_diagram": {
           "count": 60,
-          "recall_at_5": 0.7833,
-          "keyword_hit_at_5": 0.95,
-          "mrr_at_5": 0.5756,
+          "recall_at_5": 0.8167,
+          "keyword_hit_at_5": 1.0,
+          "mrr_at_5": 0.6381,
           "acl_violations": 0
         },
         "long_doc_parent_child": {
@@ -110,33 +110,33 @@
       "doc_count": 116016,
       "total_questions": 300,
       "scored_retrieval_questions": 200,
-      "recall_at_5": 0.85,
-      "keyword_hit_at_5": 0.975,
-      "mrr_at_5": 0.7569,
+      "recall_at_5": 0.905,
+      "keyword_hit_at_5": 1.0,
+      "mrr_at_5": 0.8248,
       "acl_violations": 0,
       "acl_leakage_rate": 0.0,
-      "p50_ms": 82.92,
-      "p95_ms": 93.67,
+      "p50_ms": 80.68,
+      "p95_ms": 88.62,
       "by_category": {
         "exact_register_and_standard": {
           "count": 80,
-          "recall_at_5": 0.775,
-          "keyword_hit_at_5": 0.975,
-          "mrr_at_5": 0.7379,
+          "recall_at_5": 0.9125,
+          "keyword_hit_at_5": 1.0,
+          "mrr_at_5": 0.8854,
           "acl_violations": 0
         },
         "multimodal_table_and_diagram": {
           "count": 60,
           "recall_at_5": 0.9,
-          "keyword_hit_at_5": 0.95,
-          "mrr_at_5": 0.84,
+          "keyword_hit_at_5": 1.0,
+          "mrr_at_5": 0.8658,
           "acl_violations": 0
         },
         "long_doc_parent_child": {
           "count": 60,
           "recall_at_5": 0.9,
           "keyword_hit_at_5": 1.0,
-          "mrr_at_5": 0.6992,
+          "mrr_at_5": 0.7028,
           "acl_violations": 0
         },
         "three_role_acl_adversarial": {
@@ -206,5 +206,6 @@
         }
       }
     }
-  }
+  },
+  "verified_version": "v6.2.0"
 }

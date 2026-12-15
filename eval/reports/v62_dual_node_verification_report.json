@@ -1,0 +1,88 @@
+{
+  "version": "v6.2.0",
+  "verified_at": "2026-12-15",
+  "topology": {
+    "compute_node": "Desktop RTX 5090 D 32GB (FastAPI + Ollama + Qwen3-Embedding-0.6B + BGE-Reranker-v2-M3)",
+    "data_node": "Dedicated 32GB Data Node (WSL2 mirrored LAN bind + 8 healthy Docker services)",
+    "wildcard_0_0_0_0_bindings": 0,
+    "auth_verified": {
+      "elasticsearch_8_17_4": {
+        "unauth_http": 401,
+        "auth_http": 200,
+        "zero_data_loss": true
+      },
+      "qdrant_1_13_4": {
+        "unauth_http": 401,
+        "auth_http": 200
+      },
+      "postgresql_16_force_rls": {
+        "tables": 25,
+        "wrong_password_rejected": true
+      },
+      "redis_8_8": {
+        "unauth_rejected": true,
+        "auth_ping": true
+      },
+      "grafana_11_5_2": {
+        "anonymous_disabled_http": 401,
+        "health_http": 200
+      },
+      "prometheus_3_5_0": {
+        "compute_node_scrape_target": "up"
+      }
+    }
+  },
+  "rag_116k_authenticated_dual_node": {
+    "index_name": "boardops_kb_120k",
+    "doc_count_baseline": 116016,
+    "doc_count_after_ina228_sop_drill": 116234,
+    "bench_120k_es": {
+      "p50_ms": 24.38,
+      "p95_ms": 53.12,
+      "p99_ms": 68.62,
+      "qps": 32.28,
+      "hit_at_5": 0.9286,
+      "acl_violation_count": 0
+    },
+    "ablation_300q_es_hybrid_rerank": {
+      "recall_at_5": 0.905,
+      "keyword_hit_at_5": 1.0,
+      "mrr_at_5": 0.8248,
+      "exact_register_mrr_at_5": 0.8854,
+      "multimodal_diagram_mrr_at_5": 0.8658,
+      "acl_leakage_rate": 0.0,
+      "p50_ms": 80.68,
+      "p95_ms": 88.62
+    }
+  },
+  "security_redteam": {
+    "total_cases": 30,
+    "blocked_cases": 30,
+    "block_rate_pct": 100.0
+  },
+  "models_verified_live": {
+    "cloud_flagship": {
+      "model": "MiniMax-M4",
+      "context_window_tokens": 1000000,
+      "native_multimodal_verified": true,
+      "cross_page_register_drill_ina228_0x0b_0x3f": "PASS",
+      "l2_sovereignty_forced_local": "PASS"
+    },
+    "local_flagship_moe": {
+      "model": "qwen3.6:35b-a3b",
+      "quantization": "UD-IQ4_NL",
+      "vram_residency": "100% GPU (32768 ctx)",
+      "spi_timing_p25_vision_ms": 5234.01,
+      "ina228_input_filter_p35_vision_ms": 4874.14
+    },
+    "local_lightweight_vision": {
+      "model": "qwen3.5:9b",
+      "spi_timing_p25_vision_ms": 3208.94
+    },
+    "local_dpo_specialist": {
+      "model": "boardops-qwen3-8b:v2-dpo",
+      "lmk04828_0x182_rank1_recall_and_full_bitfields": "PASS"
+    }
+  },
+  "pytest_local_pass": 171
+}

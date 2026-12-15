@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # 云端主力 API（MiniMax OpenAI 兼容通道，自动读取环境变量 MINIMAX_API_KEY）
     minimax_api_key: str = ""
     minimax_base_url: str = "https://api.minimaxi.com/v1"
-    minimax_model: str = "MiniMax-M2.5"
+    minimax_model: str = "MiniMax-M4"
     minimax_fallback_model: str = "MiniMax-M2.5-highspeed"
 
     # 通用云端 OpenAI 兼容通道（可接 DeepSeek / 百炼 Qwen / SiliconFlow 等）

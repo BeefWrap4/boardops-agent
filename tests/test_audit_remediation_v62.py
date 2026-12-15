@@ -1060,3 +1060,126 @@ def test_v62_explicit_rag_slash_command_not_hijacked_by_diagnostics(tmp_path: Pa
     assert any(
         ev.get("event") == "done" and "SCPA069" in str(ev.get("answer", "")) for ev in events
     )
+
+
+def test_v62_minimax_m4_1m_context_thinking_floor_and_multimodal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MiniMax-M4 应识别 1M 上下文、抬高自适应思考 max_tokens 下限并原生支持多模态 image_url。"""
+    import types
+
+    from boardops.config import Settings
+    from boardops.harness.context import get_model_context_window
+    from boardops.llm.client import _apply_minimax_m4_kwargs, list_available_models
+    from boardops.rag.multimodal import MultimodalHardwareAnalyzer
+
+    assert get_model_context_window("MiniMax-M4", "minimax") == 1_000_000
+    assert get_model_context_window("MiniMax-M2.5-highspeed", "minimax") == 196_608
+
+    kw: dict[str, Any] = {"max_tokens": 512}
+    _apply_minimax_m4_kwargs("minimax", "MiniMax-M4", kw, disable_thinking=True)
+    assert kw["max_tokens"] == 4096
+    assert kw["extra_body"] == {"reasoning_effort": "low"}
+
+    cat = list_available_models(
+        Settings(
+            demo_mode=True,
+            default_llm_provider="minimax",
+            minimax_api_key="test-key",
+            minimax_model="MiniMax-M4",
+            minimax_fallback_model="MiniMax-M2.5-highspeed",
+        )
+    )
+    m4_entry = next(m for m in cat["models"] if m["id"] == "MiniMax-M4")
+    assert m4_entry["context_window_tokens"] == 1_000_000
+    assert "1M" in m4_entry["badge"]
+
+    captured: dict[str, Any] = {}
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            captured.update(kwargs)
+            msg = types.SimpleNamespace(content="RFILTER < 100 Ω, CFILTER 0.1-1 μF")
+            return types.SimpleNamespace(
+                choices=[types.SimpleNamespace(message=msg)],
+                usage=types.SimpleNamespace(total_tokens=300),
+            )
+
+    class _FakeOpenAI:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.chat = types.SimpleNamespace(completions=_FakeCompletions())
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("boardops.rag.multimodal.OpenAI", _FakeOpenAI)
+    mm = MultimodalHardwareAnalyzer(
+        Settings(
+            demo_mode=False,
+            allow_dev_defaults=True,
+            default_llm_provider="minimax",
+            minimax_api_key="test-key",
+            minimax_model="MiniMax-M4",
+        )
+    )
+    res = mm.analyze_image_bytes(
+        b"\x89PNG\r\n\x1a\n" + (b"\x00" * 16),
+        mime_type="image/png",
+        question="检查 INA228 输入滤波电路",
+        provider="minimax",
+        model="MiniMax-M4",
+    )
+    assert res.provider == "minimax" and res.model == "MiniMax-M4"
+    assert captured["max_tokens"] >= 4096
+    assert captured["extra_body"] == {"reasoning_effort": "low"}
+
+
+def test_v62_large_model_cross_page_register_detail_focusing() -> None:
+    """大模型（35B/云端）多寄存器跨页查询应优先明细页并保留跨页 continued 表，小模型仍严控 1-2 页。"""
+    from boardops.rag.hybrid_v2 import HybridRetrievedChunk, _select_prompt_hits
+
+    p21_summary = HybridRetrievedChunk(
+        source_file="datasheets/ti_ina228_datasheet.pdf",
+        page=21,
+        score=0.92,
+        doc_type="datasheet_pdf",
+        child_text="Table 7-1. Register Map 0x0B DIAG_ALRT 0x3F DEVICE_ID",
+        parent_text="Table 7-1. Register Map\nSummary Table\n0x0B DIAG_ALRT\n0x3F DEVICE_ID",
+    )
+    p26_detail1 = HybridRetrievedChunk(
+        source_file="datasheets/ti_ina228_datasheet.pdf",
+        page=26,
+        score=0.90,
+        doc_type="datasheet_pdf",
+        child_text="Table 7-16. DIAG_ALRT Register Field Descriptions (0x0B) Bit 15 ALATCH",
+        parent_text="Table 7-16. DIAG_ALRT Register Field Descriptions\nBit Field Type Reset Description\n15 ALATCH 0h = Transparent",
+    )
+    p27_detail2 = HybridRetrievedChunk(
+        source_file="datasheets/ti_ina228_datasheet.pdf",
+        page=27,
+        score=0.89,
+        doc_type="datasheet_pdf",
+        child_text="Table 7-16. DIAG_ALRT Register Field Descriptions (continued) Bit 12 APOL",
+        parent_text="Table 7-16. DIAG_ALRT Register Field Descriptions (continued)\nBit Field Type Reset Description\n12 APOL 0h = Normal",
+    )
+    p29_devid = HybridRetrievedChunk(
+        source_file="datasheets/ti_ina228_datasheet.pdf",
+        page=29,
+        score=0.93,
+        doc_type="datasheet_pdf",
+        child_text="Table 7-22. DEVICE_ID Register Field Descriptions 0x3F 0x2281",
+        parent_text="Table 7-22. DEVICE_ID Register Field Descriptions\nAddress 0x3F\nBit 15-4 DIEID 0x228",
+    )
+    hits = [p29_devid, p21_summary, p26_detail1, p27_detail2]
+    q = "INA228 DIAG_ALRT 0x0B 寄存器位域定义，以及 DEVICE_ID 0x3F 默认值？"
+
+    # 大模型 / 云端 MiniMax-M4：明细页优先且保留跨页 continued 表（含 P.29/P.26/P.27）
+    large_sel = _select_prompt_hits(q, hits, active_provider="minimax", active_model="MiniMax-M4")
+    assert [h.page for h in large_sel][:3] == [29, 26, 27]
+    assert len(large_sel) == 4
+
+    # 本地 8B-DPO 小模型：仍严控 <=2 页，优先明细页 P.29 + P.26（跳过总览页 P.21）
+    small_sel = _select_prompt_hits(
+        q, hits, active_provider="local", active_model="boardops-qwen3-8b:v2-dpo"
+    )
+    assert [h.page for h in small_sel] == [29, 26]

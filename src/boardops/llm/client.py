@@ -32,6 +32,23 @@ def is_cloud_provider(provider: str) -> bool:
     return (provider or "").strip().lower() in ("gemini", "minimax", "openai_compat")
 
 
+def _apply_minimax_m4_kwargs(
+    provider: str,
+    model: str,
+    kwargs: dict[str, Any],
+    *,
+    disable_thinking: bool,
+) -> None:
+    """MiniMax-M4 强制自适应思考且 reasoning_tokens 计入 max_tokens，需抬高上限并避免传 none。"""
+    if provider != "minimax" or "m4" not in (model or "").strip().lower():
+        return
+    kwargs["max_tokens"] = max(int(kwargs.get("max_tokens", 1536) or 1536), 4096)
+    if disable_thinking:
+        eb = dict(kwargs.get("extra_body") or {})
+        eb.setdefault("reasoning_effort", "low")
+        kwargs["extra_body"] = eb
+
+
 def _redact_json_value(val: Any) -> Any:
     if isinstance(val, str):
         return redact_sensitive_info(val)[0]
@@ -517,6 +534,9 @@ class LLMGateway:
                     msgs[-1]["content"] = f"/no_think\n{msgs[-1]['content']}"
                 if self._is_ollama_backend():
                     req_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
+            _apply_minimax_m4_kwargs(
+                active_provider, active_model, req_kwargs, disable_thinking=disable_thinking
+            )
             resp = self._get_openai_compat_client(active_provider).chat.completions.create(
                 **req_kwargs
             )
@@ -744,6 +764,12 @@ class LLMGateway:
                         and self._is_ollama_backend()
                     ):
                         stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
+                    _apply_minimax_m4_kwargs(
+                        active_provider,
+                        active_model,
+                        stream_kwargs,
+                        disable_thinking=disable_thinking,
+                    )
                     stream = self._get_openai_compat_client(
                         active_provider
                     ).chat.completions.create(**stream_kwargs)
@@ -877,6 +903,12 @@ class LLMGateway:
                         and self._is_ollama_backend()
                     ):
                         stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
+                    _apply_minimax_m4_kwargs(
+                        active_provider,
+                        active_model,
+                        stream_kwargs,
+                        disable_thinking=disable_thinking,
+                    )
                     stream = self._get_openai_compat_client(
                         active_provider
                     ).chat.completions.create(**stream_kwargs)
@@ -1157,6 +1189,9 @@ class LLMGateway:
             stream_kwargs["tool_choice"] = "auto"
         if provider == "local" and disable_thinking and self._is_ollama_backend():
             stream_kwargs["extra_body"] = {"think": False, "reasoning_effort": "none"}
+        _apply_minimax_m4_kwargs(
+            provider, active_model, stream_kwargs, disable_thinking=disable_thinking
+        )
 
         stream = self._get_openai_compat_client(provider).chat.completions.create(**stream_kwargs)
         think_filter = _ThinkTagStreamFilter()
@@ -1625,13 +1660,18 @@ def list_available_models(settings: Settings | None = None) -> dict[str, Any]:
 
     cloud_models: list[dict[str, Any]] = []
     if cfg.minimax_api_key.strip() or cfg.default_llm_provider == "minimax":
+        mm_badge = (
+            "MiniMax M4 1M · 云端旗舰"
+            if "m4" in cfg.minimax_model.lower()
+            else "MiniMax 云端主力 · 推荐"
+        )
         cloud_models.append(
             {
                 "provider": "minimax",
                 "id": cfg.minimax_model,
                 "label": cfg.minimax_model,
                 "size_gb": None,
-                "badge": "MiniMax 云端主力 · 推荐",
+                "badge": mm_badge,
                 "context_window_tokens": get_model_context_window(cfg.minimax_model, "minimax"),
                 "available": bool(cfg.minimax_api_key.strip()),
             }
